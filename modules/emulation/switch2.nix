@@ -195,6 +195,10 @@ let
         # Exclusive fullscreen (1) stays black on NVIDIA X11; borderless (0) works.
         crudini --set "$ini" Renderer fullscreen_mode 0
         crudini --set "$ini" Renderer 'fullscreen_mode\default' false
+        # Nightly builds otherwise open an "Update Available" window at every
+        # start, which a controller can't dismiss; Nix pins the version anyway.
+        crudini --set "$ini" UI check_for_updates false
+        crudini --set "$ini" UI 'check_for_updates\default' false
         ${lib.concatStrings (
           lib.mapAttrsToList (
             key: value:
