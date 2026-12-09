@@ -1,0 +1,68 @@
+--- a/src/citra_qt/citra_qt.cpp	2026-11-30 14:38:00.489331427 +0100
++++ b/src/citra_qt/citra_qt.cpp	2026-11-30 14:38:00.502516704 +0100
+@@ -73,6 +73,9 @@
+ #include "citra_qt/movie/movie_play_dialog.h"
+ #include "citra_qt/movie/movie_record_dialog.h"
+ #include "citra_qt/multiplayer/state.h"
++#include "core/hle/service/cfg/cfg.h"
++#include "network/network.h"
++#include "network/room_member.h"
+ #include "citra_qt/qt_image_interface.h"
+ #include "citra_qt/qt_swizzle.h"
+ #include "citra_qt/uisettings.h"
+@@ -267,6 +270,7 @@
+ 
+     QStringList args = QApplication::arguments();
+     QString game_path;
++    QString multiplayer_arg;
+     std::optional<bool> fullscreen_override;
+     for (int i = 1; i < args.size(); ++i) {
+         // Preserves drag/drop functionality
+@@ -368,12 +372,10 @@
+             continue;
+         }
+ 
++        // --multiplayer nickname[:password]@address[:port]: join that room on start
+         if (args[i] == QStringLiteral("--multiplayer") || args[i] == QStringLiteral("-m")) {
+-            std::cout << "Warning: The --multiplayer option is not yet implemented for the Qt "
+-                         "frontend; Ignoring."
+-                      << std::endl;
+             if (i < args.size() - 1 && !args[i + 1].startsWith(QChar::fromLatin1('-'))) {
+-                i++;
++                multiplayer_arg = args[++i];
+             }
+             continue;
+         }
+@@ -435,6 +437,32 @@
+ 
+     Network::Init();
+ 
++    if (!multiplayer_arg.isEmpty()) {
++        const int at = multiplayer_arg.lastIndexOf(QChar::fromLatin1('@'));
++        if (at <= 0) {
++            LOG_ERROR(Frontend, "--multiplayer expects nickname[:password]@address[:port]");
++        } else {
++            const QString user = multiplayer_arg.left(at);
++            const QString host = multiplayer_arg.mid(at + 1);
++            const int colon = user.indexOf(QChar::fromLatin1(':'));
++            const std::string nickname = (colon < 0 ? user : user.left(colon)).toStdString();
++            const std::string password = colon < 0 ? "" : user.mid(colon + 1).toStdString();
++            const int port_sep = host.lastIndexOf(QChar::fromLatin1(':'));
++            const std::string address = (port_sep < 0 ? host : host.left(port_sep)).toStdString();
++            const u16 port = port_sep < 0 ? Network::DefaultRoomPort
++                                          : static_cast<u16>(host.mid(port_sep + 1).toUInt());
++            LOG_INFO(Frontend, "Joining room {}:{} as {}", address, port, nickname);
++            // Same call as the Direct Connect dialog, off the UI thread like it.
++            std::thread([this, nickname, password, address, port] {
++                if (auto room_member = Network::GetRoomMember().lock()) {
++                    room_member->Join(nickname, Service::CFG::GetConsoleIdHash(system),
++                                      address.c_str(), port, 0,
++                                      Service::CFG::GetConsoleMacAddress(system), password);
++                }
++            }).detach();
++        }
++    }
++
+     movie.SetPlaybackCompletionCallback([this] {
+         QMetaObject::invokeMethod(this, "OnMoviePlaybackCompleted", Qt::BlockingQueuedConnection);
+     });

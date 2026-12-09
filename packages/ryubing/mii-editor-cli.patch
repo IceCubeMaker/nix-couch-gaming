@@ -1,0 +1,93 @@
+Add a --mii-editor switch that opens the standalone Mii Editor applet.
+
+Ryujinx refuses to load the MiiEdit applet while a game is running (see
+AppletManager: it logs "Please use the MiiEdit inside File/Open Applet" and
+returns a DummyApplet, so Miitopia/Tomodachi Life crash at "Create a Mii").
+The only supported path is the standalone applet in File > Open Applet, which
+a controller-only Big Picture session cannot reach. This exposes that same
+AppletMetadata/LoadApplication path as a command-line flag so a launcher can
+open it directly.
+
+diff --git a/src/Ryujinx/Program.cs b/src/Ryujinx/Program.cs
+--- a/src/Ryujinx/Program.cs
++++ b/src/Ryujinx/Program.cs
+@@ -158,6 +158,11 @@
+             {
+                 MainWindow.DeferLoadApplication(CommandLineState.LaunchPathArg, CommandLineState.LaunchApplicationId, CommandLineState.StartFullscreenArg);
+             }
++
++            if (CommandLineState.LaunchMiiEditorArg)
++            {
++                MainWindow.DeferLoadMiiApplet();
++            }
+         }
+ 
+ 
+diff --git a/src/Ryujinx/Utilities/CommandLineState.cs b/src/Ryujinx/Utilities/CommandLineState.cs
+--- a/src/Ryujinx/Utilities/CommandLineState.cs
++++ b/src/Ryujinx/Utilities/CommandLineState.cs
+@@ -25,6 +25,7 @@
+         public static string LaunchApplicationId { get; private set; }
+         public static bool StartFullscreenArg { get; private set; }
+         public static bool HideAvailableUpdates { get; private set; }
++        public static bool LaunchMiiEditorArg { get; private set; }
+ 
+         public static void ParseArguments(string[] args)
+         {
+@@ -184,6 +185,9 @@
+                     case "--hide-updates":
+                         HideAvailableUpdates = true;
+                         break;
++                    case "--mii-editor":
++                        LaunchMiiEditorArg = true;
++                        break;
+                     case "--software-gui":
+                         OverrideHardwareAcceleration = false;
+                         break;
+diff --git a/src/Ryujinx/UI/Windows/MainWindow.axaml.cs b/src/Ryujinx/UI/Windows/MainWindow.axaml.cs
+--- a/src/Ryujinx/UI/Windows/MainWindow.axaml.cs
++++ b/src/Ryujinx/UI/Windows/MainWindow.axaml.cs
+@@ -54,6 +54,7 @@
+         private static string _launchPath;
+         private static string _launchApplicationId;
+         private static bool _startFullscreen;
++        private static bool _deferMiiApplet;
+         private IDisposable _appLibraryAppsSubscription;
+ 
+         public VirtualFileSystem VirtualFileSystem { get; private set; }
+@@ -232,6 +233,11 @@
+             _startFullscreen = startFullscreenArg;
+         }
+ 
++        internal static void DeferLoadMiiApplet()
++        {
++            _deferMiiApplet = true;
++        }
++
+         public void SwitchToGameControl(bool startFullscreen = false)
+         {
+             ViewModel.ShowLoadProgress = false;
+@@ -364,7 +370,22 @@
+ 
+             if (!ShowKeyErrorOnLoad)
+             {
+-                if (_deferLoad)
++                if (_deferMiiApplet)
++                {
++                    _deferMiiApplet = false;
++
++                    AppletMetadata miiApplet = new(ViewModel.ContentManager, "miiEdit", 0x0100000000001009);
++
++                    if (miiApplet.CanStart(out var miiAppData, out var miiNacpData))
++                    {
++                        await ViewModel.LoadApplication(miiAppData, ViewModel.IsFullScreen || ViewModel.StartGamesInFullscreen, miiNacpData);
++                    }
++                    else
++                    {
++                        Logger.Error?.Print(LogClass.Application, "Mii Editor applet is not installed; install Switch firmware first.");
++                    }
++                }
++                else if (_deferLoad)
+                 {
+                     _deferLoad = false;
+ 

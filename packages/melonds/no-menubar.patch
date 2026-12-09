@@ -1,0 +1,13 @@
+--- a/src/frontend/qt_sdl/Window.cpp
++++ b/src/frontend/qt_sdl/Window.cpp
+@@ -635,6 +635,10 @@
+         }
+ 
+         setMenuBar(menubar);
++        // Bare windows for tiled split screen: hidden as in fullscreen
++        // (hide() would disable the menu shortcuts).
++        if (getenv("MELONDS_NO_MENUBAR"))
++            menubar->setFixedHeight(0);
+ 
+         if (localCfg.GetString("Firmware.Username") == "Arisotura")
+             actMPNewInstance->setText("Fart");

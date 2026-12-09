@@ -1,0 +1,20 @@
+--- a/src/core/frontend/framebuffer_layout.cpp
++++ b/src/core/frontend/framebuffer_layout.cpp
+@@ -667,10 +667,16 @@
+     u32 min_width, min_height;
+ 
+     switch (layout) {
+-    case Settings::LayoutOption::SingleScreen:
+ #ifndef ANDROID
+     case Settings::LayoutOption::SeparateWindows:
++        // Both windows share this minimum, and one of them shows the narrower
++        // bottom screen: the top screen's width made a smaller bottom-screen
++        // window draw off-centre and cut off (split screen tiles them small).
++        min_width = Core::kScreenBottomWidth;
++        min_height = Core::kScreenBottomHeight;
++        break;
+ #endif
++    case Settings::LayoutOption::SingleScreen:
+         min_width = Settings::values.swap_screen ? Core::kScreenBottomWidth : Core::kScreenTopWidth;
+         min_height = Core::kScreenBottomHeight;
+         break;

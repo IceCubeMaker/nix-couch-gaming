@@ -1,0 +1,216 @@
+# modules/bigpicture/steam-shortcuts.nix
+#
+# Auto-generates a Steam "non-Steam game" shortcut — with SteamGridDB box
+# art — for every ROM in an enabled emulation platform's folder, so they show
+# up as ordinary tiles in Steam's own library / Big Picture, the ROM
+# equivalent of SteamOS Game Mode scanning installed games. Console mode
+# (modules/console/console.nix) runs it right before Steam starts and after
+# Steam quits; the periodic timer below is the fallback for any other session.
+#
+# Writes shortcuts.vdf directly (lua/bigpicture-steam-shortcuts.lua,
+# Valve's binary KeyValues format) rather than depending on Steam ROM
+# Manager: SRM is Electron-based and GUI-first, and its on-disk config
+# schema isn't documented anywhere reachable, where shortcuts.vdf's format is
+# stable and well understood. Every generated shortcut's Exe is
+# bigpicture-retroarch (gaming/bigpicture/emulator-launch.nix) — the exact
+# dispatcher the TUI already uses — so a ROM launched from Steam resolves to
+# the same emulator choice as everywhere else in this flake.
+#
+# Never touches shortcuts.vdf while Steam is running (checked in the script
+# itself, every run): Steam keeps its own in-memory copy and overwrites the
+# file with it on exit, so an edit made while Steam is up is silently
+# discarded. This module only ever *reads* Steam's on-disk state and writes
+# to it between sessions — it does not start, stop, or otherwise touch a
+# running Steam process.
+#
+# Options: gaming.bigpicture.steamShortcuts.*  — gaming / Big Picture.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  inherit (lib)
+    mkIf
+    mkEnableOption
+    mkOption
+    types
+    ;
+  cfg = config.gaming.bigpicture.steamShortcuts;
+  bpcfg = config.gaming.bigpicture;
+  ecfg = config.gaming.emulation;
+  secrets = config.gaming.secrets;
+  user = config.gaming.user;
+
+  platformData = import ../emulation/platforms.nix { inherit lib pkgs; };
+  inherit (platformData) platforms;
+
+  gamesDirAbs =
+    let
+      gd = config.gaming.gamesDir;
+    in
+    if lib.hasPrefix "~/" gd then "/home/${user}" + lib.removePrefix "~" gd else gd;
+  romRoot = "${gamesDirAbs}/ROMs";
+
+  enabledPlatforms = lib.filterAttrs (
+    key: _: ecfg.platforms ? ${key} && ecfg.platforms.${key}.enable
+  ) platforms;
+  platformSpec = lib.concatStringsSep "," (
+    lib.mapAttrsToList (key: plat: "${key}:${plat.dir}:${plat.label}") enabledPlatforms
+  );
+
+  luaDir = ../../lua;
+  lua = pkgs.lua5_3;
+
+  # Same "current system" symlink gaming/bigpicture/kiosk.nix's own service already
+  # relies on (PATH=/run/current-system/sw/bin:...) — stable across rebuilds,
+  # unlike the store path, and the only way to reference bigpicture-retroarch
+  # without duplicating gaming/bigpicture/emulator-launch.nix's dispatch table here.
+  retroarchBin = "/run/current-system/sw/bin/bigpicture-retroarch";
+
+  syncScript = pkgs.writeShellScriptBin "bigpicture-steam-shortcuts" ''
+    export ROM_ROOT=${lib.escapeShellArg romRoot}
+    export BIGPICTURE_PLATFORMS=${lib.escapeShellArg platformSpec}
+    export BIGPICTURE_RETROARCH=${lib.escapeShellArg retroarchBin}
+    export BIGPICTURE_CURL=${pkgs.curl}/bin/curl
+    export STEAMGRIDDB_API_KEY=${lib.escapeShellArg secrets.steamgriddbApiKey}
+    export BIGPICTURE_APPS=${lib.escapeShellArg appSpec}
+    # hand-picked tile art (library.tsv), applied over everything else
+    # cmp/install for the art library copies (the user unit's PATH has neither)
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.diffutils
+        pkgs.coreutils
+      ]
+    }:$PATH
+    ${lib.optionalString (cfg.artLibrary != null) "export BIGPICTURE_ART_LIBRARY=${cfg.artLibrary}"}
+    export BIGPICTURE_HIDE_EXT=${
+      lib.escapeShellArg (
+        lib.concatStringsSep " " (
+          lib.mapAttrsToList (key: exts: "${key}:${lib.concatStringsSep "," exts}") cfg.hideExtensions
+        )
+      )
+    }
+    exec ${lua}/bin/lua ${luaDir}/bigpicture-steam-shortcuts.lua "$@"
+  '';
+
+  # title<TAB>exe<TAB>args<TAB>label<TAB>art, one per line (see the .lua's header).
+  appSpec = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (title: a: "${title}\t${a.exe}\t${a.args}\t${a.label}\t${a.art}") cfg.apps
+  );
+
+in
+{
+  options.gaming.bigpicture.steamShortcuts = {
+    enable =
+      mkEnableOption "a Steam library entry (with SteamGridDB art) for every ROM, so they appear as tiles in Steam Big Picture"
+      // {
+        default = false;
+        description = ''
+          Writes shortcuts.vdf directly, so every ROM in an enabled emulation
+          platform's folder shows up as an ordinary Steam library tile,
+          launched through the same bigpicture-retroarch dispatch the TUI
+          uses. Box art comes from SteamGridDB when
+          custom.secrets.steamgriddbApiKey is set; left empty, shortcuts are
+          still created, just without art.
+
+          Only ever touches shortcuts.vdf while Steam is not running — it
+          skips the run entirely otherwise, since Steam overwrites the file
+          from its own in-memory copy the moment it next exits.
+        '';
+      };
+
+    artLibrary = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      example = lib.literalExpression "./game-art";
+      description = ''
+        A folder of hand-picked tile art: library.tsv with rows
+        "platform<TAB>tile title<TAB>slot<TAB>file" (slots: portrait, wide,
+        hero, logo) next to the images. It wins over downloaded art.
+      '';
+    };
+
+    hideExtensions = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      default = { };
+      example = {
+        n3ds = [ "cia" ];
+      };
+      description = "Per platform key, file types (without the dot) that get no Steam tile, e.g. games the emulator can't run.";
+    };
+
+    # Non-ROM tiles (e.g. Heroic games), keyed by the title Steam shows.
+    apps = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            exe = mkOption {
+              type = types.str;
+              description = "Absolute path Steam runs.";
+            };
+            args = mkOption {
+              type = types.str;
+              default = "";
+              description = "Steam launch options.";
+            };
+            label = mkOption {
+              type = types.str;
+              default = "Apps";
+              description = "Steam collection tag.";
+            };
+            art = mkOption {
+              type = types.str;
+              default = "";
+              description = "A folder with the tile's own art (portrait.png, wide.png, hero.png, logo.png, icon.png; any may be missing). Replaces whatever art the tile had.";
+            };
+          };
+        }
+      );
+      default = { };
+      description = "Extra non-Steam shortcuts written alongside the ROM ones.";
+    };
+  };
+
+  config = mkIf (bpcfg.enable && cfg.enable) {
+    assertions = [
+      {
+        assertion = bpcfg.parts.library;
+        message = ''
+          gaming.bigpicture.steamShortcuts needs gaming.bigpicture.parts.library
+          (it's what installs bigpicture-retroarch, the launch command every
+          generated shortcut uses) — turn that back on, or turn this off.
+        '';
+      }
+      {
+        assertion = config.gaming.steam;
+        message = "gaming.bigpicture.steamShortcuts needs gaming.steam enabled (there is no Steam to make shortcuts for otherwise).";
+      }
+    ];
+
+    environment.systemPackages = [ syncScript ];
+
+    systemd.user.services.bigpicture-steam-shortcuts = {
+      description = "Sync Steam library shortcuts for ROMs (skips while Steam is running)";
+      serviceConfig = {
+        Type = "oneshot";
+        Environment = [ "PATH=/run/current-system/sw/bin:/usr/bin:/bin" ];
+        ExecStart = "${syncScript}/bin/bigpicture-steam-shortcuts";
+      };
+    };
+
+    # Catches ROMs added while a previous session's Steam was running (the
+    # sync around Steam's start in console mode is the primary path; this is
+    # only the fallback for whatever that missed).
+    systemd.user.timers.bigpicture-steam-shortcuts = {
+      description = "Periodically sync Steam ROM shortcuts";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitActiveSec = "60min";
+      };
+    };
+  };
+}

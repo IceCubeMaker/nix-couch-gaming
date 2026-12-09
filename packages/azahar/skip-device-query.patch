@@ -1,0 +1,31 @@
+--- a/src/citra_qt/citra_qt.cpp	2026-12-01 18:14:58.899076707 +0100
++++ b/src/citra_qt/citra_qt.cpp	2026-12-01 18:14:58.899429338 +0100
+@@ -3,6 +3,7 @@
+ // Refer to the license.txt file included.
+ 
+ #include <clocale>
++#include <cstdlib>
+ #include <iostream>
+ #include <memory>
+ #include <optional>
+@@ -532,13 +533,18 @@
+     connect(&mouse_hide_timer, &QTimer::timeout, this, &GMainWindow::HideMouseCursor);
+     connect(ui->menubar, &QMenuBar::hovered, this, &GMainWindow::OnMouseActivity);
+ 
++    // AZAHAR_SKIP_DEVICE_QUERY: no throwaway GL context / Vulkan instance before
++    // the game. Steam's overlay binds to the first one a process creates, so the
++    // game's renderer never got it. Only the settings dialog's GPU list needs them.
++    if (!std::getenv("AZAHAR_SKIP_DEVICE_QUERY")) {
+ #ifdef ENABLE_OPENGL
+-    gl_renderer = GetOpenGLRenderer();
++        gl_renderer = GetOpenGLRenderer();
+ #endif
+ 
+ #ifdef ENABLE_VULKAN
+-    physical_devices = GetVulkanPhysicalDevices();
++        physical_devices = GetVulkanPhysicalDevices();
+ #endif
++    }
+ 
+     if (!game_path.isEmpty()) {
+         BootGame(game_path);

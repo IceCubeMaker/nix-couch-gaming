@@ -1,0 +1,191 @@
+diff -ruN a/src/frontend/qt_sdl/Config.cpp b/src/frontend/qt_sdl/Config.cpp
+--- a/src/frontend/qt_sdl/Config.cpp	2026-12-01 20:15:45.162098883 +0100
++++ b/src/frontend/qt_sdl/Config.cpp	2026-12-01 20:17:04.673071029 +0100
+@@ -819,6 +819,37 @@
+ }
+ 
+ 
++// Reload a single instance's table from disk. Load() rebuilds RootTable from
++// scratch, which would dangle the references every live EmuInstance holds
++// through its localCfg, so instead we only replace the one Instance<N> node
++// that no running instance refers to yet. unordered_map insertion keeps
++// references to the other nodes valid.
++void ReloadInstance(int instance)
++{
++    if (instance < 0) return;
++
++    auto cfgpath = Platform::GetLocalFilePath(kConfigFile);
++    if (!Platform::FileExists(cfgpath)) return;
++
++    toml::value disk;
++    try
++    {
++        disk = toml::parse(std::filesystem::u8path(cfgpath));
++    }
++    catch (toml::syntax_error& err)
++    {
++        return;
++    }
++
++    std::string key = "Instance" + std::to_string(instance);
++    if (!disk.contains(key)) return;
++    toml::value& tbl = disk.at(key);
++    if (!tbl.is_table()) return;
++
++    RootTable[key] = tbl;
++}
++
++
+ Table GetLocalTable(int instance)
+ {
+     if (instance == -1)
+diff -ruN a/src/frontend/qt_sdl/Config.h b/src/frontend/qt_sdl/Config.h
+--- a/src/frontend/qt_sdl/Config.h	2026-12-01 20:15:45.162254291 +0100
++++ b/src/frontend/qt_sdl/Config.h	2026-12-01 20:17:00.710038544 +0100
+@@ -133,6 +133,10 @@
+ bool Load();
+ void Save();
+ 
++// Re-read Instance<instance> from disk, leaving the tables live instances
++// hold references to untouched (see implementation).
++void ReloadInstance(int instance);
++
+ Table GetLocalTable(int instance);
+ inline Table GetGlobalTable() { return GetLocalTable(-1); }
+ 
+diff -ruN a/src/frontend/qt_sdl/main.cpp b/src/frontend/qt_sdl/main.cpp
+--- a/src/frontend/qt_sdl/main.cpp	2026-12-01 20:15:45.258126322 +0100
++++ b/src/frontend/qt_sdl/main.cpp	2026-12-01 20:17:34.780317807 +0100
+@@ -36,6 +36,7 @@
+ #include <QVector>
+ #include <QCommandLineParser>
+ #include <QStandardPaths>
++#include <QTimer>
+ #ifndef _WIN32
+ #include <QGuiApplication>
+ #include <QSocketNotifier>
+@@ -75,6 +76,17 @@
+ const int kMaxEmuInstances = 16;
+ EmuInstance* emuInstances[kMaxEmuInstances];
+ 
++// SIGUSR1/SIGUSR2: add/remove a player in the running process. The handler
++// only raises flags; a QTimer on the main thread does the Qt work.
++const int kMaxLiveInstances = 4;
++#ifndef _WIN32
++static volatile sig_atomic_t pendingAddInstance = 0;
++static volatile sig_atomic_t pendingRemoveInstance = 0;
++#endif
++static QStringList liveDsFile;
++static QStringList liveGbaFile;
++static bool liveBoot = false;
++
+ CameraManager* camManager[2];
+ bool camStarted[2];
+ 
+@@ -165,6 +177,44 @@
+ }
+ 
+ 
++void addLiveInstance()
++{
++    int limit = kMaxLiveInstances;
++    if (limit > kMaxEmuInstances) limit = kMaxEmuInstances;
++
++    int id = -1;
++    for (int i = 1; i < limit; i++)
++    {
++        if (!emuInstances[i])
++        {
++            id = i;
++            break;
++        }
++    }
++    if (id == -1) return;
++
++    // pick up the Instance<N> table the launcher just wrote
++    Config::ReloadInstance(id);
++
++    if (!createEmuInstance()) return;
++    if (!emuInstances[id]) return;
++
++    emuInstances[id]->getMainWindow()->preloadROMs(liveDsFile, liveGbaFile, liveBoot);
++}
++
++void removeHighestInstance()
++{
++    for (int i = kMaxEmuInstances-1; i >= 1; i--)
++    {
++        if (emuInstances[i])
++        {
++            deleteEmuInstance(i);
++            return;
++        }
++    }
++}
++
++
+ void broadcastInstanceCommand(int cmd, QVariant& param, int sourceinst)
+ {
+     for (int i = 0; i < kMaxEmuInstances; i++)
+@@ -272,6 +322,14 @@
+     std::signal(signal, SIG_DFL);
+     qApp->quit();
+ }
++
++static void liveInstanceSignalHandler(int signal)
++{
++    if (signal == SIGUSR1)
++        pendingAddInstance = 1;
++    else if (signal == SIGUSR2)
++        pendingRemoveInstance = 1;
++}
+ #endif
+ 
+ int main(int argc, char** argv)
+@@ -317,6 +375,8 @@
+ #else
+     std::signal(SIGINT, signalHandler);
+     std::signal(SIGTERM, signalHandler);
++    std::signal(SIGUSR1, liveInstanceSignalHandler);
++    std::signal(SIGUSR2, liveInstanceSignalHandler);
+ #endif
+ 
+     printf("melonDS " MELONDS_VERSION "\n");
+@@ -418,6 +478,11 @@
+ 
+         if (memberSyntaxUsed) printf("Warning: use the a.zip|b.nds format at your own risk!\n");
+ 
++        // remembered so SIGUSR1 can boot the same ROM for a joining player
++        liveDsFile = dsfile;
++        liveGbaFile = gbafile;
++        liveBoot = options->boot;
++
+         win->preloadROMs(dsfile, gbafile, options->boot);
+ 
+         if (options->fullscreen)
+@@ -435,6 +500,25 @@
+         }
+     }
+ 
++#ifndef _WIN32
++    // signals only set flags; create/delete Qt instances here on the main thread
++    QTimer* liveInstanceTimer = new QTimer(&melon);
++    QObject::connect(liveInstanceTimer, &QTimer::timeout, []()
++    {
++        if (pendingAddInstance)
++        {
++            pendingAddInstance = 0;
++            addLiveInstance();
++        }
++        if (pendingRemoveInstance)
++        {
++            pendingRemoveInstance = 0;
++            removeHighestInstance();
++        }
++    });
++    liveInstanceTimer->start(100);
++#endif
++
+     int ret = melon.exec();
+ 
+     delete options;

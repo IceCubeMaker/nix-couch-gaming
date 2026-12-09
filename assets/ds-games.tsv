@@ -1,0 +1,522 @@
+# DS/3DS games: how split screen and single player handle each game. Read at
+# launch by scripts/ds-screens.py and scripts/split-screen.py (the live copy in
+# /etc/nixos first, so edits need no rebuild); the Emulator Settings tile edits it.
+# Columns (tab-separated):
+#   platform  nds or n3ds
+#   game      the ROM file name without its (...)/[...] tags and "1234 - "
+#             release numbers, matched case-insensitively (a tag outlives the file)
+#   screens   what the bottom screen is for:
+#               map       map, items, status (top is where you play)
+#               extended  both screens form one tall playfield
+#               touch     bottom screen is where you play
+#               both      two separate, equally important screens
+#   tagged    known (checked) or guess (sorted by name only; fix freely)
+#   saves     guests in split screen:
+#               own   each guest keeps a save under their Steam name
+#               copy  guests start from a copy of the host's save each session
+#                     (unlocked multiplayer); their changes are discarded
+# Games not listed: map, copy. The host always plays on their own real save.
+n3ds	Bravely Default	map	known	copy
+n3ds	Detective Pikachu	map	known	copy
+n3ds	Disney Epic Mickey - Power of Illusion	map	known	copy
+n3ds	Fire Emblem - Awakening	map	known	copy
+n3ds	Fire Emblem Echoes - Shadows of Valentia	map	known	copy
+n3ds	Kirby - Planet Robobot	map	known	copy
+n3ds	LEGO Batman 2 - DC Super Heroes	map	known	copy
+n3ds	Legend of Zelda, The - Tri Force Heroes	map	known	own
+n3ds	Mario Sports Superstars	map	known	copy
+n3ds	Phoenix Wright - Ace Attorney - Dual Destinies	map	known	copy
+n3ds	Pilotwings Resort	map	known	copy
+n3ds	Professor Layton and the Miracle Mask	both	known	copy
+n3ds	Pushmo	map	known	copy
+n3ds	Radiant Historia - Perfect Chronology	map	known	copy
+n3ds	Yo-Kai Watch	both	known	own
+n3ds	Yo-Kai Watch 2 - Psychic Specters	both	known	own
+n3ds	Yo-Kai Watch 3	both	known	own
+nds	Totally Spies 3 Secret Agents	map	guess	copy
+nds	Puzzle de Harvest Moon	touch	guess	copy
+nds	2-in-1 ATV Thunder Ridge Riders & Monster Trucks Mayhem	map	guess	copy
+nds	42 All-Time Classics	map	guess	copy
+nds	7 Wonders of the Ancient World	map	guess	copy
+nds	ATV - Quad Frenzy	map	guess	copy
+nds	Actionloop	touch	known	copy
+nds	Advance Wars - Dual Strike	touch	known	copy
+nds	Age of Empires - The Age of Kings	touch	known	copy
+nds	Akachan wa Doko Kara Kuru no	touch	guess	copy
+nds	Akumajou Dracula - Gallery of Labyrinth	map	known	copy
+nds	Akumajou Dracula - Sougetsu no Juujika	map	known	copy
+nds	Alex Rider - Stormbreaker	map	guess	copy
+nds	Animal Crossing - Wild World	extended	known	own
+nds	Animal Genius	touch	known	copy
+nds	Animal Paradise	touch	guess	copy
+nds	Animaniacs - Lights, Camera, Action!	map	guess	copy
+nds	Animates	map	guess	copy
+nds	Anno 1701	touch	known	copy
+nds	Another Code - Futatsu no Kioku	both	known	copy
+nds	Another Code - Two Memories	both	known	copy
+nds	Arctic Tale	map	guess	copy
+nds	Are You Smarter Than A Fifth Grader	touch	known	copy
+nds	Arthur and the Invisibles	map	guess	copy
+nds	Arthur and the Minimoys	map	guess	copy
+nds	Asphalt - Urban GT	map	known	copy
+nds	Asphalt Urban GT 2	map	known	copy
+nds	Asterix & Obelix XXL 2 - Mission Wifix	map	guess	copy
+nds	Asterix at the Olympic Games	map	guess	copy
+nds	Atarimix Happy 10 Games	map	guess	copy
+nds	Avatar - The Last Airbender	map	guess	copy
+nds	Avatar The Last Airbender - The Burning Earth	map	guess	copy
+nds	B-17 Fortress in the Sky	map	guess	copy
+nds	Backyard Basketball 2008	map	guess	copy
+nds	Backyard Football 2008	map	guess	copy
+nds	Backyard Hockey 2008	map	guess	copy
+nds	Balls Of Fury	map	guess	copy
+nds	Barbie as the Island Princess	touch	guess	copy
+nds	Barbie in the 12 Dancing Princesses	touch	guess	copy
+nds	Battles of Prince of Persia	map	guess	copy
+nds	Ben 10 Protector of Earth	map	guess	copy
+nds	Best Of Card Games	touch	known	copy
+nds	Best Of Tests DS	touch	known	copy
+nds	Best of Board Games DS	touch	known	copy
+nds	Biene Maja Klatschmohnwiese In Gefahr	touch	guess	copy
+nds	Big Brain Academy	touch	known	copy
+nds	Big Catch Bass Fishing	map	guess	copy
+nds	Big Mutha Truckers	map	guess	copy
+nds	Biker Mice From Mars	map	guess	copy
+nds	Billiard Action	touch	guess	copy
+nds	Bio Hazard - Deadly Silence	map	known	copy
+nds	Bionicle Heroes	map	guess	copy
+nds	Blades of Thunder II	map	guess	copy
+nds	Bleach The Blade of Fate	map	known	copy
+nds	Bomberman	extended	known	copy
+nds	Bomberman Land Touch!	both	known	copy
+nds	Bomberman Story DS	map	known	copy
+nds	Boogie	touch	guess	copy
+nds	Boulder Dash Rocks	map	guess	copy
+nds	Brain Age - Train Your Brain in Minutes a Day	both	known	copy  # book-style (held sideways)
+nds	Brain Age 2 - More Training in Minutes a Day	both	known	copy  # book-style (held sideways)
+nds	Brain Boost Beta Wave	touch	known	copy
+nds	Brain Boost Gamma Wave	touch	known	copy
+nds	Brain Buster Puzzle Pak	touch	known	copy
+nds	Bratz - Forever Diamondz	touch	guess	copy
+nds	Bratz 4 Real	touch	guess	copy
+nds	Bratz Ponyz	touch	guess	copy
+nds	Break 'em All	extended	known	copy
+nds	Brick Em All DS	extended	known	copy
+nds	Brothers In Arms	map	known	copy
+nds	Bubble Bobble DS	map	known	copy
+nds	Bubble Bobble Double Shot	map	known	copy
+nds	Bubble Bobble Revolution	touch	guess	copy
+nds	Burnout Legends	map	known	copy
+nds	Bust-A-Move DS	extended	known	copy
+nds	CSI Dark Motives	touch	known	copy
+nds	Cake Mania	touch	known	copy
+nds	Call Of Duty 4	map	known	copy
+nds	Cars	map	known	copy
+nds	Cars Mater National	map	guess	copy
+nds	Cars Mater-National Championship	map	guess	copy
+nds	Cartoon Network Racing	map	known	copy
+nds	Castlevania - Dawn of Sorrow	map	known	copy
+nds	Castlevania - Portrait of Ruin	map	known	copy
+nds	Catch! Touch! Yoshi!	extended	known	copy
+nds	Catz	touch	known	copy
+nds	Catz 2	touch	known	copy
+nds	Chameleon To Dye For	touch	guess	copy
+nds	Charlottes Web	map	guess	copy
+nds	Chess	touch	known	copy
+nds	Chessmaster The Art of Learning	touch	known	copy
+nds	Chibi-Robo Park Patrol	map	known	copy
+nds	Chicken Attack DS	map	guess	copy
+nds	Chicken Shoot	touch	known	copy
+nds	Children of Mana	map	known	copy
+nds	Chokkan Hitofude	touch	known	copy
+nds	Chou Shittou Caduceus	touch	known	copy
+nds	Classic Action Devilish	map	guess	copy
+nds	Clever Kids Dino Land	touch	guess	copy
+nds	Clever Kids Pony World	touch	guess	copy
+nds	Clubhouse Games	touch	known	copy
+nds	Cocoto Kart Racer	map	known	copy
+nds	Cocoto Racer	map	guess	copy
+nds	Code Lyoko	map	guess	copy
+nds	Contact	map	guess	copy
+nds	Contra 4	extended	known	copy
+nds	Cookie And Cream	touch	guess	copy
+nds	Cooking Mama	touch	known	copy
+nds	Crash Bandicoot Festival	map	guess	copy
+nds	Crash Boom Bang!	map	known	copy
+nds	Crash of the Titans	map	known	copy
+nds	Crayola Treasure Adventures	touch	guess	copy
+nds	Crazy Frog Racer	map	guess	copy
+nds	Crazy Pig	map	guess	copy
+nds	Custom Robo Arena	both	known	copy
+nds	DTM Race Driver 3 Create and Race	map	guess	copy
+nds	Deal Or No Deal	touch	known	copy
+nds	Digimon World - Dawn	map	known	own
+nds	Digimon World Dusk	map	known	own
+nds	Disney Friends	touch	guess	copy
+nds	Disney Princess Magical Jewels	touch	guess	copy
+nds	Dolphin Island	touch	guess	copy
+nds	Donkey Kong Jungle Climber	extended	known	copy
+nds	Dora The Explorer Saves The Mermaids	touch	guess	copy
+nds	Dr Kawashima's Brain Training - How Old Is Your Brain	both	known	copy  # book-style (held sideways)
+nds	Dragon Quest Monsters Joker	map	known	own
+nds	Dragonball Z Goku Densetsu	map	guess	copy
+nds	Drake and Josh Talent Showdown	map	guess	copy
+nds	Drawn To Life	touch	known	copy
+nds	Dynasty Warriors DS Fighters Battle	map	known	copy
+nds	EA Playground	both	known	copy
+nds	Ed Edd n Eddy Scam of the Century	map	guess	copy
+nds	Ed's Farm -	touch	guess	copy
+nds	El Tigre Make My Mule	map	guess	copy
+nds	Elf Bowling 1 & 2	touch	known	copy
+nds	Emma at the Farm	touch	guess	copy
+nds	Enchanted	map	guess	copy
+nds	Essential Sudoku DS	touch	known	copy
+nds	FIFA 08	map	known	copy
+nds	FIFA World Cup 2006	map	known	copy
+nds	Famicom Wars DS	touch	known	copy
+nds	Fashion Designer Style Icon	touch	known	copy
+nds	Final Fantasy III	map	known	copy
+nds	Final Fantasy Tactics A2 Fuuketsu no Grimoire	map	known	copy
+nds	Final Fantasy XII Revenant Wings	touch	known	copy
+nds	Fish Tycoon	touch	known	copy
+nds	Flash Focus Vision Training In Minutes A Day	both	known	copy  # book-style (held sideways)
+nds	Fosters Home For Imaginary Friends Imagination Invaders	map	guess	copy
+nds	Front Mission	map	known	copy
+nds	Fullmetal Alchemist Trading Card Game	touch	known	copy
+nds	Geometry Wars Galaxies	map	known	copy
+nds	Glory Days 2	map	guess	copy
+nds	Go Diego Go Safari Rescue	touch	guess	copy
+nds	Go West	touch	guess	copy
+nds	Godzilla Unleashed Double Smashed	map	known	copy
+nds	Hamsterz 2	touch	known	copy
+nds	Hannah Montana Music Jam	touch	guess	copy
+nds	Happy Hippos	touch	guess	copy
+nds	Harvest Moon DS v1.1	map	known	own
+nds	Heroes of Mana	touch	known	copy
+nds	High School Musical Makin The Cut	touch	guess	copy
+nds	Hippatte! Puzzle Bobble	extended	known	copy
+nds	Holly Hobbie And Friends	touch	guess	copy
+nds	Hoshigami Remix	map	guess	copy
+nds	How the Grinch Stole Christmas	map	guess	copy
+nds	I Did It Mum Boy	touch	guess	copy
+nds	I Did It Mum Girl	touch	guess	copy
+nds	I Spy Fun House	touch	known	copy
+nds	Imagine Babies	touch	known	copy
+nds	Imagine Fashion Designer	touch	known	copy
+nds	Imagine Happy Cooking	touch	known	copy
+nds	Imagine Pet Vet	touch	known	copy
+nds	Interactive Storybook DS Series 1	touch	known	copy
+nds	Interactive Storybook DS Series 2	touch	known	copy
+nds	Interactive Storybook DS Series 3	touch	known	copy
+nds	Jam Sessions	touch	known	copy
+nds	Jenga World Tour	touch	known	copy
+nds	Jewel Quest Expeditions	touch	known	copy
+nds	Juiced 2  Hot Import Nights	map	guess	copy
+nds	Kahashima Ryuuta Kyouju no Nou o Kitaeru Otona DS Training	both	known	copy  # book-style (held sideways)
+nds	Kamelon	touch	known	copy
+nds	Kid Paddle Blorks Invasion	touch	guess	copy
+nds	Kirby Super Star Ultra	map	known	copy
+nds	Kurupoto Cool Cool Stars	touch	known	copy
+nds	Lanfeust of Troy	map	guess	copy
+nds	Left Or Right Ambidextrous Challenge	touch	known	copy
+nds	Legend of Zelda, The - Spirit Tracks	touch	known	copy
+nds	Lego Star Wars The Complete Saga	map	known	copy
+nds	Lifesigns Surgical Unit	touch	known	copy
+nds	Looney Tunes - Duck Amuck	touch	known	copy
+nds	Luminous_Arc	map	guess	copy
+nds	Madden NFL 08	map	known	copy
+nds	Mah Jong Quest Expeditions	touch	known	copy
+nds	Mahjong	touch	known	copy
+nds	Mario & Luigi - Bowser's Inside Story	map	known	copy
+nds	Mario & Luigi - Partners in Time	map	known	copy
+nds	Mario & Sonic at the Olympic Winter Games	map	known	copy
+nds	Mario Kart DS	map	known	copy
+nds	Mario Party DS	both	known	copy
+nds	Master Jin Jins IQ Challenge	map	guess	copy
+nds	Master of Illusion	touch	known	copy
+nds	Math Play	touch	known	copy
+nds	MegaMan Star Force Dragon	map	known	own
+nds	MegaMan Star Force Leo	map	known	own
+nds	MegaMan Star Force Pegasus	map	known	own
+nds	Mijn Dierenpension	touch	known	copy
+nds	Minna de Wai Wai Kokoto Kart	map	known	copy
+nds	My Animal Centre in Australia	touch	known	copy
+nds	My Animal School	touch	known	copy
+nds	My Best Friends Cats and Dogs	touch	known	copy
+nds	My Horse and Me	touch	guess	copy
+nds	My Little Flufties	touch	guess	copy
+nds	My Pet Dolphin	touch	guess	copy
+nds	My Sims	touch	guess	copy
+nds	My Spanish Coach	touch	known	copy
+nds	My Word Coach	touch	known	copy
+nds	Myst	touch	known	copy
+nds	Namco Museum DS	map	known	copy
+nds	Nancy Drew The Deadly Secret Of Olde World Park	touch	known	copy
+nds	Napoleon Dynamite The Game	map	guess	copy
+nds	Narnia Koku Monogatari - Lion to Majo	map	guess	copy
+nds	Naruto Path of the Ninja	map	known	copy
+nds	Need For Speed ProStreet	map	known	copy
+nds	Neves	touch	guess	copy
+nds	New Rainbow Islands	extended	known	copy
+nds	New Super Mario Bros.	map	known	copy
+nds	New Touch Game Party	touch	known	copy
+nds	Nicktoons Attack of the Toybots	map	guess	copy
+nds	Nintendo Touch Golf - Birdie Challenge	map	known	copy
+nds	OMG 26 Our Mini Games	touch	known	copy
+nds	Oide yo Doubutsu no Mori	extended	known	own
+nds	Operation Vietnam	map	guess	copy
+nds	Orcs And Elves	map	guess	copy
+nds	Original Frisbee Disc Sports Ultimate and Golf	map	guess	copy
+nds	Osawari Tantei Ozawa Rina	touch	known	copy
+nds	Otona no DS Golf	map	guess	copy
+nds	Panzer Tactics	map	guess	copy
+nds	Paws And Claws Dogs And Cats Best Friends	touch	known	copy
+nds	Petz Hamsterz Life 2	touch	known	copy
+nds	Petz Horsez 2	touch	known	copy
+nds	Petz Wild Animals Dolphinz	touch	known	copy
+nds	Phoenix Wright Trials And Tribulations	both	known	copy
+nds	Pippa Funnell 2 Farm Adventures	touch	guess	copy
+nds	Plants vs. Zombies	touch	known	copy
+nds	Pokemon - Black Version 2	map	known	own
+nds	Pokemon - HeartGold Version	map	known	own
+nds	Pokemon - Pearl Version	map	known	own
+nds	Pokemon - Platinum Version	map	known	own
+nds	Pokemon - SoulSilver Version	map	known	own
+nds	Pokemon - White Version 2	map	known	own
+nds	Pokemon Black	map	known	own
+nds	Pokemon Conquest	map	known	own
+nds	Pokemon Diamond Sun And Moon Completed	map	known	own
+nds	Pokemon Mystery Dungeon - Blue Rescue Team	map	known	own
+nds	Pokemon Mystery Dungeon - Explorers of Sky	map	known	own
+nds	Pokemon Platinum Fusion Grillo 1.0	map	known	own
+nds	Pokémon Link!	touch	known	copy
+nds	Pokémon Ranger	touch	known	copy
+nds	Pokémon Torouze	touch	known	copy
+nds	Pokémon Trozei!	touch	known	copy
+nds	Polarium	touch	known	copy
+nds	Pony Friends	touch	guess	copy
+nds	Power Play Pool	touch	guess	copy
+nds	Power Rangers Super Legends	map	guess	copy
+nds	Practise English	touch	known	copy
+nds	Princess Natasha	touch	guess	copy
+nds	Prism Light the Way	touch	known	copy
+nds	Pro Evolution Soccer 6	map	known	copy
+nds	Professional Fisherman's Tour Northern Hemisphere	map	guess	copy
+nds	Professor Layton and the Curious Village	both	known	copy
+nds	Professor's Brain Trainer -  Logic	touch	known	copy
+nds	Professor's Brain Trainer - Memory	touch	known	copy
+nds	Puppy Luv Spa and Resort	touch	known	copy
+nds	Purr Pals	touch	known	copy
+nds	Puyo Pop Fever	map	known	copy
+nds	Puyo Puyo Fever	map	known	copy
+nds	Puyo Puyo! 15th Anniversary	map	known	copy
+nds	Puzzle League DS	both	known	copy  # book-style (held sideways)
+nds	Puzzle Quest	touch	known	copy
+nds	Puzzle Series Vol. 1 - Jigsaw Puzzle	touch	known	copy
+nds	Puzzle Series Vol. 2 - Crossword	touch	known	copy
+nds	Puzzle Series Vol. 5 - Slither Link	touch	known	copy
+nds	Puzzle Series Vol. 6 - Illust Logic	touch	known	copy
+nds	Puzzle Series Vol. 7 - Crossword 2	touch	known	copy
+nds	Puzzle Series Vol. 8 - Nankuro	touch	known	copy
+nds	Puzzle Series Vol. 9 - Sudoku 2 Deluxe	touch	known	copy
+nds	Puzzle Series Vol.3 - Sudoku	touch	known	copy
+nds	Puzzle series Vol. 4 - Kakuro	touch	known	copy
+nds	Quickspot	touch	known	copy
+nds	Race Driver Create & Race	map	guess	copy
+nds	Rafa Nadal Tennis	map	known	copy
+nds	Rainbow Islands Revolution	extended	known	copy
+nds	Ratatouille	map	guess	copy
+nds	Ratatouille Food Frenzy	map	guess	copy
+nds	Ratonpolis	touch	guess	copy
+nds	Rayman DS	map	known	copy
+nds	Rayman Raving Rabbids	map	known	copy
+nds	Rayman Raving Rabbids 2	map	known	copy
+nds	Real Football 2008	map	known	copy
+nds	Resident Evil - Deadly Silence	map	known	copy
+nds	Retro Atari Classics	map	guess	copy
+nds	Rhythm n Notes	touch	known	copy
+nds	Ridge Racer DS	map	known	copy
+nds	Riding Star 3	touch	guess	copy
+nds	Robots	map	guess	copy
+nds	Rub Rabbits!, The	touch	known	copy
+nds	Rune Factory A Fantasy Harvest Moon	map	known	own
+nds	SBK - Snowboard Kids	map	guess	copy
+nds	SEGA Casino	touch	known	copy
+nds	Sawaru Made in Wario	touch	known	copy
+nds	Schaakmat	touch	known	copy
+nds	Scooby Doo! Who's Watching Who	map	guess	copy
+nds	Scooby Doo! Whos Watching Who	map	guess	copy
+nds	Scooby-Doo! Unmasked	map	guess	copy
+nds	Scrabble Interactive 2007 Edition	touch	known	copy
+nds	Scurge Hive	map	known	copy
+nds	Sea Monsters A Prehistoric Adventure	map	guess	copy
+nds	Sea World - Shamu's Deep Sea Adventures	touch	guess	copy
+nds	Sega Presents Touch Darts	touch	known	copy
+nds	Seiken Densetsu DS - Children of Mana	map	known	copy
+nds	Shichida Shiki Training - Unou Tanren Unotan DS - Shun Kan Shoubu! Handanryoku	touch	known	copy
+nds	Shichida Shiki Training - Unou Tanren Unotan DS - Shun Kan Shoubu! Kiokuryoku	touch	known	copy
+nds	Shichida Shiki Training - Unou Tanren Unotan DS - Shun Kan Shoubu! Shuuchuuryoku.n	touch	known	copy
+nds	Showtime Championship Boxing	map	guess	copy
+nds	Shrek - Super Slam	map	guess	copy
+nds	Shrek 3	map	guess	copy
+nds	Shrek Ogres and Dronkeys	map	guess	copy
+nds	Shrek Smash 'n Crash Racing	map	known	copy
+nds	Sight Training	touch	known	copy  # book-style (held sideways)
+nds	Sim City DS	touch	known	copy
+nds	Simple DS Series Vol. 2 - The Billiards	touch	guess	copy
+nds	Simple DS Series Vol. 4 - The Block Kuzushi	extended	known	copy
+nds	Sims 2 - Hacha Mecha Hotel Life	touch	guess	copy
+nds	Smart Boys Gameroom	touch	guess	copy
+nds	Smart Girls Playhouse	touch	guess	copy
+nds	Snood 2 - On Vacation	touch	guess	copy
+nds	Snowboard Kids Party	map	guess	copy
+nds	Solitare Overload	touch	known	copy
+nds	Sonic Rush	extended	known	copy
+nds	Sonic Rush Adventure	extended	known	copy
+nds	Space Invaders DS	map	known	copy
+nds	Space Invaders Revolution	map	known	copy
+nds	Spanish for Everyone	touch	known	copy
+nds	Spectrobes	map	known	own
+nds	Spelling Challenges And More	touch	known	copy
+nds	Spider-Man - Battle for New York	map	guess	copy
+nds	Spider-Man 2	map	known	copy
+nds	Spider-Man Friend Or Foe	map	guess	copy
+nds	SpiderMan 3	map	known	copy
+nds	SpongeBob SquarePants - Creature From the Krusty Krab	map	guess	copy
+nds	SpongeBob SquarePants - The Yellow Avenger	map	guess	copy
+nds	Spongebob Squarepants and Friends - Battle For Volcano Island	map	guess	copy
+nds	Spongebobs Atlantis Squarepantis	map	guess	copy
+nds	Sprung - The Dating Game	touch	guess	copy
+nds	Spyro - Shadow Legacy	map	known	copy
+nds	Star Fox Command	map	known	copy
+nds	Star Trek - Tactical Assault	map	guess	copy
+nds	Star Wars - Lethal Alliance	map	known	copy
+nds	Star Wars Episode III - Revenge Of The Sith	map	guess	copy
+nds	Star Wars Episode III - Sith no Fukushuu	map	guess	copy
+nds	Strawberry Shortcake - Strawberryland Games	touch	guess	copy
+nds	Strawberry Shortcake The Four Seasons Cake	touch	guess	copy
+nds	Sudoku Gridmaster	touch	known	copy
+nds	Sudoku Mania	touch	known	copy
+nds	Sudokumaniacs	touch	known	copy
+nds	Sudokuro	touch	known	copy
+nds	Super Black Bass - Dynamic Shot	map	guess	copy
+nds	Super Black Bass Fishing	map	guess	copy
+nds	Super Collapse 3	touch	known	copy
+nds	Super Fruitfall DS	touch	known	copy
+nds	Super Mario 64 DS	map	known	copy
+nds	Super Mario 64 DS Never Was	map	known	copy
+nds	Super Monkey Ball - Touch & Roll	map	known	copy
+nds	Super Monkey Ball DS	map	known	copy
+nds	Super Princess Peach	map	known	copy
+nds	Superman Returns - The Videogame	map	guess	copy
+nds	Surf's Up	map	guess	copy
+nds	TMNT	map	guess	copy
+nds	Tak - The Great Juju Challenge	map	guess	copy
+nds	Tamagotchi Connection - Corner Shop	touch	known	own
+nds	Tamagotchi Connection - Corner Shop 2	touch	known	own
+nds	Tamagotchi Connexion - Corner Shop	touch	known	own
+nds	Tamagotchi Connexion - Corner Shop 2	touch	known	own
+nds	Tamagotchi no Puchi Puchi Omisecchi Gohi-Kini	touch	known	own
+nds	Tamagotchi no PuchiPuchi Omisecchi	touch	known	own
+nds	Tank Battles	map	guess	copy
+nds	Tank Beat	map	guess	copy
+nds	Tao Mamono no Tou to Mahou no Tamago	map	guess	copy
+nds	Tao's Adventure - Curse of the Demon Seal	map	guess	copy
+nds	Teenage Mutant Ninja Turtles 3 - Mutant Nightmare	map	guess	copy
+nds	Telly Addicts	touch	known	copy
+nds	Tenchu Dark Secret	map	known	copy
+nds	Tenchu Dark Shadow	map	known	copy
+nds	Tennis Masters	map	guess	copy
+nds	Tetris DS	map	known	copy
+nds	Texas Hold 'Em Poker DS	touch	known	copy
+nds	Texas Hold 'em Poker Pack	touch	known	copy
+nds	That's So Raven - Psychic on the Scene	map	guess	copy
+nds	The Bee Game	touch	guess	copy
+nds	The Cheetah Girls Pop Star Sensations	touch	guess	copy
+nds	The Chronicles of Narnia - The Lion, The Witch and The Wardrobe	map	guess	copy
+nds	The Golden Compass	map	guess	copy
+nds	The Legend of Spyro The Eternal Night	map	known	copy
+nds	The Legend of Zelda - Phantom Hourglass	touch	known	copy
+nds	The New York Times Crosswords	touch	known	copy
+nds	The Settlers	touch	known	copy
+nds	The Simpsons Game	map	guess	copy
+nds	The Sims 2	touch	guess	copy
+nds	The Sims 2 - Pet Wan Nyan Life	touch	guess	copy
+nds	The Sims 2 - Pets	touch	guess	copy
+nds	The Sims 2 Castaway	touch	guess	copy
+nds	The Suite Life of Zack & Cody - Tipton Trouble	map	guess	copy
+nds	The Suite Life of Zack and Cody Circle of Spies	map	guess	copy
+nds	The Urbz - Sims in the City	touch	guess	copy
+nds	The Whitaker Family Presents Horse Life	touch	guess	copy
+nds	The Wild West	map	guess	copy
+nds	Theme Park	touch	known	copy
+nds	Thrillville Off The Rails	map	guess	copy
+nds	Tiger Woods PGA Tour	map	known	copy
+nds	Tiger Woods PGA Tour 08	map	known	copy
+nds	Time Ace	map	guess	copy
+nds	Tom Clancy's Splinter Cell - Chaos Theory	map	known	copy
+nds	Tom and Jerry Tales	map	guess	copy
+nds	Tomb Raider - Legend	map	known	copy
+nds	Tony Hawk's American Sk8land	map	known	copy
+nds	Tony Hawk's Downhill Jam	map	known	copy
+nds	Tony Hawks Proving Ground	map	known	copy
+nds	ToonDoku	touch	known	copy
+nds	Tootuff - Mission Nadia	touch	guess	copy
+nds	Top Gun	map	guess	copy
+nds	Top Spin 2	map	known	copy
+nds	Top Trumps Dogs and Dinosaurs	touch	guess	copy
+nds	Top Trumps Horror and Predators	touch	guess	copy
+nds	Totally Spies! 2 - Undercover	map	guess	copy
+nds	Touch Detective	touch	known	copy
+nds	Touch Detective 2 1-2	touch	known	copy
+nds	Touch the Dead	touch	known	copy
+nds	Touch! Bomberman Land	both	known	copy
+nds	TouchMaster	touch	known	copy
+nds	Trace Memory	both	known	copy
+nds	Transformers - Autobots	map	guess	copy
+nds	Transformers - Decepticons	map	guess	copy
+nds	Trauma Center - Under the Knife	touch	known	copy
+nds	Trioncube	touch	known	copy
+nds	True Swing Golf	map	guess	copy
+nds	Tsubasa Chronicle Vol 2	map	guess	copy
+nds	Turn It Around	touch	known	copy
+nds	Ultimate Mortal Kombat	map	known	copy
+nds	Ultimate Puzzle Games Sudoku Edition	touch	known	copy
+nds	Ultimate Spider-Man	map	known	copy
+nds	Undercover Dual Motives	touch	known	copy
+nds	Underground Pool	touch	guess	copy
+nds	Uno 52	touch	known	copy
+nds	Uno, Skip-Bo, Uno Freefall	touch	known	copy
+nds	Vegas Casino High 5	touch	known	copy
+nds	Viewtiful Joe - Double Trouble!	map	known	copy
+nds	Viewtiful Joe - Scratch!	touch	known	copy
+nds	WWE Smackdown vs Raw 2008	map	known	copy
+nds	Warhammer 40k Squad Command	touch	known	copy
+nds	Wario Master of Disguise	map	known	copy
+nds	WarioWare Touched!	touch	known	copy
+nds	Whac-A-Mole	touch	known	copy
+nds	Who Wants To Be A Millionaire	touch	known	copy
+nds	Wiffle Ball	map	guess	copy
+nds	Winx Club - Quest for the Codex	map	guess	copy
+nds	World Championship Poker	touch	known	copy
+nds	World Championship Poker Deluxe Series	touch	known	copy
+nds	World Series of Poker 2008 Battle for the Bracelets	touch	known	copy
+nds	World Snooker Championship	touch	guess	copy
+nds	Worms - Open Warfare	map	guess	copy
+nds	Worms Open Warfare 2	map	guess	copy
+nds	X-Men - The Official Game	map	known	copy
+nds	Yawaraka Atama Juku	touch	known	copy
+nds	Yoshi Touch & Go	extended	known	copy
+nds	Yoshi's Island DS	extended	known	copy
+nds	Ys Strategy	map	guess	copy
+nds	Yu-Gi-Oh GX Card Almanac	touch	known	copy
+nds	Yu-Gi-Oh World Championship 2008	touch	known	copy
+nds	Yu-Gi-Oh! Duel Monsters - Nightmare Troubadour	touch	known	copy
+nds	Yu-Gi-Oh! Nightmare Troubadour	touch	known	copy
+nds	Yu-Gi-Oh! World Championship 2007	map	known	copy
+nds	Zendoku	touch	known	copy
+nds	Zoey 101 Field Trip Fiasco	map	guess	copy
+nds	Zoo Hospital	touch	known	copy
+nds	Zoo Keeper	touch	known	copy
+nds	Zoo Tycoon - Doubutsuen wo Tukurou!	touch	known	copy
+nds	Zoo Tycoon DS	touch	known	copy

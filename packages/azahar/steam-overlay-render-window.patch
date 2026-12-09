@@ -1,0 +1,232 @@
+--- a/src/citra_qt/bootmanager.cpp	2026-12-01 19:18:06.403077614 +0100
++++ b/src/citra_qt/bootmanager.cpp	2026-12-01 19:18:06.403913126 +0100
+@@ -2,15 +2,20 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the license.txt file included.
+ 
++#include <cstdlib>
+ #include <QApplication>
+ #include <QHBoxLayout>
+ #include <QKeyEvent>
+ #include <QMessageBox>
+ #include <QPainter>
++#include <QScreen>
+ #include <QWindow>
+ #include "citra_qt/bootmanager.h"
+ #include "citra_qt/citra_qt.h"
+ #include "citra_qt/util/util.h"
++#if defined(__linux__) || defined(__FreeBSD__)
++#include "citra_qt/xlib_render_window.h"
++#endif
+ #include "common/color.h"
+ #include "common/microprofile.h"
+ #include "common/scm_rev.h"
+@@ -641,6 +646,19 @@
+     OnFramebufferSizeChanged();
+ }
+ 
++// AZAHAR_FULL_SIZE_FIRST_FRAME: give the main render surface its screen's size
++// before its native window exists. Otherwise the first frame (and swapchain) is
++// Qt's default 100x30, and Steam's in-game overlay sizes itself from the first
++// frame and never draws over the game (same as Dolphin's render window).
++static void FullSizeFirstFrame(QWidget* child, bool is_secondary) {
++    if (is_secondary || !std::getenv("AZAHAR_FULL_SIZE_FIRST_FRAME")) {
++        return;
++    }
++    if (const QScreen* screen = QGuiApplication::primaryScreen()) {
++        child->resize(screen->size());
++    }
++}
++
+ bool GRenderWindow::InitRenderTarget() {
+     {
+         // Create a dummy render widget so that Qt
+@@ -690,6 +708,19 @@
+ 
+     // Update the Window System information with the new render target
+     window_info = GetWindowSystemInfo(child_widget->windowHandle());
++#if defined(__linux__) || defined(__FreeBSD__)
++    // AZAHAR_XLIB_RENDER_WINDOW (Vulkan, main screen): draw into an Xlib window
++    // Steam's overlay can track (citra_qt/xlib_render_window.h).
++    if (!is_secondary && graphics_api == Settings::GraphicsAPI::Vulkan &&
++        window_info.type == Frontend::WindowSystemType::X11) {
++        void* display = nullptr;
++        void* window = nullptr;
++        if (XlibRenderWindow::Create("Azahar", &display, &window)) {
++            window_info.display_connection = display;
++            window_info.render_surface = window;
++        }
++    }
++#endif
+ 
+     child_widget->resize(Core::kScreenTopWidth, Core::kScreenTopHeight + Core::kScreenBottomHeight);
+ 
+@@ -751,6 +782,7 @@
+     // WA_DontShowOnScreen, WA_DeleteOnClose
+     auto child = new OpenGLRenderWidget(this, system, is_secondary);
+     child_widget = child;
++    FullSizeFirstFrame(child_widget, is_secondary);
+     child_widget->windowHandle()->create();
+ 
+     if (!main_context) {
+@@ -811,6 +843,7 @@
+ void GRenderWindow::InitializeVulkan() {
+     auto child = new VulkanRenderWidget(this);
+     child_widget = child;
++    FullSizeFirstFrame(child_widget, is_secondary);
+     child_widget->windowHandle()->create();
+     main_context = std::make_unique<DummyContext>();
+ }
+--- a/src/citra_qt/CMakeLists.txt	2026-12-01 19:18:06.403519219 +0100
++++ b/src/citra_qt/CMakeLists.txt	2026-12-01 19:18:06.404043420 +0100
+@@ -300,6 +300,12 @@
+ target_link_libraries(citra_qt PRIVATE Boost::boost nihstro-headers Qt6::Widgets Qt6::Multimedia Qt6::Concurrent)
+ target_link_libraries(citra_qt PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
+ 
++if (UNIX AND NOT APPLE AND NOT ANDROID)
++    find_package(X11 REQUIRED)
++    target_sources(citra_qt PRIVATE xlib_render_window.cpp xlib_render_window.h)
++    target_link_libraries(citra_qt PRIVATE X11::X11)
++endif()
++
+ if (MINGW)
+     target_link_libraries(citra_qt PRIVATE dwmapi)
+ endif()
+--- a/src/citra_qt/xlib_render_window.cpp	1970-01-01 01:00:00.000000000 +0100
++++ b/src/citra_qt/xlib_render_window.cpp	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,110 @@
++// Copyright Citra Emulator Project / Azahar Emulator Project
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <thread>
++#include <unistd.h>
++#include <X11/Xatom.h>
++#include <X11/Xlib.h>
++#include <X11/Xutil.h>
++#include "citra_qt/xlib_render_window.h"
++
++namespace XlibRenderWindow {
++
++namespace {
++Display* g_display = nullptr;
++Window g_window = 0;
++
++void SetCardinal(Display* dpy, Window win, const char* name, unsigned long value) {
++    XChangeProperty(dpy, win, XInternAtom(dpy, name, False), XA_CARDINAL, 32, PropModeReplace,
++                    reinterpret_cast<unsigned char*>(&value), 1);
++}
++
++// Reads the window's events through Xlib, which is where Steam's overlay looks
++// for focus and input. The game itself takes no input from this window (pads
++// come through SDL). For the first seconds it also stays above Azahar's own
++// Qt window, which goes fullscreen once the game has booted.
++void Pump() {
++    const auto start = std::chrono::steady_clock::now();
++    for (;;) {
++        while (XPending(g_display)) {
++            XEvent event;
++            XNextEvent(g_display, &event);
++            if (event.type == VisibilityNotify && event.xvisibility.state != VisibilityUnobscured &&
++                std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
++                XRaiseWindow(g_display, g_window);
++                XSetInputFocus(g_display, g_window, RevertToParent, CurrentTime);
++            }
++        }
++        std::this_thread::sleep_for(std::chrono::milliseconds(5));
++    }
++}
++} // Anonymous namespace
++
++bool Create(const std::string& title, void** display, void** window) {
++    if (!g_window) {
++        if (!std::getenv("AZAHAR_XLIB_RENDER_WINDOW")) {
++            return false;
++        }
++        XInitThreads();
++        Display* dpy = XOpenDisplay(nullptr);
++        if (!dpy) {
++            return false;
++        }
++        const int screen = DefaultScreen(dpy);
++        // AZAHAR_XLIB_GEOMETRY=WxH+X+Y: a normal window there (split-screen's
++        // tile) instead of a fullscreen one; AZAHAR_XLIB_WINDOW_TITLE names it.
++        unsigned width = DisplayWidth(dpy, screen), height = DisplayHeight(dpy, screen);
++        int x = 0, y = 0;
++        const char* geometry = std::getenv("AZAHAR_XLIB_GEOMETRY");
++        const bool windowed =
++            geometry && std::sscanf(geometry, "%ux%u+%d+%d", &width, &height, &x, &y) == 4;
++        const char* title_env = std::getenv("AZAHAR_XLIB_WINDOW_TITLE");
++        const std::string name = title_env ? title_env : title;
++        XSetWindowAttributes attrs{};
++        attrs.background_pixel = BlackPixel(dpy, screen);
++        attrs.event_mask = StructureNotifyMask | FocusChangeMask | KeyPressMask | KeyReleaseMask |
++                           ExposureMask | VisibilityChangeMask;
++        const Window win =
++            XCreateWindow(dpy, RootWindow(dpy, screen), x, y, width, height, 0, CopyFromParent,
++                          InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &attrs);
++        XStoreName(dpy, win, name.c_str());
++        if (windowed) {   // keep the given place and size when mapped
++            XSizeHints* hints = XAllocSizeHints();
++            hints->flags = USPosition | USSize;
++            hints->x = x;
++            hints->y = y;
++            hints->width = static_cast<int>(width);
++            hints->height = static_cast<int>(height);
++            XSetWMNormalHints(dpy, win, hints);
++            XFree(hints);
++        }
++        char res_name[] = "azahar";
++        char res_class[] = "Azahar";
++        XClassHint hint{res_name, res_class};
++        XSetClassHint(dpy, win, &hint);
++        SetCardinal(dpy, win, "_NET_WM_PID", static_cast<unsigned long>(getpid()));
++        if (const char* game = std::getenv("SteamGameId")) {
++            SetCardinal(dpy, win, "STEAM_GAME", std::strtoul(game, nullptr, 10));
++        }
++        if (!windowed) {
++            Atom fullscreen = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
++            XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_STATE", False), XA_ATOM, 32,
++                            PropModeReplace, reinterpret_cast<unsigned char*>(&fullscreen), 1);
++        }
++        XMapRaised(dpy, win);
++        XSync(dpy, False);
++        g_display = dpy;
++        g_window = win;
++        std::thread(Pump).detach();
++    }
++    *display = g_display;
++    *window = reinterpret_cast<void*>(g_window);
++    return true;
++}
++
++} // namespace XlibRenderWindow
+--- a/src/citra_qt/xlib_render_window.h	1970-01-01 01:00:00.000000000 +0100
++++ b/src/citra_qt/xlib_render_window.h	1970-01-01 01:00:00.000000000 +0100
+@@ -0,0 +1,22 @@
++// Copyright Citra Emulator Project / Azahar Emulator Project
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++#pragma once
++
++#include <string>
++
++// AZAHAR_XLIB_RENDER_WINDOW: render the main screen into a fullscreen window
++// created with Xlib's XCreateWindow instead of Qt's (xcb) widget. Steam's
++// in-game overlay only tracks windows made by XCreateWindow and only sees X
++// events read through Xlib; without that it never draws over Qt windows or
++// never takes the controller (the same reason Dolphin needs its nogui -p x11).
++// Fullscreen by default; AZAHAR_XLIB_GEOMETRY=WxH+X+Y makes it a normal window
++// there, AZAHAR_XLIB_WINDOW_TITLE names it (split-screen places player 1's).
++namespace XlibRenderWindow {
++
++/// Creates the window once (later calls return the same one). False when the
++/// variable is unset or there is no X display.
++bool Create(const std::string& title, void** display, void** window);
++
++} // namespace XlibRenderWindow

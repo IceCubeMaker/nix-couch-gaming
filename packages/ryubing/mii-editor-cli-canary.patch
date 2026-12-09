@@ -1,0 +1,86 @@
+diff --git a/src/Ryujinx/Program.cs b/src/Ryujinx/Program.cs
+index 1bd68fa..356fee3 100644
+--- a/src/Ryujinx/Program.cs
++++ b/src/Ryujinx/Program.cs
+@@ -292,6 +292,11 @@ namespace Ryujinx.Ava
+             {
+                 MainWindow.DeferLoadApplication(CommandLineState.LaunchPathArg, CommandLineState.LaunchApplicationId, CommandLineState.StartFullscreenArg);
+             }
++
++            if (CommandLineState.LaunchMiiEditorArg)
++            {
++                MainWindow.DeferLoadMiiApplet();
++            }
+         }
+ 
+         public static string GetDirGameUserConfig(string gameId, bool changeFolderForGame = false)
+diff --git a/src/Ryujinx/UI/Windows/MainWindow.axaml.cs b/src/Ryujinx/UI/Windows/MainWindow.axaml.cs
+index 36a92ec..7f43884 100644
+--- a/src/Ryujinx/UI/Windows/MainWindow.axaml.cs
++++ b/src/Ryujinx/UI/Windows/MainWindow.axaml.cs
+@@ -57,6 +57,7 @@ namespace Ryujinx.Ava.UI.Windows
+         private static string _launchPath;
+         private static string _launchApplicationId;
+         private static bool _startFullscreen;
++        private static bool _deferMiiApplet;
+         private IDisposable _appLibraryAppsSubscription;
+ 
+         public VirtualFileSystem VirtualFileSystem { get; private set; }
+@@ -235,6 +236,11 @@ namespace Ryujinx.Ava.UI.Windows
+             _startFullscreen = startFullscreenArg;
+         }
+ 
++        internal static void DeferLoadMiiApplet()
++        {
++            _deferMiiApplet = true;
++        }
++
+         public void SwitchToGameControl(bool startFullscreen = false)
+         {
+             ViewModel.ShowLoadProgress = false;
+@@ -367,7 +373,22 @@ namespace Ryujinx.Ava.UI.Windows
+ 
+             if (!ShowKeyErrorOnLoad)
+             {
+-                if (_deferLoad)
++                if (_deferMiiApplet)
++                {
++                    _deferMiiApplet = false;
++
++                    AppletMetadata miiApplet = new(ViewModel.ContentManager, "miiEdit", 0x0100000000001009);
++
++                    if (miiApplet.CanStart(out var miiAppData, out var miiNacpData))
++                    {
++                        await ViewModel.LoadApplication(miiAppData, ViewModel.IsFullScreen || ViewModel.StartGamesInFullscreen, miiNacpData);
++                    }
++                    else
++                    {
++                        Logger.Error?.Print(LogClass.Application, "Mii Editor applet is not installed; install Switch firmware first.");
++                    }
++                }
++                else if (_deferLoad)
+                 {
+                     _deferLoad = false;
+ 
+diff --git a/src/Ryujinx/Utilities/CommandLineState.cs b/src/Ryujinx/Utilities/CommandLineState.cs
+index a4e6cd8..e09a701 100644
+--- a/src/Ryujinx/Utilities/CommandLineState.cs
++++ b/src/Ryujinx/Utilities/CommandLineState.cs
+@@ -28,6 +28,7 @@ namespace Ryujinx.Ava.Utilities
+         public static string LaunchApplicationId { get; private set; }
+         public static bool StartFullscreenArg { get; private set; }
+         public static bool HideAvailableUpdates { get; private set; }
++        public static bool LaunchMiiEditorArg { get; private set; }
+         public static bool OnlyLocalAmiibo { get; private set; }
+ 
+         public static void ParseArguments(string[] args)
+@@ -206,6 +207,9 @@ namespace Ryujinx.Ava.Utilities
+                     case "--hide-updates":
+                         HideAvailableUpdates = true;
+                         break;
++                    case "--mii-editor":
++                        LaunchMiiEditorArg = true;
++                        break;
+                     case "--software-gui":
+                         OverrideHardwareAcceleration = false;
+                         break;
