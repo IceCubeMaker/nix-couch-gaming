@@ -22,6 +22,15 @@
 -- Blank lines and lines starting with # are skipped. The parser always emits
 -- five fields, so an ini/xml line ends with an empty json field.
 --
+-- Menu settings (gaming/modules/emulation/menu-setting.nix) add three fields:
+--   id <TAB> value <TAB> default
+-- with one group of lines per value the menu offers. Only the lines of the
+-- player's pick (~/.local/state/couch-gaming/overrides.tsv: id <TAB> value)
+-- or else of the default are written, and only when that value differs from
+-- the one written last time (applied.tsv), so a change made in the
+-- emulator's own menu stays until the setting's value changes here.
+-- COUCH_SETTINGS_FORCE=1 writes them all again.
+--
 -- Files that the emulator needs to bootstrap itself (Ryujinx's Config.json,
 -- Cemu's settings.xml) are only edited when they already exist -- a partial
 -- file would be worse than none. ini/yaml files are created if missing.
@@ -52,7 +61,9 @@ local function run(cmd)
   local ok = os.execute(cmd)
   if ok ~= true and ok ~= 0 then
     io.stderr:write("emulation-settings: failed: " .. cmd .. "\n")
+    return false
   end
+  return true
 end
 
 -- Split on tabs; the trailing tab guarantees the last (possibly empty) field.
@@ -68,10 +79,10 @@ local function apply_ini(file, target, raw)
   local section, key = target:match("^(.-)::(.*)$")
   if not section or key == "" then
     io.stderr:write("emulation-settings: bad ini target: " .. target .. "\n")
-    return
+    return false
   end
   mkdirp(file)
-  run("crudini --set " .. shquote(file) .. " " .. shquote(section)
+  return run("crudini --set " .. shquote(file) .. " " .. shquote(section)
       .. " " .. shquote(key) .. " " .. shquote(raw))
 end
 
@@ -83,7 +94,7 @@ local function apply_inilist(file, target, raw)
   local section, countkey, prefix = target:match("^(.-)::(.-)::(.*)$")
   if not section or not countkey or prefix == "" then
     io.stderr:write("emulation-settings: bad inilist target: " .. target .. "\n")
-    return
+    return false
   end
   mkdirp(file)
   local function get(key)
@@ -95,34 +106,34 @@ local function apply_inilist(file, target, raw)
   end
   local count = tonumber(get(countkey)) or 0
   for i = 0, count - 1 do
-    if get(prefix .. i) == raw then return end
+    if get(prefix .. i) == raw then return true end
   end
-  run("crudini --set " .. shquote(file) .. " " .. shquote(section)
+  return run("crudini --set " .. shquote(file) .. " " .. shquote(section)
       .. " " .. shquote(prefix .. count) .. " " .. shquote(raw))
-  run("crudini --set " .. shquote(file) .. " " .. shquote(section)
+    and run("crudini --set " .. shquote(file) .. " " .. shquote(section)
       .. " " .. shquote(countkey) .. " " .. tostring(count + 1))
 end
 
 local function apply_json(file, target, json)
   if not exists(file) then
     io.stderr:write("emulation-settings: skipping missing json: " .. file .. "\n")
-    return
+    return false
   end
   local tmp = file .. ".emulation-settings.tmp"
-  run("jq --indent 2 " .. shquote(target .. " = " .. json) .. " " .. shquote(file)
+  return run("jq --indent 2 " .. shquote(target .. " = " .. json) .. " " .. shquote(file)
       .. " > " .. shquote(tmp) .. " && mv " .. shquote(tmp) .. " " .. shquote(file))
 end
 
 local function apply_yaml(file, target, json)
   mkdirp(file)
   if not exists(file) then os.execute(": > " .. shquote(file)) end
-  run("yq -i " .. shquote(target .. " = " .. json) .. " " .. shquote(file))
+  return run("yq -i " .. shquote(target .. " = " .. json) .. " " .. shquote(file))
 end
 
 local function apply_xml(file, target, raw)
   if not exists(file) then
     io.stderr:write("emulation-settings: skipping missing xml: " .. file .. "\n")
-    return
+    return false
   end
   -- Only update nodes Cemu itself created; a missing one is left for Cemu.
   local q = io.popen("xmlstarlet sel -t -v " .. shquote("count(" .. target .. ")")
@@ -130,9 +141,10 @@ local function apply_xml(file, target, raw)
   local n = q and q:read("*a") or ""
   if q then q:close() end
   if tonumber(n) and tonumber(n) > 0 then
-    run("xmlstarlet ed --inplace -u " .. shquote(target) .. " -v " .. shquote(raw)
+    return run("xmlstarlet ed --inplace -u " .. shquote(target) .. " -v " .. shquote(raw)
         .. " " .. shquote(file))
   end
+  return false
 end
 
 local spec = arg[1]
@@ -141,23 +153,82 @@ if not spec then
   os.exit(2)
 end
 
+local function apply(c)
+  local tool, file, target = c[1], expand(c[2] or ""), c[3] or ""
+  local raw, json = c[4] or "", c[5] or "null"
+  if tool == "ini" then return apply_ini(file, target, raw)
+  elseif tool == "inilist" then return apply_inilist(file, target, raw)
+  elseif tool == "json" then return apply_json(file, target, json)
+  elseif tool == "yaml" then return apply_yaml(file, target, json)
+  elseif tool == "xml" then return apply_xml(file, target, raw)
+  end
+  io.stderr:write("emulation-settings: unknown tool: " .. tostring(tool) .. "\n")
+  return false
+end
+
+-- id <TAB> value files in the state dir.
+local state = (os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")) .. "/couch-gaming"
+local function read_tsv(name)
+  local t = {}
+  local h = io.open(state .. "/" .. name, "r")
+  if h then
+    for line in h:lines() do
+      local k, v = line:match("^([^\t]+)\t(.*)$")
+      if k then t[k] = v end
+    end
+    h:close()
+  end
+  return t
+end
+local overrides, applied = read_tsv("overrides.tsv"), read_tsv("applied.tsv")
+local force = os.getenv("COUCH_SETTINGS_FORCE") == "1"
+
+-- Fixed lines are written in order; menu lines are grouped by setting.
+local menu, order = {}, {}
 local f = assert(io.open(spec, "r"))
 for line in f:lines() do
   if line ~= "" and line:sub(1, 1) ~= "#" then
     local c = split(line)
-    local tool, file, target = c[1], expand(c[2] or ""), c[3] or ""
-    local raw, json = c[4] or "", c[5] or "null"
-    if tool == "ini" then
-      apply_ini(file, target, raw)
-    elseif tool == "inilist" then
-      apply_inilist(file, target, raw)
-    elseif tool == "json" then
-      apply_json(file, target, json)
-    elseif tool == "yaml" then
-      apply_yaml(file, target, json)
-    elseif tool == "xml" then
-      apply_xml(file, target, raw)
+    local id, value, isdefault = c[6], c[7], c[8]
+    if id and id ~= "" then
+      local m = menu[id]
+      if not m then
+        m = { byValue = {} }
+        menu[id] = m
+        order[#order + 1] = id
+      end
+      m.byValue[value] = m.byValue[value] or {}
+      table.insert(m.byValue[value], c)
+      if isdefault == "1" then m.default = value end
+    else
+      apply(c)
     end
   end
 end
 f:close()
+
+local changed = false
+for _, id in ipairs(order) do
+  local m = menu[id]
+  local value = overrides[id]
+  if not (value and m.byValue[value]) then value = m.default end
+  if value and (force or applied[id] ~= value) then
+    local ok = true
+    for _, c in ipairs(m.byValue[value]) do ok = apply(c) and ok end
+    if ok then
+      applied[id] = value
+      changed = true
+    end
+  end
+end
+
+if changed then
+  os.execute("mkdir -p " .. shquote(state))
+  local h = assert(io.open(state .. "/applied.tsv.tmp", "w"))
+  local ids = {}
+  for k in pairs(applied) do ids[#ids + 1] = k end
+  table.sort(ids)
+  for _, k in ipairs(ids) do h:write(k, "\t", applied[k], "\n") end
+  h:close()
+  os.rename(state .. "/applied.tsv.tmp", state .. "/applied.tsv")
+end

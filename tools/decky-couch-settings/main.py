@@ -1,0 +1,48 @@
+"""Couch Settings backend: runs `couch-settings` (nix-couch-gaming) for the panel.
+
+Settings and their values come from `couch-settings list`; a change is
+`couch-settings set <id> <json value>`, written into the emulator's config at once.
+"""
+import asyncio
+import json
+import os
+
+import decky
+
+COUCH_SETTINGS = "/run/current-system/sw/bin/couch-settings"
+
+
+async def run(*args):
+    env = dict(os.environ, HOME=decky.DECKY_USER_HOME)
+    env.pop("XDG_STATE_HOME", None)  # Decky's own; the player's default is wanted
+    proc = await asyncio.create_subprocess_exec(
+        COUCH_SETTINGS, *args, env=env,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate()
+    return proc.returncode, out.decode(), err.decode()
+
+
+class Plugin:
+    async def get_settings(self):
+        code, out, err = await run("list")
+        if code != 0:
+            decky.logger.error(err)
+            return {"error": err.strip() or "couch-settings failed"}
+        return json.loads(out)
+
+    async def set_setting(self, setting_id: str, value_json: str):
+        code, _, err = await run("set", setting_id, value_json)
+        if code != 0:
+            decky.logger.error(err)
+        return err.strip() if code else ""
+
+    async def reset_setting(self, setting_id: str):
+        code, _, err = await run("reset", setting_id)
+        return err.strip() if code else ""
+
+    async def _main(self):
+        decky.logger.info("Couch Settings loaded")
+
+    async def _unload(self):
+        pass

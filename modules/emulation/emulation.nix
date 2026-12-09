@@ -231,6 +231,7 @@ in
   imports = [
     ./retroarch.nix
     ./mods.nix
+    ./menu-settings.nix
     ./dolphin.nix
     ./pcsx2.nix
     ./ppsspp.nix

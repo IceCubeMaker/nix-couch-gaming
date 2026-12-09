@@ -9,6 +9,7 @@
 # Options: gaming.emulation.cemu.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -49,13 +50,16 @@ let
     subcategory = "Emulation/Nintendo/Wii U/Settings";
     requires = req;
   };
+  ms = import ./menu-setting.nix { inherit lib; };
 
   # Nested under the Wii U platform itself (Emulation/Nintendo/Wii U),
   # not a bare "Emulation/Cemu" -- that put these settings as a
   # top-level sibling of every *bundle* (Emulation/Sony, .../Nintendo,
   # ...) instead of a child of the one platform they're actually for,
   # so they could sort anywhere relative to the platform's own
-  # enable/emulator picker instead of always appearing under it.
+  # name (and, worse, a bundle-less user with the setup's defaults
+  # could still land in a blank "Emulation/Cemu" screen through the
+  # tree). Subcategory is taken over wholesale by the helper.
 
   x = xpath: raw: "xml\t${home}/.config/Cemu/settings.xml\t${xpath}\t${raw}\t";
   b = v: if v then "true" else "false";
@@ -94,23 +98,61 @@ let
     "Surround" = 2;
   };
 
+  # Menu settings: picture/perf taste. vsync (no fixed comment) -> menu.
+  # upsample/downscale filters -> menu. tvVolume -> menu (player preference).
+  menuValues = {
+    vsync = builtins.attrNames vsyncModes;
+    upsampleFilter = builtins.attrNames upsample;
+    downscaleFilter = builtins.attrNames downscale;
+    tvVolume = [
+      "0"
+      "25"
+      "50"
+      "75"
+      "100"
+    ];
+  };
+  # helper uses option values; tvVolume is int option, give explicit list
+  menuSettings = {
+    vsync = v: [ (x "//Graphic/VSync" (pick vsyncModes v)) ];
+    upscaleFilter = v: [ (x "//Graphic/UpscaleFilter" (pick upsample v)) ];
+    downscaleFilter = v: [ (x "//Graphic/DownscaleFilter" (pick downscale v)) ];
+    tvVolume = v: [ (x "//Audio/TVVolume" (toString v)) ];
+  };
+
+  specLines = [
+    (x "//Graphic/api" (pick graphicApis ce.graphicApi))
+    (x "//Graphic/FullscreenScaling" (if ce.fullscreenScaling == "Stretch" then "1" else "0"))
+    (x "//Graphic/AsyncCompile" (b ce.asyncCompile))
+    (x "//Graphic/GX2DrawdoneSync" (b ce.gx2DrawdoneSync))
+    (x "//Audio/api" (pick audioApis ce.audioApi))
+    (x "//Audio/TVDevice" "default")
+    (x "//Audio/TVChannels" (pick channels ce.tvChannels))
+    (x "//Audio/AudioDelay" (toString ce.audioDelay))
+  ];
   spec = pkgs.writeText "cemu-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (x "//Graphic/api" (pick graphicApis ce.graphicApi))
-      (x "//Graphic/VSync" (pick vsyncModes ce.vsync))
-      (x "//Graphic/UpscaleFilter" (pick upsample ce.upscaleFilter))
-      (x "//Graphic/DownscaleFilter" (pick downscale ce.downscaleFilter))
-      (x "//Graphic/FullscreenScaling" (if ce.fullscreenScaling == "Stretch" then "1" else "0"))
-      (x "//Graphic/AsyncCompile" (b ce.asyncCompile))
-      (x "//Graphic/GX2DrawdoneSync" (b ce.gx2DrawdoneSync))
-      (x "//Audio/api" (pick audioApis ce.audioApi))
-      # Cemu plays no TV sound at all while TVDevice is empty (its first-run
-      # state); "default" is Cubeb's default device, i.e. PipeWire's default sink.
-      (x "//Audio/TVDevice" "default")
-      (x "//Audio/TVChannels" (pick channels ce.tvChannels))
-      (x "//Audio/TVVolume" (toString ce.tvVolume))
-      (x "//Audio/delay" (toString ce.audioDelay))
-    ]
+    lib.concatStringsSep "\n" (
+      specLines
+      ++ lib.concatLists (
+        lib.mapAttrsToList (
+          name: lines:
+          ms.lines (
+            let
+              optPath = options.gaming.emulation.cemu.settings.${name};
+              base = {
+                id = "cemu.${name}";
+                current = ce.${name};
+              };
+            in
+            base
+            // {
+              values = menuValues.${name} or (ms.valuesOfOption optPath);
+              lines = lines;
+            }
+          )
+        ) menuSettings
+      )
+    )
   );
 in
 {
@@ -120,8 +162,8 @@ in
       type = types.enum (builtins.attrNames graphicApis);
       choices = builtins.attrNames graphicApis;
       default = "Vulkan";
-      label = "Graphics backend";
-      description = "How Cemu draws the picture. Vulkan is fastest on most systems; OpenGL is the fallback.";
+      label = "Graphics API";
+      description = "Which graphics API to draw with. Vulkan is the usual pick; OpenGL is the fallback if it stutters.";
       order = 1;
     };
 
@@ -131,7 +173,7 @@ in
       choices = builtins.attrNames vsyncModes;
       default = "Off";
       label = "VSync";
-      description = "How drawing syncs to the monitor. Off is lowest latency; buffering modes reduce tearing.";
+      description = "Stops screen tearing, but can add input delay or stutter if the game can't hold the refresh rate. Off is the best choice for a variable-rate screen.";
       order = 2;
     };
 
@@ -139,9 +181,9 @@ in
       kind = "enum";
       type = types.enum (builtins.attrNames upsample);
       choices = builtins.attrNames upsample;
-      default = "Bicubic (Hermite)";
+      default = "Bicubic";
       label = "Upscale filter";
-      description = "How the picture is enlarged. Bicubic (Hermite) is a sharp, balanced default.";
+      description = "How the picture is scaled up to the window. Bicubic is a safe, good-looking default.";
       order = 3;
     };
 
@@ -149,9 +191,9 @@ in
       kind = "enum";
       type = types.enum (builtins.attrNames downscale);
       choices = builtins.attrNames downscale;
-      default = "Linear";
+      default = "Bicubic";
       label = "Downscale filter";
-      description = "How the picture is shrunk when the window is smaller than the render size.";
+      description = "How the picture is scaled down to the window. Bicubic is a safe, good-looking default.";
       order = 4;
     };
 
@@ -167,7 +209,7 @@ in
       ];
       default = "Keep aspect ratio";
       label = "Fullscreen scaling";
-      description = "Keep the picture's shape in full screen, or stretch it to fill the display.";
+      description = "In full screen, either keep the game's own aspect ratio with black bars, or stretch the picture to fill the screen.";
       order = 5;
     };
 
@@ -175,17 +217,17 @@ in
       kind = "bool";
       type = types.bool;
       default = true;
-      label = "Asynchronous shaders";
-      description = "Build shaders in the background to reduce stutter, at a small risk of visual glitches.";
+      label = "Async shader compile";
+      description = "Prepare shaders in the background so they hitch less while you play.";
       order = 6;
     };
 
     gx2DrawdoneSync = mk {
       kind = "bool";
       type = types.bool;
-      default = true;
-      label = "GX2 draw-done sync";
-      description = "Accurate GPU sync that most games need. Turn off only if a game runs very slowly.";
+      default = false;
+      label = "Sync after drawing";
+      description = "Wait for the GPU after each draw. Fixes rare glitches but can slow the game down.";
       order = 7;
     };
 
@@ -194,8 +236,8 @@ in
       type = types.enum (builtins.attrNames audioApis);
       choices = builtins.attrNames audioApis;
       default = "Cubeb";
-      label = "Audio backend";
-      description = "How Cemu sends sound to the system. Cubeb is the safe default on Linux.";
+      label = "Audio API";
+      description = "How Cemu plays sound. Cubeb is the normal pick; XAudio2 can help on some Windows audio setups.";
       order = 8;
     };
 
@@ -229,6 +271,24 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.cemu = {
+      title = "Nintendo Wii U (Cemu)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _:
+        ms.entry (
+          let
+            optPath = options.gaming.emulation.cemu.settings.${name};
+          in
+          {
+            id = "cemu.${name}";
+            option = optPath;
+            current = ce.${name};
+            values = menuValues.${name} or (ms.valuesOfOption optPath);
+          }
+        )
+      ) menuSettings;
+    };
     home-manager.users."${user}".home.activation.emulationCemuSettings = ''
       export PATH="${
         lib.makeBinPath [
