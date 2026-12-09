@@ -92,6 +92,7 @@ in
       path = [
         pkgs.unzip
         pkgs.coreutils
+        pkgs.jq
       ];
       preStart = ''
         mkdir -p ${stateDir}/plugins
@@ -104,6 +105,14 @@ in
             name=$(basename "$dir")
             rm -rf "${stateDir}/plugins/$name"
             cp -r --no-preserve=mode "$dir" "${stateDir}/plugins/$name"
+            # Decky's menu lists only the plugins in its saved order, and only
+            # its own store adds to it; put a built plugin at the end.
+            settings=${stateDir}/settings/loader.json
+            mkdir -p "$(dirname "$settings")"
+            [ -s "$settings" ] || echo '{}' > "$settings"
+            jq --arg n "$(jq -r .name "$dir/plugin.json")" \
+              '.pluginOrder = ((.pluginOrder // []) | if any(.[]; . == $n) then . else . + [$n] end)' \
+              "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
           done
         done
         chown -R ${user}: ${stateDir}
