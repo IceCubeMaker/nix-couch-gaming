@@ -5,6 +5,7 @@
 # Options: gaming.emulation.rpcs3.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -50,22 +51,50 @@ let
   # JSON is valid YAML, so every value can be written as its JSON literal.
   y = target: value: "yaml\t${home}/.config/rpcs3/config.yml\t${target}\t\t${builtins.toJSON value}";
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: renderer, audio, full screen and the PPU/SPU settings are what keeps RPCS3 working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  rpcs3Options = options.gaming.emulation.rpcs3.settings;
+  menuSettings = {
+    resolution = v: [ (y ".Video.Resolution" v) ];
+    resolutionScale = v: [ (y ".Video[\"Resolution Scale\"]" v) ];
+    aspectRatio = v: [ (y ".Video[\"Aspect ratio\"]" v) ];
+    vsync = v: [ (y ".Video[\"VSync Mode\"]" v) ];
+    frameLimit = v: [ (y ".Video[\"Frame limit\"]" v) ];
+    msaa = v: [ (y ".Video.MSAA" v) ];
+    outputScaling = v: [ (y ".Video[\"Output Scaling Mode\"]" v) ];
+  };
+  # Menu values for settings whose type doesn't list them.
+  menuValues = {
+    resolutionScale = [
+      50
+      75
+      100
+      150
+      200
+      300
+    ];
+  };
+  menuSetting = name: {
+    id = "rpcs3.${name}";
+    current = rp.${name};
+    values = menuValues.${name} or (ms.valuesOfOption rpcs3Options.${name});
+  };
+
   spec = pkgs.writeText "rpcs3-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (y ".Video.Renderer" rp.renderer)
-      (y ".Video.Resolution" rp.resolution)
-      (y ".Video[\"Resolution Scale\"]" rp.resolutionScale)
-      (y ".Video[\"Aspect ratio\"]" rp.aspectRatio)
-      (y ".Video[\"VSync Mode\"]" rp.vsync)
-      (y ".Video[\"Frame limit\"]" rp.frameLimit)
-      (y ".Video.MSAA" rp.msaa)
-      (y ".Video[\"Output Scaling Mode\"]" rp.outputScaling)
-      (y ".Audio.Renderer" rp.audioRenderer)
-      (y ".Miscellaneous[\"Start games in fullscreen mode\"]" rp.fullscreen)
-      (y ".Core[\"PPU Decoder\"]" rp.ppuDecoder)
-      (y ".Core[\"SPU Decoder\"]" rp.spuDecoder)
-      (y ".Core[\"SPU Block Size\"]" rp.spuBlockSize)
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (y ".Video.Renderer" rp.renderer)
+        (y ".Audio.Renderer" rp.audioRenderer)
+        (y ".Miscellaneous[\"Start games in fullscreen mode\"]" rp.fullscreen)
+        (y ".Core[\"PPU Decoder\"]" rp.ppuDecoder)
+        (y ".Core[\"SPU Decoder\"]" rp.spuDecoder)
+        (y ".Core[\"SPU Block Size\"]" rp.spuBlockSize)
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -298,6 +327,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.rpcs3 = {
+      title = "PlayStation 3 (RPCS3)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = rpcs3Options.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationRpcs3Settings = ''
       export PATH="${
         lib.makeBinPath [

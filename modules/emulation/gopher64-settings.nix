@@ -14,6 +14,7 @@
 # Options: gaming.emulation.gopher64.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -60,16 +61,33 @@ let
   j =
     target: value: "json\t${home}/.config/gopher64/config.json\t${target}\t\t${builtins.toJSON value}";
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: full screen is what keeps Gopher64 working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  gopher64Options = options.gaming.emulation.gopher64.settings;
+  menuSettings = {
+    upscale = v: [ (j ".video.upscale" v) ];
+    ssaa = v: [ (j ".video.ssaa" v) ];
+    integerScaling = v: [ (j ".video.integer_scaling" v) ];
+    widescreen = v: [ (j ".video.widescreen" v) ];
+    vsync = v: [ (j ".video.vsync" v) ];
+    crt = v: [ (j ".video.crt" v) ];
+  };
+  menuSetting = name: {
+    id = "gopher64.${name}";
+    current = gs.${name};
+    values = ms.valuesOfOption gopher64Options.${name};
+  };
+
   spec = pkgs.writeText "gopher64-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (j ".video.upscale" gs.upscale)
-      (j ".video.ssaa" gs.ssaa)
-      (j ".video.integer_scaling" gs.integerScaling)
-      (j ".video.fullscreen" gs.fullscreen)
-      (j ".video.widescreen" gs.widescreen)
-      (j ".video.vsync" gs.vsync)
-      (j ".video.crt" gs.crt)
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (j ".video.fullscreen" gs.fullscreen)
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -144,6 +162,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.gopher64 = {
+      title = "Nintendo 64 (Gopher64)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = gopher64Options.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationGopher64Settings = ''
       export PATH="${
         lib.makeBinPath [

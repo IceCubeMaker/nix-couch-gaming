@@ -5,6 +5,7 @@
 # Options: gaming.emulation.ppsspp.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -75,24 +76,61 @@ let
     "JIT IR" = 3;
   };
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: graphics backend, full screen, threading, CPU core and sound are what keeps PPSSPP working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  ppssppOptions = options.gaming.emulation.ppsspp.settings;
+  menuSettings = {
+    internalResolution = v: [ (ini "Graphics::InternalResolution" (toString v)) ];
+    vsync = v: [ (ini "Graphics::VerticalSync" (b v)) ];
+    crop16x9 = v: [ (ini "Graphics::DisplayCropTo16x9" (b v)) ];
+    frameSkip = v: [ (ini "Graphics::FrameSkip" (toString v)) ];
+    autoFrameSkip = v: [ (ini "Graphics::AutoFrameSkip" (b v)) ];
+    textureFiltering = v: [ (ini "Graphics::TextureFiltering" (pick textureFilters v)) ];
+    anisotropy = v: [ (ini "Graphics::AnisotropyLevel" (pick aniso v)) ];
+    shaderCache = v: [ (ini "Graphics::ShaderCache" (b v)) ];
+  };
+  # Menu values for settings whose type doesn't list them.
+  menuValues = {
+    internalResolution = [
+      0
+      1
+      2
+      3
+      4
+      5
+      6
+      8
+      10
+    ];
+    frameSkip = [
+      0
+      1
+      2
+      3
+    ];
+  };
+  menuSetting = name: {
+    id = "ppsspp.${name}";
+    current = ps.${name};
+    values = menuValues.${name} or (ms.valuesOfOption ppssppOptions.${name});
+  };
+
   spec = pkgs.writeText "ppsspp-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (ini "Graphics::GraphicsBackend" (pick backends ps.backend))
-      (ini "Graphics::InternalResolution" (toString ps.internalResolution))
-      (ini "Graphics::VerticalSync" (b ps.vsync))
-      (ini "Graphics::FullScreen" (b ps.fullscreen))
-      (ini "Graphics::DisplayCropTo16x9" (b ps.crop16x9))
-      (ini "Graphics::FrameSkip" (toString ps.frameSkip))
-      (ini "Graphics::AutoFrameSkip" (b ps.autoFrameSkip))
-      (ini "Graphics::TextureFiltering" (pick textureFilters ps.textureFiltering))
-      (ini "Graphics::AnisotropyLevel" (pick aniso ps.anisotropy))
-      (ini "Graphics::ShaderCache" (b ps.shaderCache))
-      (ini "Graphics::MultiThreading" (b ps.multiThreading))
-      (ini "Graphics::InflightFrames" (toString ps.inflightFrames))
-      (ini "CPU::CPUCore" (pick cpuCores ps.cpuCore))
-      (ini "CPU::FastMemory" (b ps.fastMemory))
-      (ini "Sound::Enable" (b ps.soundEnable))
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (ini "Graphics::GraphicsBackend" (pick backends ps.backend))
+        (ini "Graphics::FullScreen" (b ps.fullscreen))
+        (ini "Graphics::MultiThreading" (b ps.multiThreading))
+        (ini "Graphics::InflightFrames" (toString ps.inflightFrames))
+        (ini "CPU::CPUCore" (pick cpuCores ps.cpuCore))
+        (ini "CPU::FastMemory" (b ps.fastMemory))
+        (ini "Sound::Enable" (b ps.soundEnable))
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -238,6 +276,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.ppsspp = {
+      title = "PSP (PPSSPP)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = ppssppOptions.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationPpssppSettings = ''
       export PATH="${
         lib.makeBinPath [
