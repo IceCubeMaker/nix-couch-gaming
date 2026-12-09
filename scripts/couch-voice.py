@@ -27,15 +27,16 @@ PORT = int(os.environ.get("COUCH_VOICE_PORT", "9231"))
 ELEMENT = os.environ.get("COUCH_VOICE_ELEMENT", "element-desktop")
 
 # The Element Call widget is a same-origin iframe; its buttons carry test ids.
+# (Inside each script's function: a page-level const fails the second time.)
 CALL_FRAME = """
-const callDoc = () => {
+  const callDoc = () => {
   const f = [...document.querySelectorAll("iframe")].find((f) => (f.src || "").includes("element-call"));
   try { return f && f.contentDocument; } catch (e) { return null; }
 };
 """
 
-STATUS = CALL_FRAME + """
-(() => {
+STATUS = """
+(() => {""" + CALL_FRAME + """
   const c = window.mxMatrixClientPeg && window.mxMatrixClientPeg.get();
   if (!c) return { loggedIn: false };
   if (!c.isInitialSyncComplete()) return { loggedIn: true, ready: false };
@@ -68,8 +69,8 @@ JOIN = """
 """
 
 # Click a call button; for mute/unmute only when the mic isn't already so.
-PRESS = CALL_FRAME + """
-((id, wantMicOn) => {
+PRESS = """
+((id, wantMicOn) => {""" + CALL_FRAME + """
   const b = callDoc() && callDoc().querySelector(`[data-testid="${id}"]`);
   if (!b) return "not in a call";
   if (wantMicOn !== null && (b.getAttribute("aria-checked") === "true") === wantMicOn) return "";
