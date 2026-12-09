@@ -48,8 +48,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = pkgs.element-desktop;
-      defaultText = lib.literalExpression "pkgs.element-desktop";
+      default = pkgs.callPackage ../packages/element-desktop/package.nix { };
+      defaultText = lib.literalMD "Element Desktop pinned in packages/element-desktop";
       description = ''
         The Element Desktop to run. Calls work best when its built-in Element
         Call is as new as the one the other people in the call use.
