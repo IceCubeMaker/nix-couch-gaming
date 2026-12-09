@@ -29,6 +29,7 @@
 # Options: gaming.emulation.cemu.graphics.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -102,18 +103,25 @@ let
   # FXAA has an NVIDIA-tuned variant in the pack; on anything else the
   # generic one is the correct choice, not a worse one.
   aaPreset =
-    if gcfg.antiAliasing == "auto" then
-      (if hasNvidia then "NVIDIA FXAA" else "Normal FXAA (Default)")
-    else
-      gcfg.antiAliasing;
+    aa: if aa == "auto" then (if hasNvidia then "NVIDIA FXAA" else "Normal FXAA (Default)") else aa;
 
   line = parts: lib.concatStringsSep "\t" parts;
+  # Three fields, like a preset line, so menu tags (menu-setting.nix) start
+  # at the same column on both.
   packLine =
     path:
     line [
       "pack"
       "graphicPacks/${path}/rules.txt"
+      ""
     ];
+  # Stands in for a menu value that turns its packs off, so the applier
+  # still knows the value exists.
+  noPacks = line [
+    "none"
+    ""
+    ""
+  ];
   presetLine =
     category: preset:
     line [
@@ -122,22 +130,51 @@ let
       preset
     ];
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The driver workarounds below stay fixed.
+  ms = import ./menu-setting.nix { inherit lib; };
+  graphicsOptions = options.gaming.emulation.cemu.graphics;
+  menuSetting = name: {
+    id = "cemu-graphics.${name}";
+    current = gcfg.${name};
+    values = ms.valuesOfOption graphicsOptions.${name};
+  };
+  menuLines = name: lines: ms.lines (menuSetting name // { inherit lines; });
+  menuNames = [
+    "resolution"
+    "antiAliasing"
+    "shadows"
+    "shadowDrawDistance"
+    "fpsLimit"
+    "drawDistance"
+    "otherResolution"
+  ];
+
   botwGraphics = [
     (packLine "BreathOfTheWild/Graphics")
-    (presetLine "Resolution" gcfg.resolution)
-    (presetLine "Anti-Aliasing" aaPreset)
-    (presetLine "Shadows" gcfg.shadows)
-    (presetLine "Shadow Draw Distance" gcfg.shadowDrawDistance)
-  ];
+  ]
+  ++ menuLines "resolution" (v: [ (presetLine "Resolution" v) ])
+  ++ menuLines "antiAliasing" (v: [ (presetLine "Anti-Aliasing" (aaPreset v)) ])
+  ++ menuLines "shadows" (v: [ (presetLine "Shadows" v) ])
+  ++ menuLines "shadowDrawDistance" (v: [ (presetLine "Shadow Draw Distance" v) ]);
 
-  botwFps = lib.optionals (gcfg.fpsLimit != "off") [
-    (packLine "BreathOfTheWild/Mods/FPS++")
-    (presetLine "FPS Limit" gcfg.fpsLimit)
-  ];
+  botwFps = menuLines "fpsLimit" (
+    v:
+    if v == "off" then
+      [ noPacks ]
+    else
+      [
+        (packLine "BreathOfTheWild/Mods/FPS++")
+        (presetLine "FPS Limit" v)
+      ]
+  );
 
-  botwDrawDistance = lib.optionals (gcfg.drawDistance != "off") (
-    [ (packLine "BreathOfTheWild/Mods/DrawDistance") ]
-    ++ map (c: presetLine c gcfg.drawDistance) drawDistanceCategories
+  botwDrawDistance = menuLines "drawDistance" (
+    v:
+    if v == "off" then
+      [ noPacks ]
+    else
+      [ (packLine "BreathOfTheWild/Mods/DrawDistance") ] ++ map (c: presetLine c v) drawDistanceCategories
   );
 
   # Driver-specific rendering bugs, not preferences: the NVIDIA pair fixes
@@ -200,11 +237,15 @@ let
       presets = plain;
     }
   ];
-  otherPacks = lib.optionals (gcfg.otherResolution != "native") (
-    lib.concatMap (g: [
-      (packLine g.pack)
-      (presetLine g.category g.presets.${gcfg.otherResolution})
-    ]) otherGames
+  otherPacks = menuLines "otherResolution" (
+    v:
+    if v == "native" then
+      [ noPacks ]
+    else
+      lib.concatMap (g: [
+        (packLine g.pack)
+        (presetLine g.category g.presets.${v})
+      ]) otherGames
   );
 
   spec = pkgs.writeText "cemu-graphicpacks.spec" (
@@ -346,6 +387,15 @@ in
       "d ${dataDir} 0755 ${user} users -"
       "L+ ${dataDir}/graphicPacks - - - - ${packs}"
     ];
+
+    gaming.emulation.menus.cemu-graphics = {
+      title = "Wii U graphic packs (Cemu)";
+      inherit spec;
+      applier = ../../lua/cemu-graphicpacks.lua;
+      settings = map (
+        name: ms.entry (menuSetting name // { option = graphicsOptions.${name}; })
+      ) menuNames;
+    };
 
     home-manager.users."${user}".home.activation.cemuGraphicPacks = ''
       ${pkgs.lua5_3}/bin/lua ${../../lua/cemu-graphicpacks.lua} ${spec} \

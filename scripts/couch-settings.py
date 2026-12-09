@@ -8,7 +8,7 @@
 
 What exists comes from /etc/couch-gaming/settings.json (gaming/modules/emulation/
 menu-settings.nix). The picks live in ~/.local/state/couch-gaming/overrides.tsv;
-lua/emulation-settings.lua writes them (path in $COUCH_SETTINGS_APPLIER).
+each emulator's applier (usually lua/emulation-settings.lua) writes them.
 """
 import json
 import os
@@ -61,7 +61,8 @@ def parse_value(setting, text):
 
 def apply(manifest, emulators):
     for emulator in emulators:
-        subprocess.run(["lua", os.environ["COUCH_SETTINGS_APPLIER"], manifest[emulator]["spec"]], check=False)
+        menu = manifest[emulator]
+        subprocess.run(["lua", menu["applier"], menu["spec"]], check=False)
 
 
 def main(argv):

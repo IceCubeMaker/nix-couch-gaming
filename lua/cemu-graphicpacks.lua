@@ -11,6 +11,8 @@
 --   preset <TAB> Shadows <TAB> High (200%)
 --   pack <TAB> graphicPacks/BreathOfTheWild/Mods/FPS++/rules.txt
 --
+-- (Menu settings add tags after these fields; see below.)
+--
 -- A `preset` line belongs to the `pack` line above it. The category may be
 -- empty for a pack whose presets have no category.
 --
@@ -25,8 +27,8 @@
 -- settings.xml whenever it saves, so this is a merge, not a generator:
 -- window size, graphics API, game paths and account settings all survive.
 -- The flip side is that packs enabled by hand in Cemu's own menu are
--- replaced by this list on the next rebuild -- the setup file is the source
--- of truth for which packs are on.
+-- replaced by this list on the next apply -- the setup file and the
+-- player's menu picks are the source of truth for which packs are on.
 
 local specPath = arg[1]
 if not specPath then
@@ -46,18 +48,64 @@ local function xmlEscape(s)
     :gsub('"', "&quot;"))
 end
 
--- spec -> ordered list of { path = ..., presets = { {category, preset}, ... } }
-local packs = {}
+-- Menu settings (gaming/modules/emulation/menu-setting.nix) tag their lines
+-- with <TAB> id <TAB> value <TAB> 1-if-default after the three fields; only
+-- the lines of the player's pick (~/.local/state/couch-gaming/overrides.tsv)
+-- or of the default are used. A `none` line stands in for a value that turns
+-- its packs off.
+local function split(line)
+  local c = {}
+  for field in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = field end
+  return c
+end
+
+local picks = {}
+do
+  local state = (os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")) .. "/couch-gaming"
+  local h = io.open(state .. "/overrides.tsv", "r")
+  if h then
+    for line in h:lines() do
+      local k, v = line:match("^([^\t]+)\t(.*)$")
+      if k then picks[k] = v end
+    end
+    h:close()
+  end
+end
+
+local lines = {}
 do
   local spec = io.open(specPath, "r")
   if not spec then
     io.stderr:write("cemu-graphicpacks: cannot read spec " .. specPath .. "\n")
     os.exit(2)
   end
-  local current
   for line in spec:lines() do
-    if line ~= "" and line:sub(1, 1) ~= "#" then
-      local kind, a, b = line:match("^([^\t]*)\t([^\t]*)\t?(.*)$")
+    if line ~= "" and line:sub(1, 1) ~= "#" then lines[#lines + 1] = split(line) end
+  end
+  spec:close()
+end
+
+-- Which value each menu setting uses: the pick if the spec offers it, else
+-- the default.
+local chosen, offered = {}, {}
+for _, c in ipairs(lines) do
+  local id, value = c[4], c[5]
+  if id and id ~= "" then
+    offered[id .. "\t" .. value] = true
+    if c[6] == "1" then chosen[id] = chosen[id] or value end
+  end
+end
+for id, value in pairs(picks) do
+  if offered[id .. "\t" .. value] then chosen[id] = value end
+end
+
+-- spec -> ordered list of { path = ..., presets = { {category, preset}, ... } }
+local packs = {}
+do
+  local current
+  for _, c in ipairs(lines) do
+    local kind, a, b, id = c[1], c[2] or "", c[3] or "", c[4]
+    if not (id and id ~= "") or chosen[id] == c[5] then
       if kind == "pack" then
         current = { path = a, presets = {} }
         packs[#packs + 1] = current
@@ -66,7 +114,6 @@ do
       end
     end
   end
-  spec:close()
 end
 
 -- Cemu needs a settings.xml of its own to exist first; it writes one on its

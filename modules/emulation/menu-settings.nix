@@ -28,7 +28,6 @@ let
       pkgs.coreutils
     ];
     text = ''
-      export COUCH_SETTINGS_APPLIER=${../../lua/emulation-settings.lua}
       exec python3 -I ${../../scripts/couch-settings.py} "$@"
     '';
   };
@@ -45,6 +44,11 @@ in
             type = types.path;
             description = "The emulator's settings spec (lua/emulation-settings.lua).";
           };
+          applier = mkOption {
+            type = types.path;
+            default = ../../lua/emulation-settings.lua;
+            description = "The Lua script that writes the spec into the emulator's config.";
+          };
           settings = mkOption {
             type = types.listOf types.attrs;
             description = "menu-setting.nix entries.";
@@ -60,6 +64,7 @@ in
       lib.mapAttrs (_: m: {
         inherit (m) title settings;
         spec = toString m.spec;
+        applier = toString m.applier;
       }) menus
     );
     environment.systemPackages = [ couch-settings ];
