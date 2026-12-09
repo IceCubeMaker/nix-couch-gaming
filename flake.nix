@@ -30,9 +30,13 @@
       #   imports = [ (inputs.gaming.lib.settingsFile ./game-settings.json) ];
       lib.settingsFile = import ./modules/game-settings-overrides.nix;
 
-      # The Couch Settings Decky plugin (gaming.decky adds it by itself).
+      # The Decky plugins (gaming.decky adds them by itself).
       packages.x86_64-linux.decky-couch-settings =
         nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky-couch-settings/package.nix
+          { };
+
+      packages.x86_64-linux.decky-voice-chat =
+        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky-voice-chat/package.nix
           { };
 
       # `nix flake check` evaluates the example console.

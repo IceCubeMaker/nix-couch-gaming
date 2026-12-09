@@ -3,7 +3,8 @@
 # (the "..." button). Comes with the SteamGridDB plugin, which picks covers,
 # heroes, logos and icons for any tile right in Big Picture (it asks for your
 # SteamGridDB API key the first time). With emulator menu settings it also
-# gets Couch Settings (tools/decky-couch-settings). More plugins install from
+# gets Couch Settings (tools/decky-couch-settings), with gaming.voiceChat the
+# Voice Chat panel (tools/decky-voice-chat). More plugins install from
 # Decky's own store in the same menu.
 #
 # Decky talks to Steam's UI through Chromium's remote debugging port
@@ -31,6 +32,7 @@ let
 
   decky = pkgs.callPackage ../../packages/decky-loader/package.nix { };
   couchSettings = pkgs.callPackage ../../tools/decky-couch-settings/package.nix { };
+  voiceChat = pkgs.callPackage ../../tools/decky-voice-chat/package.nix { };
 
   # A plugin as Decky's store serves it: the store names each zip by its sha256.
   storePlugin =
@@ -68,8 +70,10 @@ in
 
     builtPlugins = mkOption {
       type = types.listOf types.package;
-      default = lib.optional (config.gaming.emulation.menus != { }) couchSettings;
-      defaultText = lib.literalMD "Couch Settings, when an emulator has menu settings";
+      default =
+        lib.optional (config.gaming.emulation.menus != { }) couchSettings
+        ++ lib.optional config.gaming.voiceChat.enable voiceChat;
+      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings) and Voice Chat (with gaming.voiceChat)";
       description = ''
         Plugins built by Nix: packages whose top-level folders are Decky
         plugin folders. Copied in fresh at every start, so they always match
