@@ -30,6 +30,11 @@
       #   imports = [ (inputs.gaming.lib.settingsFile ./game-settings.json) ];
       lib.settingsFile = import ./modules/game-settings-overrides.nix;
 
+      # The Couch Settings Decky plugin (gaming.decky adds it by itself).
+      packages.x86_64-linux.decky-couch-settings =
+        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky-couch-settings/package.nix
+          { };
+
       # `nix flake check` evaluates the example console.
       nixosConfigurations.example = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
