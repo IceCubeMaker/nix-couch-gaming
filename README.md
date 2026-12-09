@@ -119,6 +119,12 @@ assets/        DS/3DS screen layouts
 examples/      a complete living-room console
 ```
 
+Each directory has a short README that maps its files to the feature they serve:
+[`modules/`](modules/README.md), [`lua/`](lua/README.md),
+[`scripts/`](scripts/README.md), [`tools/`](tools/README.md),
+[`packages/`](packages/README.md), [`assets/`](assets/README.md) and
+[`examples/`](examples/README.md).
+
 A few helper windows (split-screen name labels and keyboard, the Play
 Together invite, the Emulator Settings window) are drawn with my own GTK
 library, guikit, which is not in this repo yet; without it those windows don't

@@ -51,7 +51,7 @@ in
 {
   nixpkgs.overlays = [
     (
-      final: prev:
+      _final: prev:
       let
         setFlags = lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "--set ${k} ${v}") offloadEnv);
         wrap =

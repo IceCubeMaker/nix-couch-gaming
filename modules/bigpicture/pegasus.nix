@@ -12,7 +12,6 @@ let
   inherit (lib) mkIf mkEnableOption;
   cfg = config.gaming.bigpicture;
   pegasusActive = cfg.enable && cfg.frontend == "pegasus";
-  user = config.gaming.user;
 in
 {
   options.gaming.bigpicture.pegasus = {
