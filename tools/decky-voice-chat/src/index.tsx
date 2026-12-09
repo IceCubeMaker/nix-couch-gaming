@@ -1,7 +1,14 @@
 // Voice Chat: join Matrix voice calls from Big Picture's Quick Access menu.
 // Element runs hidden in the background (gaming.voiceChat); couch-voice
 // drives it. Rooms with a call going on come first, with who is in it.
-import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, staticClasses } from "@decky/ui";
+import {
+  ButtonItem,
+  PanelSection,
+  PanelSectionRow,
+  TextField,
+  ToggleField,
+  staticClasses,
+} from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
 import { FaHeadset } from "react-icons/fa";
@@ -22,6 +29,50 @@ interface Status {
 
 const getStatus = callable<[], Status>("status");
 const command = callable<string[], string>("command");
+const login = callable<[user: string, password: string], string>("login");
+
+// Log in once: a new session ("Couch voice chat") of the account.
+function Login({ done }: { done: () => void }) {
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <PanelSection title="Log in to Matrix">
+      <PanelSectionRow>
+        <TextField
+          label="Matrix ID"
+          description="Like @name:example.org"
+          value={user}
+          onChange={(e) => setUser(e.target.value)}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <TextField
+          label="Password"
+          bIsPassword
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem
+          layout="below"
+          disabled={busy || !user || !password}
+          onClick={async () => {
+            setBusy(true);
+            const err = await login(user, password);
+            setBusy(false);
+            if (err) toaster.toast({ title: "Voice Chat", body: err });
+            else setPassword("");
+            done();
+          }}
+        >
+          {busy ? "Logging in…" : "Log in"}
+        </ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+}
 
 function Content() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -64,9 +115,7 @@ function Content() {
   if (!status.loggedIn)
     return (
       <>
-        <PanelSection title="Voice Chat">
-          Log in to Matrix once: Show Element, log in (and verify this device), then Hide Element.
-        </PanelSection>
+        <Login done={reload} />
         {windowButtons}
       </>
     );

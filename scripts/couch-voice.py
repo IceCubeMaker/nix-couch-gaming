@@ -5,7 +5,8 @@
     couch-voice join ROOM_ID  join that room's call: voice only, no lobby
     couch-voice leave         leave the call
     couch-voice mute | unmute the microphone in the call
-    couch-voice show | hide   the Element window (to log in once)
+    couch-voice login         log in: {"user": "@me:server", "password": "..."} on stdin
+    couch-voice show | hide [--wait]   the Element window
 
 Element Desktop runs in the background (gaming/modules/voice-chat.nix) with
 Chromium's debugging port on 127.0.0.1; this talks to its page over that
@@ -19,6 +20,9 @@ import json
 import os
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import websockets
@@ -118,8 +122,56 @@ def press(test_id, want_mic_on=None):
         sys.exit("couch-voice: " + err)
 
 
+def http_json(url, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.load(e).get("error", "")
+        except ValueError:
+            msg = ""
+        sys.exit(f"couch-voice: {msg or e}")
+    except OSError as e:
+        sys.exit(f"couch-voice: cannot reach {urllib.parse.urlsplit(url).netloc}: {e}")
+
+
+def homeserver(user_id):
+    """The client API base URL for @name:server (.well-known, else https://server)."""
+    server = user_id.split(":", 1)[1]
+    try:
+        with urllib.request.urlopen(f"https://{server}/.well-known/matrix/client", timeout=10) as r:
+            return json.load(r)["m.homeserver"]["base_url"].rstrip("/")
+    except (OSError, ValueError, KeyError):
+        return f"https://{server}"
+
+
+def login():
+    """Log in with a password and hand the new session to the running Element.
+
+    Element's own login screen would need a mouse; this gets the same
+    result (a new device of the account) from the Voice Chat panel.
+    """
+    creds = json.load(sys.stdin)
+    user = creds["user"].strip()
+    if not user.startswith("@") or ":" not in user:
+        sys.exit("couch-voice: give the full Matrix ID, like @name:example.org")
+    hs = homeserver(user)
+    res = http_json(f"{hs}/_matrix/client/v3/login", {
+        "type": "m.login.password",
+        "identifier": {"type": "m.id.user", "user": user},
+        "password": creds["password"],
+        "initial_device_display_name": "Couch voice chat",
+    })
+    run("window.mxLoginWithAccessToken(%s, %s).then(() => true)"
+        % (json.dumps(res.get("well_known", {}).get("m.homeserver", {}).get("base_url", hs)),
+           json.dumps(res["access_token"])))
+
+
 def element_windows():
-    out = subprocess.run(["xdotool", "search", "--class", "^element$"], capture_output=True, text=True)
+    out = subprocess.run(["xdotool", "search", "--class", "^element-desktop$"], capture_output=True, text=True)
     return out.stdout.split()
 
 
@@ -136,10 +188,18 @@ def main(argv):
         press("incall_leave")
     elif cmd in ("mute", "unmute"):
         press("incall_mute", cmd == "unmute")
+    elif cmd == "login":
+        login()
     elif cmd == "show":
         # A second start makes the running Element show and focus its window.
         subprocess.Popen([ELEMENT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif cmd == "hide":
+        # --wait: at start; under an X11 WM Element's own --hidden does not
+        # always keep the window from showing.
+        wait = 60 if "--wait" in argv else 0
+        while not element_windows() and wait > 0:
+            time.sleep(1)
+            wait -= 1
         for w in element_windows():
             subprocess.run(["xdotool", "windowminimize", w], check=False)
     else:

@@ -84,6 +84,7 @@ in
           "--disable-renderer-backgrounding"
           "--disable-backgrounding-occluded-windows"
         ];
+        ExecStartPost = "-${couch-voice}/bin/couch-voice hide --wait";
         Restart = "on-failure";
         RestartSec = 5;
       };
