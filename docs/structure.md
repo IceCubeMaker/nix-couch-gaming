@@ -24,9 +24,7 @@ name. Everything below is internal layout. To use the repo without flakes, see
 │   ├── emulation/           platforms, per-emulator settings, mods, split screen
 │   └── streaming/           Remote Play and Remote Play Together
 ├── lua/                     Lua helpers, grouped by feature
-│   ├── bigpicture/
-│   │   ├── steam/           shortcuts.vdf writer, ROM folder scan, art, VDF codec
-│   │   └── pokemon/         Pokémon save index per generation (TUI data)
+│   ├── bigpicture/steam/    shortcuts.vdf writer, ROM folder scan, art, VDF codec
 │   ├── controllers/         Bluetooth trust/wake/reconnect, pairing
 │   ├── steam/               launch guard, window guard, input watchdog
 │   └── emulation/           settings applier, graphic packs, mod manager

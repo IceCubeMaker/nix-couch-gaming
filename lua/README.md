@@ -7,7 +7,6 @@ why; [`../modules`](../modules) shows what calls what.
 | Directory | What it holds | Called from |
 |---|---|---|
 | [`bigpicture/steam/`](bigpicture/steam/) | Writes `shortcuts.vdf` (one Steam tile per ROM), scans ROM folders, local sidecar art, the VDF codec and SteamGridDB art. | `modules/bigpicture/steam-shortcuts.nix`, `modules/bigpicture/steam-art-fit.nix` |
-| [`bigpicture/pokemon/`](bigpicture/pokemon/) | Pokémon save index (`pokemon.json`) with one reader per generation. | the optional Pokémon indexer |
 | [`controllers/`](controllers/) | Bluetooth trust, wake, reconnect (`autoconnect` / `chase`) and one-shot pairing. | `modules/controllers/`, `modules/console/controller-wake.nix` |
 | [`steam/`](steam/) | Steam launch guard, window guard and Steam Input watchdog. | `modules/console/` |
 | [`emulation/`](emulation/) | Per-emulator settings applier, Cemu graphic packs, and the game mod manager (`game-mods*`). | `modules/emulation/` |

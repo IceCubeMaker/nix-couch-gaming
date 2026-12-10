@@ -149,7 +149,7 @@ lib.nix        settingsFile helper, usable with or without flakes
 overlay.nix    the two Decky plugins as pkgs attributes, without flakes
 modules/       NixOS options and config, grouped by feature: core/, games/, stores/,
                voice/, bigpicture/, console/, controllers/, emulation/, streaming/
-lua/           Lua helpers, grouped by feature: bigpicture/{steam,pokemon}/,
+lua/           Lua helpers, grouped by feature: bigpicture/steam/,
                controllers/, steam/, emulation/
 scripts/       command-line helpers, grouped by feature: steam/, controllers/,
                emulation/, split-screen/, streaming/, voice/

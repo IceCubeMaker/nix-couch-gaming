@@ -7,7 +7,7 @@ docstring saying what it does; [`../modules`](../modules) shows what calls what.
 
 | Directory | Files | Role |
 |---|---|---|
-| [`steam/`](steam/) | `steam-app-install.py`, `steam-input-settings.py`, `steam-launch-options.py`, `steam-oobe-done.py`, `steam-sgdb-hero-install.py`, `steam-shortcut-playtime.py` | Install Steam games, pin client settings and launch options, skip first-boot setup, fetch tile art and add Play-Together playtime. |
+| [`steam/`](steam/) | `steam-app-install.py`, `steam-input-settings.py`, `steam-launch-options.py`, `steam-oobe-done.py`, `steam-shortcut-playtime.py` | Install Steam games, pin client settings and launch options, skip first-boot setup, and add Play-Together playtime. |
 | [`controllers/`](controllers/) | `bigpicture-controller-prep.py`, `gamepad-nav.py`, `wiimote-mouse.py`, `wiimote-pad.py` | Prepare controller profiles, drive TUIs with a gamepad, and turn Wii Remotes into a pad or a pointer. |
 | [`emulation/`](emulation/) | `couch-settings.py`, `dolphin-game-settings.py`, `emulation-retroachievements.py`, `gopher64-controller-sync.py` | Edit emulator settings from the couch, merge per-game Dolphin settings, log into RetroAchievements, sync Gopher64 pads. |
 | [`split-screen/`](split-screen/) | `ds-screens.py`, `split-screen.py` | Decide where a DS/3DS game's two screens go and run local multiplayer on one screen. |
