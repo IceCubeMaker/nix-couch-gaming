@@ -34,7 +34,7 @@ name. Everything below is internal layout. To use the repo without flakes, see
 │   ├── steam/, controllers/, emulation/, split-screen/, streaming/, voice/
 ├── tools/                   packaged apps
 │   ├── decky/               the three Decky plugins (bluetooth, couch-settings, voice-chat)
-│   ├── game-launcher/, game-settings/, play-together/, split-screen/
+│   ├── game-settings/, play-together/, split-screen/
 ├── packages/                package expressions and patches for upstream software
 ├── assets/                  static data (DS/3DS screen layouts)
 ├── examples/                complete systems evaluated by `nix flake check`

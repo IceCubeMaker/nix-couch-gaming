@@ -21,10 +21,6 @@ let
 
   gamesDirAbs = cfg.gamesPath;
 
-  frontendPkgs = {
-    steam-rom-manager = pkgs.steam-rom-manager;
-  };
-  frontendPkg = if cfg.frontend != "none" then frontendPkgs.${cfg.frontend} else null;
   gamingExtraPkgs = map (name: pkgs.${name}) (
     builtins.filter (name: builtins.hasAttr name pkgs) cfg.extraPackages
   );
@@ -198,7 +194,7 @@ in
       ++ (lib.optional cfg.vkbasalt vkbasalt)
       ++ (lib.optional cfg.protonup protonup-qt)
       ++ (lib.optional cfg.protontricks protontricks)
-      ++ (lib.optional (frontendPkg != null) frontendPkg)
+      ++ (lib.optional (cfg.frontend == "steam-rom-manager") pkgs.steam-rom-manager)
       ++ gamingExtraPkgs;
 
     # Expose the games folder to the session and create it (plus a subfolder

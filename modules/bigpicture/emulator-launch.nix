@@ -3,15 +3,11 @@
 # Turns gaming.emulation's *per-platform emulator choice* into the one launcher
 # every ROM tile in Steam calls. `bigpicture-retroarch` takes a platform key and
 # a ROM path and dispatches to the right emulator (or RetroArch core).
-# `bigpicture-emulator-info` answers "is this platform's emulator RetroArch,
-# and which core" for the netplay prompt, derived from the exact same resolved
-# choice, so the two can never disagree about which platforms support netplay.
 #
-# Deliberately generic: nothing here reads *which setup* turned
-# gaming.bigpicture on. It reads gaming.emulation.platforms exactly the way
-# modules/emulation/emulation.nix itself does (through the shared
-# gaming/emulation/platforms.nix), so any host with both modules enabled gets a
-# working ROM launcher -- not just the `bigpicture` setup specifically.
+# Deliberately generic: it reads gaming.emulation.platforms exactly the way
+# modules/emulation/emulation.nix does (through the shared
+# modules/emulation/platforms.nix), so any host with both modules enabled gets
+# a working ROM launcher.
 {
   config,
   lib,
@@ -20,7 +16,6 @@
 }:
 
 let
-  inherit (lib) mkIf;
   cfg = config.gaming.bigpicture;
   ecfg = config.gaming.emulation;
 
@@ -108,12 +103,9 @@ let
     else
       "${pkgs.retroarch}/bin/retroarch";
 
-  # RetroArch invocation, shared by the plain-launch and netplay-host/join
-  # branches: $RESUME_CFG/$NETPLAY_ARGS are set (or left empty) by
-  # bigpicture-retroarch's own body per branch, same --appendconfig
-  # technique the archived legacy wrapper used for resume-from-save-state.
-  retroarchInvocation =
-    core: ''exec ${retroarchBin} $RESUME_CFG $NETPLAY_ARGS -L ${coreSo core} "$ROM"'';
+  # RetroArch invocation. $RESUME_CFG is set (or left empty) by
+  # bigpicture-retroarch's own body for resume-from-save-state.
+  retroarchInvocation = core: ''exec ${retroarchBin} $RESUME_CFG -L ${coreSo core} "$ROM"'';
 
   # Standalone emulator invocations, keyed by the *emulator entry's name*
   # (exactly as `emu "X" pkg` spells it in gaming/emulation/platforms.nix) rather
@@ -294,32 +286,9 @@ let
       (builtins.readFile ./bigpicture-retroarch.sh)
   );
 
-  infoBranch =
-    key:
-    let
-      entry = selectedEntryFor ecfg.platforms key;
-    in
-    if entry.retroarch or false then
-      "    ${key}) echo 'retroarch ${entry.core}' ;;"
-    else
-      "    ${key}) echo 'standalone ${entry.name}' ;;";
-
-  bigpictureEmulatorInfo = pkgs.writeShellScriptBin "bigpicture-emulator-info" ''
-    case "''${1:-}" in
-    ${lib.concatStringsSep "\n" (map infoBranch enabledKeys)}
-      *) exit 1 ;;
-    esac
-  '';
-
 in
 {
   options.gaming.bigpicture = {
-    parts.library = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      internal = true;
-      description = "Install bigpicture-retroarch, the emulator dispatch used by every ROM shortcut in Steam.";
-    };
     appDispatches = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -333,10 +302,7 @@ in
     };
   };
 
-  config = mkIf cfg.parts.library {
-    environment.systemPackages = [
-      bigpictureRetroarch
-      bigpictureEmulatorInfo
-    ];
+  config = {
+    environment.systemPackages = [ bigpictureRetroarch ];
   };
 }

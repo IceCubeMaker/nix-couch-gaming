@@ -7,6 +7,5 @@
     ./games-tui.nix
     ./games-gui.nix
     ./game-settings-app.nix
-    ./game-launcher.nix
   ];
 }

@@ -1,4 +1,4 @@
-# gaming/modules/bigpicture/bigpicture-retroarch.sh
+# modules/bigpicture/bigpicture-retroarch.sh
 # The one entry point every ROM tile runs: records launch.pid, prepares the
 # controllers, forces the emulator onto X11 so Steam's overlay can draw, then
 # dispatches on the platform key. Inlined by modules/bigpicture/emulator-launch.nix.
@@ -15,11 +15,9 @@ SYSTEM="$1"; ROM="${2:-}"; MODE="${3:-}"; ARG="${4:-}"
 # recorded below is still the emulator's. Empty without GameMode.
 @gamemodeReexec@
 
-# recorded before every exec below (which replaces this shell, preserving
-# its pid) -- bigpicture-track.lua reads this to actually kill the
-# emulator on Cancel instead of just giving up on waiting for it while it
-# keeps running unseen, and bigpicture-dolphin-guard.lua reads it to tell
-# a big-picture-launched Dolphin apart from one started from the desktop
+# Recorded before every exec below (which replaces this shell, preserving its
+# pid). The launcher and controller helpers read it to tell a ROM launched from
+# Steam apart from one started from the desktop.
 mkdir -p "$HOME/.cache/bigpicture"
 echo $$ > "$HOME/.cache/bigpicture/launch.pid"
 
@@ -29,16 +27,6 @@ RESUME_CFG=""
 if [ "$MODE" = "resume" ]; then
   echo 'savestate_auto_load = "true"' > "$HOME/.cache/bigpicture/resume.cfg"
   RESUME_CFG="--appendconfig=$HOME/.cache/bigpicture/resume.cfg"
-fi
-
-# netplay-host / netplay-join $ARG=<address> -- only ever set by the TUI
-# after bigpicture-emulator-info confirmed this system is RetroArch-backed,
-# so a standalone branch below just never sees these
-NETPLAY_ARGS=""
-if [ "$MODE" = "netplay-host" ]; then
-  NETPLAY_ARGS="--host"
-elif [ "$MODE" = "netplay-join" ]; then
-  NETPLAY_ARGS="--connect $ARG"
 fi
 
 # Additive, idempotent controller prep: selects already-stored SDL profiles

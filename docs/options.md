@@ -25,7 +25,6 @@ Every option this setup declares, with its type and default. Generated from the 
 | `gaming.console.enable` | `bool` | `false` | Whether to enable console mode: Steam Big Picture at login, power button sleeps. |
 | `gaming.decky.enable` | `bool` | `false` | Whether to enable Decky Loader (plugins in Big Picture's Quick Access menu). |
 | `gaming.settingsApp.enable` | `bool` | `false` | A fullscreen, controller-friendly window for the emulators' graphics and performance settings and the mod manager, also as a tile in Steam Big Picture. |
-| `gaming.gameLauncher.enable` | `bool` | `false` | Whether to enable the Game Launcher (ROMs, Steam and desktop games, controller friendly). |
 | `gaming.playTogether.enable` | `bool` | `false` | Friends can join games through Steam Remote Play Together, ROM tiles and emulators included: with a stand-in Steam game set, from Steam's own Guide menu, otherwise via the play-tog… |
 | `gaming.remotePlay.enable` | `bool` | `false` | Lets you play this computer's Steam games on a phone, tablet, TV or laptop running the free Steam Link app. |
 | `gaming.voiceChat.enable` | `bool` | `false` | Whether to enable voice chat in Matrix rooms from Big Picture (Element in the background, a Quick Access panel). |
@@ -39,7 +38,6 @@ Every option this setup declares, with its type and default. Generated from the 
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `gaming.bigpicture.appDispatches` | `attrsOf` | `{}` | Extra bigpicture-retroarch dispatch keys: name -> command. |
-| `gaming.bigpicture.parts.library` | `bool` | `true` | Install bigpicture-retroarch, the emulator dispatch used by every ROM shortcut in Steam. |
 | `gaming.bigpicture.playTogetherRedirect` | `separatedString` | `""` | Shell run at the top of bigpicture-retroarch, before anything else (set by gaming/streaming/play-together.nix). |
 | `gaming.bigpicture.steamShortcuts.apps` | `attrsOf` | `{}` | Extra non-Steam shortcuts written alongside the ROM ones. |
 | `gaming.bigpicture.steamShortcuts.artFitInterval` | `str` | `"1d"` | How often the background timer makes Steam-sized copies of new local artwork (systemd time span). |
@@ -543,13 +541,6 @@ Every option this setup declares, with its type and default. Generated from the 
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `gaming.frontend` | `enum` | `"none"` | An emulation front-end that organises and launches ROMs across multiple emulators. |
-
-### gaming.gameLauncher
-
-| Option | Type | Default | What it does |
-|---|---|---|---|
-| `gaming.gameLauncher.enable` | `bool` | `false` | Whether to enable the Game Launcher (ROMs, Steam and desktop games, controller friendly). |
-| `gaming.gameLauncher.quitOnLaunch` | `bool` | `false` | Whether to enable closing the launcher when a game starts (otherwise it stays open behind the game). |
 
 ### gaming.gamesDir
 

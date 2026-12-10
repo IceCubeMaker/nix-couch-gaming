@@ -39,7 +39,6 @@ let
     types
     ;
   cfg = config.gaming.bigpicture.steamShortcuts;
-  bpcfg = config.gaming.bigpicture;
   ecfg = config.gaming.emulation;
   secrets = config.gaming.secrets;
   user = config.gaming.user;
@@ -247,14 +246,6 @@ in
 
   config = mkIf cfg.enable {
     assertions = [
-      {
-        assertion = bpcfg.parts.library;
-        message = ''
-          gaming.bigpicture.steamShortcuts needs gaming.bigpicture.parts.library
-          (it's what installs bigpicture-retroarch, the launch command every
-          generated shortcut uses) — turn that back on, or turn this off.
-        '';
-      }
       {
         assertion = config.gaming.steam;
         message = "gaming.bigpicture.steamShortcuts needs gaming.steam enabled (there is no Steam to make shortcuts for otherwise).";

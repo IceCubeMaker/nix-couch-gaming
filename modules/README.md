@@ -18,7 +18,7 @@ unless its own `gaming.<feature>.enable` (or equivalent) is set.
 | Directory | What lives there | Options |
 |---|---|---|
 | [`core/`](core/) | The facts every other module shares — player account, games dir, window manager, terminal — plus the global PRIME-offload tweak. | `gaming.user`, `gaming.gamesPath`, `gaming.windowManager`, … |
-| [`games/`](games/) | Installable games (terminal and graphical), the controller-friendly launcher and the Emulator Settings app. Also holds `game-settings-overrides.nix`, which is *not* imported here — it is applied per setup. | `gaming.gamesTui.*`, `gaming.gamesGui.*`, `gaming.gameLauncher`, `gaming.settingsApp` |
+| [`games/`](games/) | Installable games (terminal and graphical) and the Emulator Settings app. Also holds `game-settings-overrides.nix`, which is *not* imported here — it is applied per setup. | `gaming.gamesTui.*`, `gaming.gamesGui.*`, `gaming.settingsApp` |
 | [`stores/`](stores/) | Game-store tweaks: Heroic download cap and the Epic EOS overlay. | `gaming.heroicDownloadLimit`, `gaming.heroicEosOverlay` |
 | [`voice/`](voice/) | In-game voice chat (Element Desktop). | `gaming.voiceChat` |
 | [`bigpicture/`](bigpicture/) | ROM tiles in Steam, per-platform emulator dispatch, Steam-sized artwork and Decky Loader. Steam is the only launcher — no separate TUI or frontend. | `gaming.bigpicture.steamShortcuts`, `gaming.decky` |
