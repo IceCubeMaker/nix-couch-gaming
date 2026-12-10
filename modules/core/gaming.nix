@@ -59,6 +59,24 @@ let
     fi
     exec ${pkgs.heroic}/bin/heroic --no-gui "heroic://launch?appName=$2&runner=$1"
   '';
+
+  # Steam shortcuts that launch through Heroic (exe basename heroic-launch).
+  heroicTiles = lib.filterAttrs (_: app: builtins.baseNameOf app.exe == "heroic-launch") (
+    if builtins.hasAttr "bigpicture" cfg then cfg.bigpicture.steamShortcuts.apps else { }
+  );
+
+  # Steam Input on for every Heroic tile, pinned before Big Picture starts
+  # (scripts/steam/steam-launch-options.py; same crc32 appid as the shortcuts
+  # writer). Without it a Heroic game launched from its tile gets the desktop
+  # config (no bindings) and the pad does nothing in-game.
+  heroicSteamInputPin = pkgs.writeShellScript "heroic-steam-input-pin" ''
+    ${lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (name: app: ''
+        id=$(${pkgs.python3}/bin/python3 -I -c 'import sys, zlib; print(zlib.crc32(("\"" + sys.argv[1] + "\"" + sys.argv[2]).encode()) | 0x80000000)' ${lib.escapeShellArg app.exe} ${lib.escapeShellArg name})
+        ${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-launch-options.py} --steam-input "$id" 2 || true
+      '') heroicTiles
+    )}
+  '';
 in
 {
   options.gaming = {
@@ -95,6 +113,17 @@ in
 
     heroic = mkEnableOption "Heroic Games Launcher (launcher for Epic, GOG and Amazon)" // {
       default = false;
+    };
+
+    heroicLaunchParameters = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      description = ''
+        Heroic appName -> extra launch parameters. Merged into that game's
+        GamesConfig (lastUsedLaunchOption.parameters) at activation when the
+        game is installed; Heroic's other settings are left untouched.
+        Example: { Sugar = "-nomovie -windowed"; }.
+      '';
     };
 
     prismLauncher = mkEnableOption "Prism Launcher (Minecraft instance manager/launcher)" // {
@@ -217,5 +246,32 @@ in
         printf '%s\n' '{"defaultSettings":{"defaultInstallPath":"${gamesDirAbs}/Heroic"}}' > "$cfg"
       fi
     '';
+
+    # Declarative per-game Heroic launch parameters (e.g. -nomovie -windowed
+    # for a game whose exclusive-fullscreen present stalls on this display
+    # setup). Idempotent: rewrites only lastUsedLaunchOption.parameters.
+    gaming.home.activation.seedHeroicLaunchParameters = lib.mkIf (cfg.heroicLaunchParameters != { }) ''
+      ${pkgs.python3}/bin/python3 - <<'PY'
+      import json, os
+      params = json.loads(${lib.escapeShellArg (builtins.toJSON cfg.heroicLaunchParameters)})
+      base = os.path.expanduser("~/.config/heroic/GamesConfig")
+      for app, p in params.items():
+          path = os.path.join(base, app + ".json")
+          if not os.path.exists(path):
+              continue
+          with open(path) as f:
+              data = json.load(f)
+          entry = data.get(app)
+          if isinstance(entry, dict):
+              entry["lastUsedLaunchOption"] = {"name": "Default", "type": "basic", "parameters": p}
+              with open(path, "w") as f:
+                  json.dump(data, f, indent=2)
+      PY
+    '';
+
+    # Steam Input on for Heroic tiles (see heroicSteamInputPin above).
+    systemd.user.services.steam-bigpicture-autostart.serviceConfig.ExecStartPre = lib.mkIf (
+      cfg.heroic && heroicTiles != { }
+    ) (lib.mkAfter [ "-${heroicSteamInputPin}" ]);
   };
 }
