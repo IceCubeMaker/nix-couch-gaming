@@ -2,7 +2,7 @@
 # Point at the screen with a Wii Remote and a sensor bar, the same way a
 # real Wii does: the remote's built-in IR camera watches the two bright
 # spots on the sensor bar, and the system pointer follows wherever the
-# remote is aimed (scripts/wiimote-mouse.py). Runs entirely on the
+# remote is aimed (scripts/controllers/wiimote-mouse.py). Runs entirely on the
 # kernel's own hid-wiimote driver -- already in NixOS's default kernel,
 # nothing extra to build or enable for the driver itself. Pairing and
 # reconnect reuse the existing gamepad Bluetooth trust machinery in
@@ -34,7 +34,7 @@ let
 
   pythonEnv = pkgs.python3.withPackages (ps: [ ps.evdev ]);
   wiimoteMouse = pkgs.writeShellScriptBin "wiimote-mouse" ''
-    exec ${pythonEnv}/bin/python3 ${../../scripts/wiimote-mouse.py} "$@"
+    exec ${pythonEnv}/bin/python3 ${../../scripts/controllers/wiimote-mouse.py} "$@"
   '';
 in
 {

@@ -18,7 +18,7 @@
 # own updater downloads, pinned to a release rather than fetched at runtime.
 # Cemu finds them through ~/.local/share/Cemu/graphicPacks and identifies
 # each by the path of its rules.txt relative to that data directory -- which
-# is what lua/cemu-graphicpacks.lua writes into settings.xml.
+# is what lua/emulation/cemu-graphicpacks.lua writes into settings.xml.
 #
 # Hardware-specific choices are detected, never declared in a setup: the
 # NVIDIA-only anti-aliasing preset and the two NVIDIA driver workarounds are
@@ -387,14 +387,14 @@ in
     gaming.emulation.menus.cemu-graphics = {
       title = "Wii U graphic packs (Cemu)";
       inherit spec;
-      applier = ../../lua/cemu-graphicpacks.lua;
+      applier = ../../lua/emulation/cemu-graphicpacks.lua;
       settings = map (
         name: ms.entry (menuSetting name // { option = graphicsOptions.${name}; })
       ) menuNames;
     };
 
     home-manager.users."${user}".home.activation.cemuGraphicPacks = ''
-      ${pkgs.lua5_3}/bin/lua ${../../lua/cemu-graphicpacks.lua} ${spec} \
+      ${pkgs.lua5_3}/bin/lua ${../../lua/emulation/cemu-graphicpacks.lua} ${spec} \
         ${lib.escapeShellArg "/home/${user}/.config/Cemu/settings.xml"}
     '';
   };

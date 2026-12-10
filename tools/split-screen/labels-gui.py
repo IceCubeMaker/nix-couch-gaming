@@ -4,7 +4,7 @@ tiles, or the backdrop behind them with a coloured frame per screen. SPEC is a l
 {"text": name, "role": palette role, "x": px, "y": px, "inside": bool}, one small chip each
 (smaller and translucent when it sits on a screen), kept above the
 emulators and never focused (the pads follow the focused emulator). Runs until killed;
-started and stopped by split-screen (scripts/split-screen.py). Built on guikit."""
+started and stopped by split-screen (scripts/split-screen/split-screen.py). Built on guikit."""
 import json
 import os
 import sys

@@ -28,7 +28,7 @@ let
       pkgs.coreutils
     ];
     text = ''
-      exec python3 -I ${../../scripts/couch-settings.py} "$@"
+      exec python3 -I ${../../scripts/emulation/couch-settings.py} "$@"
     '';
   };
 in
@@ -42,11 +42,11 @@ in
           title = mkOption { type = types.str; };
           spec = mkOption {
             type = types.path;
-            description = "The emulator's settings spec (lua/emulation-settings.lua).";
+            description = "The emulator's settings spec (lua/emulation/emulation-settings.lua).";
           };
           applier = mkOption {
             type = types.path;
-            default = ../../lua/emulation-settings.lua;
+            default = ../../lua/emulation/emulation-settings.lua;
             description = "The Lua script that writes the spec into the emulator's config.";
           };
           settings = mkOption {

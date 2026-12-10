@@ -2,14 +2,14 @@
 #
 # Turns gaming.emulation's *per-platform emulator choice* into something
 # actually launchable from Big Picture's TUI. `bigpicture-retroarch` is the
-# exact binary name lua/bigpicture-tui-launch.lua already shells out
+# exact binary name lua/bigpicture/tui/bigpicture-tui-launch.lua already shells out
 # to (see its M.launch/M.command_for) -- it just never existed as an
 # installed package before this; nothing on the Lua side needed to change.
 # `bigpicture-emulator-info` answers "is this platform's emulator RetroArch,
 # and which core" for the netplay prompt (gaming.bigpicture.sections.netplay),
 # derived from the exact same resolved choice, so the two can never disagree
 # about which platforms support netplay. `bigpicture-track` (the loading-
-# screen watcher, scripts/lua/bigpicture-tui-track.lua) is packaged here too,
+# screen watcher) is packaged here too,
 # next to the thing it watches.
 #
 # Deliberately generic: nothing here reads *which setup* turned
@@ -96,7 +96,7 @@ let
   # hard-coded controller name.
   prepPython = pkgs.python3.withPackages (ps: [ ps.evdev ]);
   controllerPrep = "${pkgs.writeShellScriptBin "bigpicture-controller-prep" ''
-    exec ${prepPython}/bin/python3 ${../../scripts/bigpicture-controller-prep.py}
+    exec ${prepPython}/bin/python3 ${../../scripts/controllers/bigpicture-controller-prep.py}
   ''}/bin/bigpicture-controller-prep";
 
   enabledKeys = builtins.filter (k: ecfg.platforms.${k}.enable) (builtins.attrNames platforms);

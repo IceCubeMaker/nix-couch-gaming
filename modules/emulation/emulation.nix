@@ -186,7 +186,7 @@ let
   );
 
   # One wrapped RetroArch carrying every needed core plus the settings above.
-  # primeOffload: runs it on the dGPU on a PRIME laptop (modules/prime-offload-games.nix).
+  # primeOffload: runs it on the dGPU on a PRIME laptop (modules/core/prime-offload-games.nix).
   retroarchPkg = pkgs.primeOffload (
     pkgs.retroarch-bare.wrapper {
       cores = map (n: pkgs.libretro.${n}) allCores;

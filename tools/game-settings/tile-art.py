@@ -1,6 +1,6 @@
 """tile-art: the Steam library art for the Emulator Settings tile, drawn from the theme palette.
 
-Run at build time by modules/game-settings-app.nix:
+Run at build time by modules/games/game-settings-app.nix:
     tile-art.py <palette.json> <Inter.ttc> <outdir>
 palette.json is custom.theme.colors (role -> hex without '#'). Writes the five files Steam's grid folder
 takes (see bigpicture-steam-shortcuts.lua): portrait.png 600x900, wide.png 920x430, hero.png 1920x620,

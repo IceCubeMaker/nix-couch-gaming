@@ -114,16 +114,22 @@ import chain and what happens when a ROM tile launches.
 
 ```
 flake.nix      nixosModules.default / .withHomeManager, lib.settingsFile, an example system
-default.nix    the module
-modules/       NixOS modules; interface.nix holds the options every machine sets
-lua/ scripts/  helpers the modules run (launchers, Steam shortcut sync, controller prep)
+default.nix    the module (imports modules/)
+modules/       NixOS options and config, grouped by feature: core/, games/, stores/,
+               voice/, bigpicture/, console/, controllers/, emulation/, streaming/
+lua/           Lua helpers, grouped by feature: bigpicture/{tui,steam,pokemon,scrape}/,
+               controllers/, steam/, emulation/
+scripts/       command-line helpers, grouped by feature: steam/, controllers/,
+               emulation/, split-screen/, streaming/, voice/
+tools/         small apps (game launcher, Emulator Settings, split screen, Decky plugins)
 packages/      emulator builds and patches, Decky Loader
-tools/         small apps (game launcher, Emulator Settings, split screen, play together)
 assets/        DS/3DS screen layouts
+docs/          getting started and a map of the repository
 examples/      a complete living-room console
 ```
 
-Each directory has a short README that maps its files to the feature they serve:
+`docs/structure.md` is the quick "where do I change X?" index. Each top-level
+directory has a README that maps its files to the feature they serve:
 [`modules/`](modules/README.md), [`lua/`](lua/README.md),
 [`scripts/`](scripts/README.md), [`tools/`](tools/README.md),
 [`packages/`](packages/README.md), [`assets/`](assets/README.md) and

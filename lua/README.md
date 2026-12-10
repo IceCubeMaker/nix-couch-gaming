@@ -1,44 +1,23 @@
 # lua/
 
-Lua helpers that the modules run. Each script is installed by the module that
-needs it (paths are referenced as `../../lua/<name>.lua`); the modules in
-[`../modules`](../modules) are the best place to see what calls what. Every file
-starts with a header comment saying what it does and why.
+Lua helpers that the NixOS modules run. Grouped by feature so related scripts
+sit together. Every file starts with a header comment saying what it does and
+why; [`../modules`](../modules) shows what calls what.
 
-Files are named by the feature they belong to, so a prefix groups them:
+| Directory | What it holds | Called from |
+|---|---|---|
+| [`bigpicture/tui/`](bigpicture/tui/) | Big Picture TUI entry point, drawing, cache data access, launch dispatch, and shared terminal primitives. | `modules/bigpicture/bigpicture.nix`, `modules/bigpicture/emulator-launch.nix` |
+| [`bigpicture/steam/`](bigpicture/steam/) | Writes `shortcuts.vdf` (one Steam tile per ROM), the VDF codec, SteamGridDB art and art fitting. | `modules/bigpicture/steam-shortcuts.nix`, `modules/bigpicture/steam-art-fit.nix` |
+| [`bigpicture/pokemon/`](bigpicture/pokemon/) | Pokémon save index (`pokemon.json`) with one reader per generation, and the safe storage bank. | the Pokémon section of the TUI |
+| [`bigpicture/scrape/`](bigpicture/scrape/) | ROM metadata/box-art/video scraper and Pegasus theme selection. | `modules/bigpicture/pegasus-themes.nix` |
+| [`controllers/`](controllers/) | Bluetooth trust, wake, reconnect (`autoconnect` / `chase`) and one-shot pairing. | `modules/controllers/`, `modules/console/controller-wake.nix` |
+| [`steam/`](steam/) | Steam launch guard, window guard and Steam Input watchdog. | `modules/console/` |
+| [`emulation/`](emulation/) | Per-emulator settings applier, Cemu graphic packs, and the game mod manager (`game-mods*`). | `modules/emulation/` |
 
-## Big Picture TUI and its data
+## Why the grouping matters
 
-| File | Role |
-|---|---|
-| `bigpicture-tui.lua` | Entry point of the Big Picture TUI. |
-| `bigpicture-tui-render.lua` | Drawing. |
-| `bigpicture-tui-data.lua` | Reading the scrapers' caches and Steam data. |
-| `bigpicture-tui-launch.lua` | Picking the emulator/client for a game and launching it. |
-| `bigpicture-pegasus-scrape.lua` | Scrapes ROM metadata, box art and video. |
-| `bigpicture-steam-shortcuts*.lua` | Writes `shortcuts.vdf`, one Steam tile per ROM, and picks its art. |
-| `bigpicture-steam-art-fit.lua` | Steam-sized artwork for the scraped ROMs. |
-
-## Pokémon index and bank (inside Big Picture)
-
-`bigpicture-pokemon-index.lua` builds `pokemon.json` for the TUI; the
-`-index-gen*` / `-index-util` / `-index-meta` files are the per-generation save
-readers and their helpers. `bigpicture-pokemon-bank.lua` is the safe storage bank,
-with `-bank-gen1` / `-bank-gen3` / `-bank-util` alongside it.
-`pokemon-tui-term.lua` holds the terminal primitives shared with the setup's own
-copy (kept identical on purpose, see `modules/gaming-host.nix`).
-
-## Controllers
-
-`bt-controller-trust.lua`, `bt-controller-wake.lua`,
-`bt-gamepad-autoconnect.lua` and `bt-gamepad-chase.lua` trust known pads, let a
-pad wake the PC, and pull paired pads back onto the host. `pair-controller.lua`
-is the one-shot pairing helper.
-
-## Steam and emulator glue
-
-`steam-launch-guard.lua` and `steam-window-guard.lua` keep Steam windows
-recoverable. `emulation-settings.lua` merges declared settings into each
-emulator's config, `cemu-graphicpacks.lua` enables the declared Cemu packs,
-`game-mods*.lua` download and install mods, and `pegasus-theme.lua` points
-Pegasus at the selected theme.
+Modules reference a script as `../../lua/<group>/<name>.lua`. Scripts that load
+a sibling with `dofile(...)` resolve it relative to their own file, so
+dependents must stay in the same directory — moving one on its own breaks it.
+That is why the TUI, Steam-shortcut and Pokémon clusters are whole directories
+rather than loose files.

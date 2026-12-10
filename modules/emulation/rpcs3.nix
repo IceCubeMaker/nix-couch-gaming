@@ -339,7 +339,7 @@ in
           pkgs.coreutils
         ]
       }:$PATH"
-      ${pkgs.lua5_3}/bin/lua ${../../lua/emulation-settings.lua} ${spec}
+      ${pkgs.lua5_3}/bin/lua ${../../lua/emulation/emulation-settings.lua} ${spec}
     '';
   };
 }

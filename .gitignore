@@ -1,0 +1,14 @@
+# Python bytecode (scripts/ used to ship a tracked __pycache__)
+__pycache__/
+*.py[cod]
+
+# Nix build output
+result
+result-*
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/

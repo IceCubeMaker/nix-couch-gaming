@@ -1,8 +1,9 @@
 # modules/emulation/gopher64-controllers.nix
 # Keeps Gopher64's saved controller_assignment in sync with whichever
-# recognized gamepad is actually connected -- see scripts/gopher64-controller-
-# sync.py for why this is needed (Gopher64 matches a controller to a port by
-# exact /dev/hidrawN path, which a Bluetooth reconnect changes every time).
+# recognized gamepad is actually connected -- see
+# scripts/emulation/gopher64-controller-sync.py for why this is needed (Gopher64
+# matches a controller to a port by exact /dev/hidrawN path, which a Bluetooth
+# reconnect changes every time).
 # Only wired in when Gopher64 is actually the selected N64 emulator; not a
 # user-facing option itself, since there's nothing to choose -- it's plumbing
 # for gaming.controllers, gated the same way that module's pieces are.
@@ -18,7 +19,7 @@ let
   enabled = config.gaming.controllers.enable && n64.enable && (n64.emulator or "") == "Gopher64";
 
   syncScript = pkgs.writeShellScriptBin "gopher64-controller-sync" ''
-    exec ${pkgs.python3}/bin/python3 ${../../scripts/gopher64-controller-sync.py}
+    exec ${pkgs.python3}/bin/python3 ${../../scripts/emulation/gopher64-controller-sync.py}
   '';
 in
 {

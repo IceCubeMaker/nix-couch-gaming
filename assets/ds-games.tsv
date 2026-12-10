@@ -1,5 +1,5 @@
 # DS/3DS games: how split screen and single player handle each game. Read at
-# launch by scripts/ds-screens.py and scripts/split-screen.py (the live copy in
+# launch by scripts/split-screen/ds-screens.py and scripts/split-screen/split-screen.py (the live copy in
 # /etc/nixos first, so edits need no rebuild); the Emulator Settings tile edits it.
 # Columns (tab-separated):
 #   platform  nds or n3ds

@@ -4,7 +4,7 @@
  * pads, and Remote Play captures one window.
  *
  * SPEC is a text file of window ids (0x...), bottom to top, re-read whenever it
- * changes (scripts/split-screen.py writes it). Each listed window is redirected
+ * changes (scripts/split-screen/split-screen.py writes it). Each listed window is redirected
  * off-screen with XComposite and drawn every frame at its own position through
  * GLX_EXT_texture_from_pixmap. The window itself comes from Xlib's
  * XCreateWindow and frames go out through glXMakeCurrent/glXSwapBuffers: the

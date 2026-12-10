@@ -7,7 +7,7 @@
 # (modules/console/console.nix) runs it right before Steam starts and after
 # Steam quits; the periodic timer below is the fallback for any other session.
 #
-# Writes shortcuts.vdf directly (lua/bigpicture-steam-shortcuts.lua,
+# Writes shortcuts.vdf directly (lua/bigpicture/steam/bigpicture-steam-shortcuts.lua,
 # Valve's binary KeyValues format) rather than depending on Steam ROM
 # Manager: SRM is Electron-based and GUI-first, and its on-disk config
 # schema isn't documented anywhere reachable, where shortcuts.vdf's format is
@@ -94,7 +94,7 @@ let
         )
       )
     }
-    exec ${lua}/bin/lua ${luaDir}/bigpicture-steam-shortcuts.lua "$@"
+    exec ${lua}/bin/lua ${luaDir}/bigpicture/steam/bigpicture-steam-shortcuts.lua "$@"
   '';
 
   # title<TAB>exe<TAB>args<TAB>label<TAB>art, one per line (see the .lua's header).

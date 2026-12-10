@@ -55,7 +55,7 @@ let
   tui = pkgs.writeShellScriptBin "bigpicture-tui" ''
     export BIGPICTURE_TUI_SECTIONS="${lib.concatStringsSep "," enabledSections}"
     export BIGPICTURE_TUI_PARTS="${lib.concatStringsSep "," enabledParts}"
-    exec ${lua}/bin/lua ${luaDir}/bigpicture-tui.lua "$@"
+    exec ${lua}/bin/lua ${luaDir}/bigpicture/tui/bigpicture-tui.lua "$@"
   '';
 
   desktopEntry = pkgs.makeDesktopItem {
@@ -137,7 +137,7 @@ in
 
       # Declared here (alongside every other parts.* toggle) but read by
       # gaming/bigpicture/emulator-launch.nix, which packages the loading-screen
-      # watcher itself (bigpicture-track, scripts/lua/bigpicture-tui-track.lua)
+      # watcher itself (bigpicture-track)
       # next to the emulator dispatch it watches.
       loadingScreen =
         mkEnableOption "a fullscreen loading-screen watcher between picking a ROM and the emulator's own window appearing"

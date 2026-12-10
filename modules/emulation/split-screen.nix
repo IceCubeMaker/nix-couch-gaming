@@ -2,7 +2,7 @@
 # `split-screen <nds|3ds> <rom> [players]`: DS/3DS local multiplayer on one
 # screen, one tiled emulator per player and Steam pad, for Remote Play Together.
 # Patched melonDS (--instances N) and Azahar (--multiplayer), used only by the
-# launcher, so the normal emulators stay as they are. See scripts/split-screen.py.
+# launcher, so the normal emulators stay as they are. See scripts/split-screen/split-screen.py.
 # Options: gaming.emulation.splitScreen.*  — gaming.
 {
   config,
@@ -49,9 +49,9 @@ let
     ps.wordninja
   ]);
   # Steam's own Remote Play guests (invited through the overlay): their Steam
-  # persona names for the player labels, see scripts/split-screen.py guest_names.
+  # persona names for the player labels, see scripts/split-screen/split-screen.py guest_names.
   steamRemotePlayGuests = pkgs.writeShellScriptBin "steam-remote-play-guests" ''
-    exec ${python}/bin/python3 ${../../scripts/steam-remote-play-guests.py} "$@"
+    exec ${python}/bin/python3 ${../../scripts/streaming/steam-remote-play-guests.py} "$@"
   '';
   launcher = pkgs.writeShellScriptBin "split-screen" ''
     export SPLIT_MELONDS=${melonds}/bin/melonDS
@@ -61,14 +61,14 @@ let
     export SPLIT_XPROP=${pkgs.xprop}/bin/xprop
     export SPLIT_SH=${pkgs.bash}/bin/sh
     export SPLIT_GL_LIB=${pkgs.libglvnd}/lib   # for Steam's overlay, kept in the emulators
-    export SPLIT_PREP=${../../scripts/bigpicture-controller-prep.py}
-    export SPLIT_SCREENS=${../../scripts/ds-screens.py}
+    export SPLIT_PREP=${../../scripts/controllers/bigpicture-controller-prep.py}
+    export SPLIT_SCREENS=${../../scripts/split-screen/ds-screens.py}
     export DS_GAMES=${../../assets/ds-games.tsv}
     export SPLIT_LABELS=/run/current-system/sw/bin/split-screen-labels   # gui-apps (guikit)
     export SPLIT_RP_GUESTS=${steamRemotePlayGuests}/bin/steam-remote-play-guests
     export SPLIT_KEYBOARD=/run/current-system/sw/bin/split-screen-keyboard   # gui-apps (guikit)
     export SPLIT_COMBINE=${combine}/bin/split-screen-combine
-    exec ${python}/bin/python3 ${../../scripts/split-screen.py} "$@"
+    exec ${python}/bin/python3 ${../../scripts/split-screen/split-screen.py} "$@"
   '';
   # ds-screens prep <nds|n3ds> ROM: the single-player layout for the game's
   # role (assets/ds-games.tsv), run by the DS/3DS tiles before the emulator.
@@ -76,7 +76,7 @@ let
     unset LD_PRELOAD   # Steam's overlay (the tiles run under it) needs a libGL python lacks
     export SPLIT_XDOTOOL=${pkgs.xdotool}/bin/xdotool
     export DS_GAMES=${../../assets/ds-games.tsv}
-    exec ${pkgs.python3}/bin/python3 ${../../scripts/ds-screens.py} "$@"
+    exec ${pkgs.python3}/bin/python3 ${../../scripts/split-screen/ds-screens.py} "$@"
   '';
 in
 {

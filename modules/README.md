@@ -9,25 +9,18 @@ A module declares its options next to the code that uses them and stays inert
 until its own `gaming.<feature>.enable` (or equivalent) is set. Importing the
 whole directory is therefore always safe: nothing turns on by itself.
 
-## Top-level modules
-
-| File | What it is | Options |
-|---|---|---|
-| [`interface.nix`](interface.nix) | The facts every other module shares: player account, games dir, window manager, terminal. Imported first. | `gaming.user`, `gaming.gamesPath`, `gaming.windowManager`, … |
-| [`gaming.nix`](gaming.nix) | Game stores and launchers: Steam, Heroic, itch, Lutris and friends. | `gaming.steam`, `gaming.heroic`, `gaming.frontend`, … |
-| [`prime-offload-games.nix`](prime-offload-games.nix) | Runs games on the discrete GPU on a PRIME-offload laptop. | — (overlay) |
-| [`heroic-download-limit.nix`](heroic-download-limit.nix) | Caps Heroic's download speed. | `gaming.heroicDownloadLimit` |
-| [`heroic-eos-overlay.nix`](heroic-eos-overlay.nix) | Keeps Epic's EOS overlay installed for Epic party/voice chat. | `gaming.heroicEosOverlay` |
-| [`games-tui.nix`](games-tui.nix) | Terminal games as toggles. | `gaming.gamesTui.*` |
-| [`games-gui.nix`](games-gui.nix) | Graphical games as toggles. | `gaming.gamesGui.*` |
-| [`game-launcher.nix`](game-launcher.nix) | The controller-friendly game launcher (source in [`../tools/game-launcher`](../tools/game-launcher)). | `gaming.gameLauncher` |
-| [`game-settings-app.nix`](game-settings-app.nix) | The fullscreen Emulator Settings window (source in [`../tools/game-settings`](../tools/game-settings)). | `gaming.settingsApp` |
-| [`game-settings-overrides.nix`](game-settings-overrides.nix) | Applies the values that window saved (per-setup JSON). | — (imported with a path) |
-
 ## Feature subdirectories
+
+Every module now lives in a feature directory with its own `default.nix`.
+[`default.nix`](default.nix) imports these directories; nothing is enabled
+unless its own `gaming.<feature>.enable` (or equivalent) is set.
 
 | Directory | What lives there | Options |
 |---|---|---|
+| [`core/`](core/) | The facts every other module shares — player account, games dir, window manager, terminal — plus the global PRIME-offload tweak. | `gaming.user`, `gaming.gamesPath`, `gaming.windowManager`, … |
+| [`games/`](games/) | Installable games (terminal and graphical), the controller-friendly launcher and the Emulator Settings app. Also holds `game-settings-overrides.nix`, which is *not* imported here — it is applied per setup. | `gaming.gamesTui.*`, `gaming.gamesGui.*`, `gaming.gameLauncher`, `gaming.settingsApp` |
+| [`stores/`](stores/) | Game-store tweaks: Heroic download cap and the Epic EOS overlay. | `gaming.heroicDownloadLimit`, `gaming.heroicEosOverlay` |
+| [`voice/`](voice/) | In-game voice chat (Element Desktop). | `gaming.voiceChat` |
 | [`bigpicture/`](bigpicture/) | The console-style Big Picture TUI, the Steam-shortcut and ROM launches, Pegasus/ES-DE frontends, Decky Loader. | `gaming.bigpicture`, `gaming.decky` |
 | [`console/`](console/) | Optional console mode: Big Picture at login, SteamOS tweaks, the Steam window guard, wake-on-pad. | `gaming.console` |
 | [`controllers/`](controllers/) | Controller drivers, udev permissions, Bluetooth reconnect/wake, Wii Remotes as pads or as a sensor-bar mouse pointer. | `gaming.controllers`, `gaming.wiimote.pad`, `gaming.wiimote` |
@@ -44,7 +37,7 @@ instructions.
 
 ```
 Steam tile  .../bin/bigpicture-retroarch <platform> <rom>
-  tiles are written by ../lua/bigpicture-steam-shortcuts.lua (only writer of shortcuts.vdf)
+  tiles are written by ../lua/bigpicture/steam/bigpicture-steam-shortcuts.lua (only writer of shortcuts.vdf)
   the script records launch.pid, prepares controllers, forces X11, then dispatches
     retroarch core      -> RetroArch
     <emulator name>     -> that emulator, standalone

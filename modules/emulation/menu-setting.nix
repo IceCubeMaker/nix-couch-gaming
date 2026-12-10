@@ -3,7 +3,7 @@
 #
 # A menu setting's value in Nix is only its default. The spec file then holds
 # one set of lines per value the menu offers, each tagged with the setting's
-# id, that value and whether it is the default; lua/emulation-settings.lua
+# id, that value and whether it is the default; lua/emulation/emulation-settings.lua
 # writes the player's pick (from ~/.local/state/couch-gaming) or the default.
 # Settings without these tags are fixed: written from Nix on every apply.
 { lib }:

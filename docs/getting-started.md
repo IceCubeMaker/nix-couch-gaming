@@ -71,7 +71,8 @@ Create `/etc/nixos/gaming.nix` next to `flake.nix`:
 }
 ```
 
-The full list of consoles and their names is in [your-library.md](your-library.md).
+The full list of consoles and their names is in the
+[option reference](../README.md#options-you-will-set).
 Want everything at once? Use `gaming.emulation.bundle = "all";`.
 
 ## 3. Build it
@@ -93,8 +94,8 @@ example:
 ~/Games/ROMs/GameCube/Wind Waker.rvz
 ```
 
-The folders are created for you. Which folder belongs to which console is in
-[your-library.md](your-library.md).
+The folders are created for you. Which folder belongs to which console is in the
+[option reference](../README.md#options-you-will-set).
 
 ## 5. Play
 
@@ -104,10 +105,14 @@ Steam overwrites its shortcut list on exit. Pick a game and press play.
 
 ## Next steps
 
-- **A real console feel**: boot straight into Big Picture — [console-mode.md](console-mode.md).
-- **Change emulator settings with the controller** — [emulator-settings.md](emulator-settings.md).
-- **Box art for every tile** — [your-library.md](your-library.md#cover-art).
-- **Something doesn't work** — [troubleshooting.md](troubleshooting.md).
+- **A real console feel**: boot straight into Big Picture —
+  [desktop or console](../README.md#your-desktop-or-a-console).
+- **Change emulator settings with the controller** —
+  [Emulator Settings app](../README.md#emulator-settings-app).
+- **Box art for every tile** — set `gaming.secrets.steamgriddbApiKey` in the
+  [option reference](../README.md#options-you-will-set).
+- **Something doesn't work** — see
+  [units you may need to restart](../modules/README.md#units-you-may-need-to-restart).
 
 ## Getting updates
 

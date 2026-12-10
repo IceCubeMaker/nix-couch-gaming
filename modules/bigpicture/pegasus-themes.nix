@@ -164,7 +164,7 @@ in
     ];
 
     home-manager.users."${user}".home.activation.pegasusTheme = ''
-      ${lua}/bin/lua ${../../lua/pegasus-theme.lua} ${lib.escapeShellArg themeValue} \
+      ${lua}/bin/lua ${../../lua/bigpicture/scrape/pegasus-theme.lua} ${lib.escapeShellArg themeValue} \
         ${lib.escapeShellArg "${configDir}/settings.txt"}
     '';
   };

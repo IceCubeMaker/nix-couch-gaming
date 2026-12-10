@@ -30,7 +30,7 @@ let
   romRoot = "${gamesDirAbs}/ROMs";
 
   # Catalog keys here are rendered as the game picker; keep in step with the
-  # games table in lua/game-mods-catalog.lua.
+  # games table in lua/emulation/game-mods-catalog.lua.
   gameKeys = [
     "mario64"
     "oot"
@@ -65,9 +65,9 @@ let
   # copied side by side so game-mods.lua's dofile() of its siblings resolves.
   gameModsSrc = pkgs.runCommandLocal "game-mods-src" { } ''
     mkdir -p $out
-    cp ${../../lua/game-mods.lua} $out/game-mods.lua
-    cp ${../../lua/game-mods-core.lua} $out/game-mods-core.lua
-    cp ${../../lua/game-mods-catalog.lua} $out/game-mods-catalog.lua
+    cp ${../../lua/emulation/game-mods.lua} $out/game-mods.lua
+    cp ${../../lua/emulation/game-mods-core.lua} $out/game-mods-core.lua
+    cp ${../../lua/emulation/game-mods-catalog.lua} $out/game-mods-catalog.lua
   '';
 
   manager = pkgs.writeShellScriptBin "game-mods" ''

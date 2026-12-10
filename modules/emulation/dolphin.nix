@@ -438,9 +438,9 @@ in
           pkgs.coreutils
         ]
       }:$PATH"
-      ${pkgs.lua5_3}/bin/lua ${../../lua/emulation-settings.lua} ${spec}
+      ${pkgs.lua5_3}/bin/lua ${../../lua/emulation/emulation-settings.lua} ${spec}
       ${lib.optionalString (gameSpec != { })
-        "${pkgs.python3}/bin/python3 -I ${../../scripts/dolphin-game-settings.py} ${gameSpecFile} ${home}/.local/share/dolphin-emu/GameSettings"
+        "${pkgs.python3}/bin/python3 -I ${../../scripts/emulation/dolphin-game-settings.py} ${gameSpecFile} ${home}/.local/share/dolphin-emu/GameSettings"
       }
     '';
   };

@@ -42,7 +42,7 @@ in
       };
       description = ''
         Steam client settings pinned in every Steam user's localconfig.vdf
-        before Big Picture starts (scripts/steam-input-settings.py). Steam
+        before Big Picture starts (scripts/steam/steam-input-settings.py). Steam
         Input keys: SteamController_PSSupport (0 off, 1 when needed, 2 on),
         SteamController_XBoxSupport / _SwitchSupport / _GenericGamepadSupport
         (0/1).
@@ -106,10 +106,10 @@ in
     # screencopy supports.
     #
     # extraPreBwrapCmds runs on every `steam` launch, before the launch:
-    # lua/steam-launch-guard.lua drops "start in Big Picture" and
+    # lua/steam/steam-launch-guard.lua drops "start in Big Picture" and
     # restarts a client that is running with no window (every launch would
     # otherwise be forwarded to it and nothing would appear).
-    # mkForce: modules/gaming.nix defines a -bigpicture package for every setup
+    # mkForce: modules/core/gaming.nix defines a -bigpicture package for every setup
     # (2026-11-02); this one stays on the desktop UI. Same extraPkgs as there.
     programs.steam.package = lib.mkForce (
       pkgs.steam.override {
@@ -136,7 +136,7 @@ in
             libvdpau
           ];
         extraPreBwrapCmds = cfg.steamHooks.preBwrapCmds + ''
-          ${pkgs.lua5_4}/bin/lua ${../../lua/steam-launch-guard.lua} "$0" "$@" || true
+          ${pkgs.lua5_4}/bin/lua ${../../lua/steam/steam-launch-guard.lua} "$0" "$@" || true
         '';
       }
     );
@@ -162,7 +162,7 @@ in
 
     # Open Steam in Big Picture as soon as the session is up; under mango,
     # steam-window-guard makes mango show the window at all
-    # (lua/steam-window-guard.lua).
+    # (lua/steam/steam-window-guard.lua).
     # mango-session.target is reached once mango has imported DISPLAY into the
     # user manager, which Steam (Xwayland) needs.
     systemd.user.services.steam-bigpicture-autostart = {
@@ -183,10 +183,10 @@ in
         ExecStartPre =
           lib.optional (!onMango) waitForScreen
           ++ [ "-/run/current-system/sw/bin/bigpicture-steam-shortcuts --if-changed" ]
-          ++ lib.optional cfg.steamOSMode "-${pkgs.python3}/bin/python3 ${../../scripts/steam-oobe-done.py}"
+          ++ lib.optional cfg.steamOSMode "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-oobe-done.py}"
           ++
             lib.optional (cfg.steamSettings != { })
-              "-${pkgs.python3}/bin/python3 ${../../scripts/steam-input-settings.py} ${lib.escapeShellArg (builtins.toJSON cfg.steamSettings)}";
+              "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-input-settings.py} ${lib.escapeShellArg (builtins.toJSON cfg.steamSettings)}";
         ExecStart =
           "/run/current-system/sw/bin/steam -gamepadui" + lib.optionalString cfg.steamOSMode " -steamos3";
         TimeoutStartSec = lib.mkIf (!onMango) "infinity"; # waitForScreen

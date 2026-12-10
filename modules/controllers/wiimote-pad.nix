@@ -1,5 +1,5 @@
 # modules/controllers/wiimote-pad.nix
-# Wii Remotes as Xbox pads for Steam (scripts/wiimote-pad.py): Steam Input
+# Wii Remotes as Xbox pads for Steam (scripts/controllers/wiimote-pad.py): Steam Input
 # doesn't support Wii Remotes, so each paired remote (with Nunchuk or Classic
 # Controller) gets a virtual Xbox 360 pad that drives Big Picture and games
 # like any pad, one player per remote. While Dolphin runs the pads go away and
@@ -23,7 +23,7 @@ let
 
   pythonEnv = pkgs.python3.withPackages (ps: [ ps.evdev ]);
   wiimotePad = pkgs.writeShellScriptBin "wiimote-pad" ''
-    exec ${pythonEnv}/bin/python3 ${../../scripts/wiimote-pad.py} "$@"
+    exec ${pythonEnv}/bin/python3 ${../../scripts/controllers/wiimote-pad.py} "$@"
   '';
 in
 {

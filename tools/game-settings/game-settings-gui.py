@@ -3,9 +3,9 @@
 driven with a controller (a Big Picture tile). Built on guikit (tools/guikit): never write GTK CSS or colours here.
 
 The "Screens & saves" pages edit the DS/3DS game table (assets/ds-games.tsv) through ds-screens, straight
-away and without a rebuild. What to show comes from GAME_SETTINGS_META, written at build time by modules/game-settings-app.nix:
+away and without a rebuild. What to show comes from GAME_SETTINGS_META, written at build time by modules/games/game-settings-app.nix:
 every emulator option with its label, kind, choices and the value the running generation has. Changes are
-saved to the setup's game-settings.json (applied by modules/game-settings-overrides.nix), then
+saved to the setup's game-settings.json (applied by modules/games/game-settings-overrides.nix), then
 GAME_SETTINGS_APPLY builds the setup for the next boot and applies it to the emulators right away.
 
 Controller (through gamepad-nav, see kit.pad_ui): D-pad moves, A changes / opens, B goes back (closes from the

@@ -8,7 +8,7 @@
 {
   # Where the Emulator Settings app saves (created on first save). With the
   # flake: (inputs.gaming.lib.settingsFile ./game-settings.json)
-  imports = [ (import ../modules/game-settings-overrides.nix ./game-settings.json) ];
+  imports = [ (import ../modules/games/game-settings-overrides.nix ./game-settings.json) ];
 
   # ── yours ───────────────────────────────────────────────────────────────
   users.users.alex = {

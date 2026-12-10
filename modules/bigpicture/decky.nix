@@ -3,9 +3,9 @@
 # (the "..." button). Comes with the SteamGridDB plugin, which picks covers,
 # heroes, logos and icons for any tile right in Big Picture (it asks for your
 # SteamGridDB API key the first time). With emulator menu settings it also
-# gets Couch Settings (tools/decky-couch-settings), with gaming.voiceChat the
-# Voice Chat panel (tools/decky-voice-chat), and always a Bluetooth panel
-# (tools/decky-bluetooth). More plugins install from
+# gets Couch Settings (tools/decky/couch-settings), with gaming.voiceChat the
+# Voice Chat panel (tools/decky/voice-chat), and always a Bluetooth panel
+# (tools/decky/bluetooth). More plugins install from
 # Decky's own store in the same menu.
 #
 # Decky talks to Steam's UI through Chromium's remote debugging port
@@ -32,9 +32,9 @@ let
   stateDir = "${home}/homebrew"; # where Decky lives on SteamOS too
 
   decky = pkgs.callPackage ../../packages/decky-loader/package.nix { };
-  couchSettings = pkgs.callPackage ../../tools/decky-couch-settings/package.nix { };
-  voiceChat = pkgs.callPackage ../../tools/decky-voice-chat/package.nix { };
-  bluetooth = pkgs.callPackage ../../tools/decky-bluetooth/package.nix { };
+  couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix { };
+  voiceChat = pkgs.callPackage ../../tools/decky/voice-chat/package.nix { };
+  bluetooth = pkgs.callPackage ../../tools/decky/bluetooth/package.nix { };
 
   # A plugin as Decky's store serves it: the store names each zip by its sha256.
   storePlugin =

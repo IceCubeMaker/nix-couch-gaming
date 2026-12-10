@@ -34,7 +34,7 @@ let
   user = config.gaming.user;
   lua = pkgs.lua5_4;
 
-  script = name: ../../lua/${name};
+  script = name: ../../lua/controllers/${name};
 
   # The vendored Lua reconnect scripts, each as its own tiny derivation.
   trustScript = script "bt-controller-trust.lua";
@@ -57,7 +57,7 @@ let
   # this repo (the 3DS input bridge).
   pythonEnv = pkgs.python3.withPackages (ps: [ ps.evdev ]);
   gamepadNav = pkgs.writeShellScriptBin "gamepad-nav" ''
-    exec ${pythonEnv}/bin/python3 ${../../scripts/gamepad-nav.py} "$@"
+    exec ${pythonEnv}/bin/python3 ${../../scripts/controllers/gamepad-nav.py} "$@"
   '';
 in
 {

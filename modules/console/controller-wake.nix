@@ -1,6 +1,6 @@
 # modules/console/controller-wake.nix
 # Wake the PC from sleep with a Bluetooth gamepad (press Home), like a Steam Deck.
-# See lua/bt-controller-wake.lua for what it switches on and why.
+# See lua/controllers/bt-controller-wake.lua for what it switches on and why.
 # Only Bluetooth: the 8BitDo 2.4G dongles can't signal a USB remote wakeup.
 # Hardware-neutral: acts on whatever adapter and paired pads exist.
 # Part of console mode (gaming.console.enable).
@@ -28,7 +28,7 @@
         Type = "oneshot";
         User = "root";
       };
-      script = "exec ${pkgs.lua5_4}/bin/lua ${../../lua/bt-controller-wake.lua}";
+      script = "exec ${pkgs.lua5_4}/bin/lua ${../../lua/controllers/bt-controller-wake.lua}";
     };
 
     # Again whenever a pad's input device appears (right after a first pairing,

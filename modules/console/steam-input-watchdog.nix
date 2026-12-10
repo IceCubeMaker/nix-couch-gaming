@@ -28,7 +28,7 @@
         STEAM_UNIT = "steam-bigpicture-autostart.service";
       };
       serviceConfig = {
-        ExecStart = "${pkgs.lua5_4}/bin/lua ${../../lua/steam-input-watchdog.lua}";
+        ExecStart = "${pkgs.lua5_4}/bin/lua ${../../lua/steam/steam-input-watchdog.lua}";
         Restart = "always";
         RestartSec = 15;
         Nice = 10;

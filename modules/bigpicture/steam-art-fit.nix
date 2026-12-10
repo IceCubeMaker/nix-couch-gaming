@@ -1,6 +1,6 @@
 # modules/bigpicture/steam-art-fit.nix
 # Steam-sized artwork for the ROM shortcuts (2026-11-05): runs
-# lua/bigpicture-steam-art-fit.lua, which turns each game's scraped
+# lua/bigpicture/steam/bigpicture-steam-art-fit.lua, which turns each game's scraped
 # cover/screenshot into 600x900, 920x430 and 1920x620 images beside the
 # scrape. The shortcut sync (gaming/bigpicture/steam-shortcuts.nix) copies them into
 # Steam's grid folder the next time it runs, i.e. before Steam starts.
@@ -40,7 +40,7 @@ let
         pkgs.findutils
       ]
     }:$PATH
-    exec ${pkgs.lua5_3}/bin/lua ${../../lua}/bigpicture-steam-art-fit.lua "$@"
+    exec ${pkgs.lua5_3}/bin/lua ${../../lua}/bigpicture/steam/bigpicture-steam-art-fit.lua "$@"
   '';
 in
 {

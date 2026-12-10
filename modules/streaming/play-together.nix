@@ -23,7 +23,7 @@
 #        and play-together-launch starts it again in the same session.
 #    The donor is only the Steam identity: Steam shows it as running, and
 #    ROM play time counts as its. It is installed by itself (an "update
-#    required" manifest, scripts/steam-app-install.py) and the hand-off
+#    required" manifest, scripts/steam/steam-app-install.py) and the hand-off
 #    waits until it is. The launch options and Steam Input for it are
 #    written right before Big Picture starts, while Steam is closed.
 #
@@ -34,7 +34,7 @@
 #      play-together status / end
 #    Both sticks held in, in a game: inviteui shows a guest link as a QR code
 #    (no keyboard on the TV), from play-together.service, which holds the
-#    session until the game closes (scripts/play-together.sh,
+#    session until the game closes (scripts/streaming/play-together.sh,
 #    tools/play-together/invite-gui.py).
 #
 # Guests' controllers reach the emulators as Steam virtual pads, numbered
@@ -233,7 +233,7 @@ let
       pkgs.systemd
       pkgs.procps
     ];
-    text = builtins.readFile ../../scripts/play-together.sh;
+    text = builtins.readFile ../../scripts/streaming/play-together.sh;
   };
 in
 {
@@ -288,10 +288,10 @@ in
       # After console.nix's own pre-start steps (shortcuts, Steam Input settings).
       # %% is systemd's escape for a literal %; Steam then substitutes %command%.
       systemd.user.services.steam-bigpicture-autostart.serviceConfig.ExecStartPre = lib.mkAfter [
-        "-${pkgs.python3}/bin/python3 ${../../scripts/steam-app-install.py} ${donor} ${lib.escapeShellArg cfg.donorInstallDir}"
-        "-${pkgs.python3}/bin/python3 ${../../scripts/steam-launch-options.py} ${donor} \"/run/current-system/sw/bin/play-together-launch %%command%%\""
+        "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-app-install.py} ${donor} ${lib.escapeShellArg cfg.donorInstallDir}"
+        "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-launch-options.py} ${donor} \"/run/current-system/sw/bin/play-together-launch %%command%%\""
         # ROM tiles' minutes played through the donor -> their own playtime.
-        "-${pkgs.coreutils}/bin/env STEAM_LAUNCH_OPTIONS=${../../scripts/steam-launch-options.py} ${pkgs.python3}/bin/python3 ${../../scripts/steam-shortcut-playtime.py} %h/.local/share/play-together/playtime"
+        "-${pkgs.coreutils}/bin/env STEAM_LAUNCH_OPTIONS=${../../scripts/steam/steam-launch-options.py} ${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-shortcut-playtime.py} %h/.local/share/play-together/playtime"
       ];
     })
   ];

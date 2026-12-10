@@ -1,7 +1,7 @@
 # modules/emulation/retroachievements.nix
 # Sign every installed emulator into RetroAchievements using the account in
 # secrets. The emulators share no config, so each one is patched in place by
-# scripts/emulation-retroachievements.py -- never owned as a store symlink,
+# scripts/emulation/emulation-retroachievements.py -- never owned as a store symlink,
 # because every one of them rewrites its own config on exit.
 #
 # Which clients to configure is decided by emulation.nix (the file that knows
@@ -22,7 +22,7 @@ let
 
   script = pkgs.writeTextFile {
     name = "emulation-retroachievements.py";
-    text = builtins.readFile ../../scripts/emulation-retroachievements.py;
+    text = builtins.readFile ../../scripts/emulation/emulation-retroachievements.py;
   };
 in
 {
