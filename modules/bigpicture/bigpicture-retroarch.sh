@@ -1,5 +1,9 @@
+# gaming/modules/bigpicture/bigpicture-retroarch.sh
+# The one entry point every ROM tile runs: records launch.pid, prepares the
+# controllers, forces the emulator onto X11 so Steam's overlay can draw, then
+# dispatches on the platform key. Inlined by modules/bigpicture/emulator-launch.nix.
 set -u
-SYSTEM="$1"; ROM="$2"; MODE="${3:-}"; ARG="${4:-}"
+SYSTEM="$1"; ROM="${2:-}"; MODE="${3:-}"; ARG="${4:-}"
 
 # Remote Play Together hand-off (gaming/streaming/play-together.nix): a ROM
 # tile started from Steam exits here and relaunches through the donor game.
@@ -65,6 +69,7 @@ fi
 
 case "$SYSTEM" in
 @dispatchCases@
+@appDispatches@
   *)
     echo "bigpicture-retroarch: '$SYSTEM' is not an enabled emulation platform (gaming.emulation.platforms.$SYSTEM.enable)" >&2
     exit 1

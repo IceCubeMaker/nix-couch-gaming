@@ -77,6 +77,7 @@ let
     export BIGPICTURE_CURL=${pkgs.curl}/bin/curl
     export STEAMGRIDDB_API_KEY=${lib.escapeShellArg secrets.steamgriddbApiKey}
     export BIGPICTURE_APPS=${lib.escapeShellArg appSpec}
+    export BIGPICTURE_ROM_OVERRIDES=${lib.escapeShellArg romOverrideSpec}
     # hand-picked tile art (library.tsv), applied over everything else
     # cmp/install for the art library copies (the user unit's PATH has neither)
     export PATH=${
@@ -99,6 +100,18 @@ let
   # title<TAB>exe<TAB>args<TAB>label<TAB>art, one per line (see the .lua's header).
   appSpec = lib.concatStringsSep "\n" (
     lib.mapAttrsToList (title: a: "${title}\t${a.exe}\t${a.args}\t${a.label}\t${a.art}") cfg.apps
+  );
+
+  # platform<TAB>rom file<TAB>exe<TAB>args<TAB>label, one per line: a ROM whose
+  # tile would otherwise launch the platform emulator instead runs this exe
+  # (e.g. a native recomp/port of that one game).
+  romOverrideSpec = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (
+      platform: roms:
+      lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (file: o: "${platform}\t${file}\t${o.exe}\t${o.args}\t${o.label}") roms
+      )
+    ) cfg.romOverrides
   );
 
 in
@@ -171,6 +184,49 @@ in
       );
       default = { };
       description = "Extra non-Steam shortcuts written alongside the ROM ones.";
+    };
+
+    # Per-ROM launch overrides, e.g. a native recomp of one N64 game instead
+    # of the platform's emulator. Keyed by platform key, then ROM file name
+    # (the file's base name as it sits in the platform folder).
+    romOverrides = mkOption {
+      type = types.attrsOf (
+        types.attrsOf (
+          types.submodule {
+            options = {
+              exe = mkOption {
+                type = types.str;
+                description = "Absolute path Steam runs instead of the emulator dispatcher.";
+              };
+              args = mkOption {
+                type = types.str;
+                default = "";
+                description = "Steam launch options.";
+              };
+              label = mkOption {
+                type = types.str;
+                default = "";
+                description = "Steam collection tag; empty keeps the platform label.";
+              };
+            };
+          }
+        )
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          n64."Majora's Mask (U) [!].v64" = {
+            exe = "/run/current-system/sw/bin/zelda64recompiled";
+          };
+        }
+      '';
+      description = ''
+        Per-ROM launch overrides: a ROM whose Steam tile would otherwise
+        launch its platform emulator instead runs `exe` (with `args`). Use
+        this for a native recomp/port of a single game, keeping the same tile
+        (no duplicate emulator entry). Keyed by platform key, then the ROM
+        file's base name.
+      '';
     };
   };
 

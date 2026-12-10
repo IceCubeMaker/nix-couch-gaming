@@ -39,13 +39,11 @@ let
   user = config.gaming.user;
 
   wm = config.gaming.windowManager;
-  isWm = wm != "none";
 
   autostartActive = cfg.enable && cfg.parts.autostart;
 
   # How each terminal is told "run this command, don't just open a shell".
   terminalRunner = import ./terminal-runner.nix { inherit pkgs shell; };
-  terminalPkg = terminalRunner.terminalPkg;
   runInTerminal = terminalRunner.runInTerminal;
 
   # Runs as an ordinary systemd --user service inside whatever session is

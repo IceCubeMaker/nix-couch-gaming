@@ -1,3 +1,6 @@
+# gaming/packages/ryubing-canary/package.nix
+# Ryubing (Ryujinx fork) 1.4.4-canary, built from source with the fixes this
+# setup needs; used as the Switch platform's emulator by modules/emulation/platforms.nix.
 {
   lib,
   buildDotnetModule,

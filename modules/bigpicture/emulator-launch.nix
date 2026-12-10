@@ -266,6 +266,13 @@ let
     key: "    ${key}) ${splitScreenHook key}${invocationFor (selectedEntryFor ecfg.platforms key)} ;;";
   dispatchCases = lib.concatStringsSep "\n" (map caseBranch enabledKeys);
 
+  # App tiles that still go through bigpicture-retroarch (so they get the
+  # owner/play-together preamble, launch.pid, controller prep and the Steam
+  # game identity) end in a plain exec of their launcher.
+  appDispatchCases = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList (name: cmd: "    ${name}) exec ${cmd} ;;") cfg.appDispatches
+  );
+
   gamemodeReexec = lib.optionalString config.programs.gamemode.enable ''
     if [ -z "''${BIGPICTURE_GAMEMODE:-}" ]; then
       export BIGPICTURE_GAMEMODE=1
@@ -275,9 +282,16 @@ let
 
   bigpictureRetroarch = pkgs.writeShellScriptBin "bigpicture-retroarch" (
     builtins.replaceStrings
-      [ "@dispatchCases@" "@controllerPrep@" "@playTogetherRedirect@" "@gamemodeReexec@" ]
+      [
+        "@dispatchCases@"
+        "@appDispatches@"
+        "@controllerPrep@"
+        "@playTogetherRedirect@"
+        "@gamemodeReexec@"
+      ]
       [
         "${dispatchCases}"
+        appDispatchCases
         controllerPrep
         cfg.playTogetherRedirect
         gamemodeReexec
@@ -307,6 +321,12 @@ let
   '';
 in
 {
+  options.gaming.bigpicture.appDispatches = lib.mkOption {
+    type = lib.types.attrsOf lib.types.str;
+    default = { };
+    description = "Extra bigpicture-retroarch dispatch keys: name -> command. Lets an app tile run through the ROM launcher (launch.pid, controller prep, the play-together donor) while its launcher still finds the game itself.";
+  };
+
   options.gaming.bigpicture.playTogetherRedirect = lib.mkOption {
     type = lib.types.lines;
     default = "";

@@ -86,6 +86,12 @@ in
       # vendor means this is inert on a machine without one.
       ACTION!="remove", SUBSYSTEM=="input", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="2b07", ENV{ID_INPUT_JOYSTICK}=""
 
+      # The 8BitDo Ultimate 2 (and similar) expose a secondary USB interface
+      # that the kernel registers as a keyboard and mouse. Clear the keyboard
+      # flag so it is not offered as a system keyboard to SDL/evdev consumers;
+      # the gamepad interface (interface 0) keeps its joystick flag unaffected.
+      ACTION!="remove", SUBSYSTEM=="input", ATTRS{idVendor}=="2dc8", ENV{ID_INPUT_KEYBOARD}=="1", ENV{ID_INPUT_KEYBOARD}="", ENV{ID_INPUT_KEY}=""
+
       # Anything udev calls a joystick is readable by the input group, seat or
       # no seat. uaccess stays on for the devices that can use it; the mode and
       # group are what actually rescue a Bluetooth pad.

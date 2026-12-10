@@ -5,6 +5,7 @@
 # Options: gaming.emulation.duckstation.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -68,21 +69,46 @@ let
     "8x" = 8;
   };
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: renderer, full screen, audio and CPU modes are what keeps DuckStation working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  duckstationOptions = options.gaming.emulation.duckstation.settings;
+  menuSettings = {
+    resolutionScale = v: [ (ini "GPU::ResolutionScale" (toString v)) ];
+    msaa = v: [ (ini "GPU::Multisamples" (pick msaa v)) ];
+    pgxp = v: [ (ini "GPU::PGXPEnable" (b v)) ];
+    textureFilter = v: [ (ini "GPU::TextureFilter" v) ];
+    vsync = v: [ (ini "Display::VSync" (b v)) ];
+    aspectRatio = v: [ (ini "Display::AspectRatio" v) ];
+    rewind = v: [ (ini "Main::RewindEnable" (b v)) ];
+  };
+  # Menu values for settings whose type doesn't list them.
+  menuValues = {
+    resolutionScale = [
+      1
+      2
+      3
+      4
+      5
+      6
+      8
+    ];
+  };
+  menuSetting = ms.of { prefix = "duckstation"; current = ds; options = duckstationOptions; inherit menuValues; };
+
   spec = pkgs.writeText "duckstation-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (ini "GPU::Renderer" ds.renderer)
-      (ini "GPU::ResolutionScale" (toString ds.resolutionScale))
-      (ini "GPU::Multisamples" (pick msaa ds.msaa))
-      (ini "GPU::PGXPEnable" (b ds.pgxp))
-      (ini "GPU::TextureFilter" ds.textureFilter)
-      (ini "Display::VSync" (b ds.vsync))
-      (ini "Display::AspectRatio" ds.aspectRatio)
-      (ini "Main::StartFullscreen" (b ds.startFullscreen))
-      (ini "Main::RewindEnable" (b ds.rewind))
-      (ini "Audio::Backend" ds.audioBackend)
-      (ini "CPU::ExecutionMode" ds.executionMode)
-      (ini "CPU::FastmemMode" ds.fastmemMode)
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (ini "GPU::Renderer" ds.renderer)
+        (ini "Main::StartFullscreen" (b ds.startFullscreen))
+        (ini "Audio::Backend" ds.audioBackend)
+        (ini "CPU::ExecutionMode" ds.executionMode)
+        (ini "CPU::FastmemMode" ds.fastmemMode)
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -256,6 +282,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.duckstation = {
+      title = "PlayStation (DuckStation)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = duckstationOptions.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationDuckstationSettings = ''
       export PATH="${
         lib.makeBinPath [

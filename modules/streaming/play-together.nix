@@ -78,13 +78,17 @@ let
   # donor (StateFlags 4 in its manifest, in any library).
   redirect = ''
     play_together_donor_ready() {
-      local steamapps="$HOME/.local/share/Steam/steamapps" lib
-      {
+      local steamapps="$HOME/.local/share/Steam/steamapps" lib found=""
+      while IFS= read -r lib; do
+        if ${pkgs.gnugrep}/bin/grep -qE '"StateFlags"[[:space:]]+"4"' "$lib/appmanifest_${donor}.acf" 2>/dev/null; then
+          found=yes
+          break
+        fi
+      done < <(
         echo "$steamapps"
         ${pkgs.gnused}/bin/sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1\/steamapps/p' "$steamapps/libraryfolders.vdf" 2>/dev/null
-      } | while IFS= read -r lib; do
-        ${pkgs.gnugrep}/bin/grep -qE '"StateFlags"[[:space:]]+"4"' "$lib/appmanifest_${donor}.acf" 2>/dev/null && echo yes
-      done | ${pkgs.gnugrep}/bin/grep -q yes
+      )
+      [ "$found" = yes ]
     }
     if [ -n "''${SteamGameId:-}" ] && [ -z "''${PLAY_TOGETHER_INNER:-}" ] \
         && [ "''${SteamGameId}" != "${donor}" ] && play_together_donor_ready; then

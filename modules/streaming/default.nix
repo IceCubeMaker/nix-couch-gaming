@@ -6,5 +6,6 @@
   imports = [
     ./steam-remote-play.nix
     ./play-together.nix
+    ./steam-remote-audio.nix
   ];
 }

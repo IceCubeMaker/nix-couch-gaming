@@ -5,6 +5,7 @@
 # Options: gaming.emulation.pcsx2.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -82,23 +83,36 @@ let
     "Maximum" = 5;
   };
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: renderer, CPU recompilers, audio and full screen are what keeps PCSX2 working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  pcsx2Options = options.gaming.emulation.pcsx2.settings;
+  menuSettings = {
+    upscale = v: [ (ini "EmuCore/GS::upscale_multiplier" (pick upscales v)) ];
+    vsync = v: [ (ini "EmuCore/GS::VsyncEnable" (b v)) ];
+    frameLimit = v: [ (ini "EmuCore/GS::FrameLimitEnable" (b v)) ];
+    aspectRatio = v: [ (ini "EmuCore/GS::AspectRatio" v) ];
+    textureFilter = v: [ (ini "EmuCore/GS::filter" (pick filters v)) ];
+    blending = v: [ (ini "EmuCore/GS::accurate_blending_unit" (pick blends v)) ];
+  };
+  menuSetting = ms.of { prefix = "pcsx2"; current = ps; options = pcsx2Options; };
+
   spec = pkgs.writeText "pcsx2-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (ini "EmuCore/GS::Renderer" (pick renderers ps.renderer))
-      (ini "EmuCore/GS::upscale_multiplier" (pick upscales ps.upscale))
-      (ini "EmuCore/GS::VsyncEnable" (b ps.vsync))
-      (ini "EmuCore/GS::FrameLimitEnable" (b ps.frameLimit))
-      (ini "EmuCore/GS::AspectRatio" ps.aspectRatio)
-      (ini "EmuCore/GS::filter" (pick filters ps.textureFilter))
-      (ini "EmuCore/GS::accurate_blending_unit" (pick blends ps.blending))
-      (ini "EmuCore/CPU/Recompiler::EnableEE" (b ps.eeRecompiler))
-      (ini "EmuCore/CPU/Recompiler::EnableVU1" (b ps.vuRecompiler))
-      (ini "EmuCore/CPU/Recompiler::EnableFastmem" (b ps.fastmem))
-      (ini "EmuCore/Speedhacks::vuThread" (b ps.mtvu))
-      (ini "SPU2/Output::Backend" ps.audioBackend)
-      (ini "SPU2/Output::BufferMS" (toString ps.audioBuffer))
-      (ini "UI::StartFullscreen" (b ps.startFullscreen))
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (ini "EmuCore/GS::Renderer" (pick renderers ps.renderer))
+        (ini "EmuCore/CPU/Recompiler::EnableEE" (b ps.eeRecompiler))
+        (ini "EmuCore/CPU/Recompiler::EnableVU1" (b ps.vuRecompiler))
+        (ini "EmuCore/CPU/Recompiler::EnableFastmem" (b ps.fastmem))
+        (ini "EmuCore/Speedhacks::vuThread" (b ps.mtvu))
+        (ini "SPU2/Output::Backend" ps.audioBackend)
+        (ini "SPU2/Output::BufferMS" (toString ps.audioBuffer))
+        (ini "UI::StartFullscreen" (b ps.startFullscreen))
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -255,6 +269,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.pcsx2 = {
+      title = "PlayStation 2 (PCSX2)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = pcsx2Options.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationPcsx2Settings = ''
       export PATH="${
         lib.makeBinPath [

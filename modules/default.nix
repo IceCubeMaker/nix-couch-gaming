@@ -13,6 +13,7 @@
     ./games-gui.nix
     ./game-settings-app.nix
     ./game-launcher.nix
+    ./voice-chat.nix
     ./console
     ./controllers
     ./streaming

@@ -1,0 +1,11 @@
+{
+  "name": "Voice Chat",
+  "author": "IceCubeMaker",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["matrix", "voice"],
+    "description": "Join Matrix (Element) voice calls from Big Picture's Quick Access menu (nix-couch-gaming).",
+    "image": ""
+  }
+}

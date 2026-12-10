@@ -1,0 +1,11 @@
+{
+  "name": "Couch Settings",
+  "author": "IceCubeMaker",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["emulation"],
+    "description": "Change emulator settings from Big Picture's Quick Access menu (nix-couch-gaming).",
+    "image": ""
+  }
+}

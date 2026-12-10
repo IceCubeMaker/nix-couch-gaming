@@ -9,6 +9,7 @@
 # Options: gaming.emulation.ryujinx.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -54,24 +55,53 @@ let
   j =
     target: value: "json\t${home}/.config/Ryujinx/Config.json\t${target}\t\t${builtins.toJSON value}";
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: graphics backend, docked mode, full screen, CPU/memory modes, the controller applet and the time zone are what keeps Ryujinx working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  ryujinxOptions = options.gaming.emulation.ryujinx.settings;
+  menuSettings = {
+    resScale = v: [ (j ".res_scale" v) ];
+    maxAnisotropy = v: [ (j ".max_anisotropy" v) ];
+    shaderCache = v: [ (j ".enable_shader_cache" v) ];
+  };
+  # Menu values for settings whose type doesn't list them.
+  menuValues = {
+    resScale = [
+      1
+      2
+      3
+      4
+    ];
+    maxAnisotropy = [
+      (-1.0)
+      2.0
+      4.0
+      8.0
+      16.0
+    ];
+  };
+  menuSetting = ms.of { prefix = "ryujinx"; current = ry; options = ryujinxOptions; inherit menuValues; };
+
   spec = pkgs.writeText "ryujinx-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (j ".graphics_backend" ry.graphicsBackend)
-      (j ".res_scale" ry.resScale)
-      (j ".res_scale_custom" ry.resScaleCustom)
-      (j ".max_anisotropy" ry.maxAnisotropy)
-      (j ".enable_shader_cache" ry.shaderCache)
-      (j ".enable_ptc" ry.ptc)
-      (j ".enable_fs_integrity_checks" ry.fsIntegrityChecks)
-      (j ".docked_mode" ry.dockedMode)
-      (j ".start_fullscreen" ry.startFullscreen)
-      (j ".audio_volume" ry.audioVolume)
-      (j ".memory_manager_mode" ry.memoryManagerMode)
-      (j ".ignore_applet" ry.ignoreControllerApplet)
-      (j ".system_time_zone" ry.timeZone)
-      (j ".system_time_offset" 0)
-      (j ".match_system_time" true)
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (j ".graphics_backend" ry.graphicsBackend)
+        (j ".res_scale_custom" ry.resScaleCustom)
+        (j ".enable_ptc" ry.ptc)
+        (j ".enable_fs_integrity_checks" ry.fsIntegrityChecks)
+        (j ".docked_mode" ry.dockedMode)
+        (j ".start_fullscreen" ry.startFullscreen)
+        (j ".audio_volume" ry.audioVolume)
+        (j ".memory_manager_mode" ry.memoryManagerMode)
+        (j ".ignore_applet" ry.ignoreControllerApplet)
+        (j ".system_time_zone" ry.timeZone)
+        (j ".system_time_offset" 0)
+        (j ".match_system_time" true)
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -213,6 +243,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.ryujinx = {
+      title = "Nintendo Switch (Ryujinx)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = ryujinxOptions.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationRyujinxSettings = ''
       export PATH="${
         lib.makeBinPath [

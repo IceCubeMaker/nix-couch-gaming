@@ -10,6 +10,12 @@
 let
   cfg = config.gaming.emulation.switch2;
   user = config.gaming.user;
+  # Injected at the top of each launcher: when Steam starts the tile, hand it
+  # to the play-together donor (the ROM tiles' path), so overlay, Steam Input
+  # and Remote Play Together apply. The donor replays the launcher name via
+  # bigpicture-retroarch, whose appDispatches case runs the same launcher with
+  # PLAY_TOGETHER_INNER=1, which skips the redirect.
+  playTogetherRedirect = config.gaming.bigpicture.playTogetherRedirect or "";
   nvidiaIcd = lib.optionalString (
     config.hardware.nvidia.package != null
   ) "export VK_ICD_FILENAMES=${config.hardware.nvidia.package}/share/vulkan/icd.d/nvidia_icd.json";
@@ -67,9 +73,9 @@ let
     };
     eglantine = mkEmulator {
       pname = "eglantine";
-      version = "daily-20261206";
-      url = "https://github.com/Eglantine-Community/Eglantine/releases/download/daily-20261206/eglantine-linux-x86_64.AppImage";
-      hash = "sha256-UHlcokTaNZDjDJG98dCcf2k+q6hyv515G9I7NmlgYZ8=";
+      version = "daily-20261209";
+      url = "https://github.com/Eglantine-Community/Eglantine/releases/download/daily-20261209/eglantine-linux-x86_64.AppImage";
+      hash = "sha256-MJwlfJDXFjCrKHl1cTk+q+0IsM4zXy8GNxDO+ZDs9kQ=";
       homepage = "https://github.com/Eglantine-Community/Eglantine";
     };
   };
@@ -155,6 +161,11 @@ let
         pkgs.coreutils
       ];
       text = ''
+        # Steam started this tile: relaunch through the play-together donor
+        # (Remote Play Together, Steam Input, overlay), like the ROM tiles.
+        set -- ${lib.escapeShellArg name}
+        ${playTogetherRedirect}
+
         romDir=${lib.escapeShellArg cfg.romDir}
         titleId=${lib.escapeShellArg titleId}
         game=""
@@ -195,6 +206,10 @@ let
         # Exclusive fullscreen (1) stays black on NVIDIA X11; borderless (0) works.
         crudini --set "$ini" Renderer fullscreen_mode 0
         crudini --set "$ini" Renderer 'fullscreen_mode\default' false
+        # Nightly builds otherwise open an "Update Available" window at every
+        # start, which a controller can't dismiss; Nix pins the version anyway.
+        crudini --set "$ini" UI check_for_updates false
+        crudini --set "$ini" UI 'check_for_updates\default' false
         ${lib.concatStrings (
           lib.mapAttrsToList (
             key: value:
@@ -220,7 +235,12 @@ let
           ) gameSettings
         )}
 
-        exec ${emulator}/bin/${binName} -f -g "$game"
+        # Steam injects gameoverlayrenderer.so through LD_PRELOAD. It cannot attach
+        # to these Qt windows (same limit the Azahar patch works around) and its own
+        # renderer has been asserting, which took Fritchii's heap down with it. Drop
+        # the injection for the emulator only: the donor keeps the Steam identity, so
+        # Remote Play Together and the on-screen game audio are unaffected.
+        exec env -u LD_PRELOAD ${emulator}/bin/${binName} -f -g "$game"
       '';
     };
 

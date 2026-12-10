@@ -1,3 +1,6 @@
+# gaming/flake.nix
+# Packs the gaming modules as a flake: nixosModules for a system or with
+# home-manager already imported, plus an example living-room system.
 {
   description = "A play-ready NixOS gaming setup: Steam, every emulator as Steam tiles, controllers, Big Picture console mode, Remote Play together";
 
@@ -29,6 +32,15 @@
       # Where the Emulator Settings app saves; import it with a path in your config:
       #   imports = [ (inputs.gaming.lib.settingsFile ./game-settings.json) ];
       lib.settingsFile = import ./modules/game-settings-overrides.nix;
+
+      # The Decky plugins (gaming.decky adds them by itself).
+      packages.x86_64-linux.decky-couch-settings =
+        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky-couch-settings/package.nix
+          { };
+
+      packages.x86_64-linux.decky-voice-chat =
+        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky-voice-chat/package.nix
+          { };
 
       # `nix flake check` evaluates the example console.
       nixosConfigurations.example = nixpkgs.lib.nixosSystem {

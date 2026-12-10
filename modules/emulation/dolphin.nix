@@ -7,6 +7,7 @@
 # Options: gaming.emulation.dolphin.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -155,26 +156,52 @@ let
   geckoUsed = lib.any (g: g.gecko != [ ]) (builtins.attrValues gameSpec);
   gameSpecFile = pkgs.writeText "dolphin-game-settings.json" (builtins.toJSON gameSpec);
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: renderer, fullscreen,
+  # audio and controller ports are what keeps Dolphin working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  dolphinOptions = options.gaming.emulation.dolphin.settings;
+  menuSettings = {
+    dualCore = v: [ (ini "Dolphin.ini" "Core::CPUThread" (b v)) ];
+    vsync = v: [ (ini "GFX.ini" "Hardware::VSync" (b v)) ];
+    internalResolution = v: [ (ini "GFX.ini" "Settings::InternalResolution" (toString v)) ];
+    msaa = v: [ (ini "GFX.ini" "Settings::MSAA" (pick msaa v)) ];
+    aspectRatio = v: [ (ini "GFX.ini" "Settings::AspectRatio" (pick aspect v)) ];
+    anisotropy = v: [ (ini "GFX.ini" "Enhancements::MaxAnisotropy" (pick aniso v)) ];
+    shaderCache = v: [ (ini "GFX.ini" "Settings::ShaderCache" (b v)) ];
+    hiresTextures = v: [
+      (ini "GFX.ini" "Settings::HiresTextures" (b v))
+      (ini "GFX.ini" "Settings::CacheHiresTextures" (b v))
+    ];
+    fastDepth = v: [ (ini "GFX.ini" "Settings::FastDepthCalc" (b v)) ];
+    shaderCompilation = v: [ (ini "GFX.ini" "Settings::ShaderCompilationMode" (pick shaderModes v)) ];
+    precompileShaders = v: [ (ini "GFX.ini" "Settings::WaitForShadersBeforeStarting" (b v)) ];
+    widescreenHack = v: [ (ini "GFX.ini" "Settings::wideScreenHack" (b v)) ];
+  };
+  # Menu values for settings whose type doesn't list them.
+  menuValues = {
+    internalResolution = [
+      1
+      2
+      3
+      4
+      5
+      6
+      8
+    ];
+  };
+  menuSetting = ms.of { prefix = "dolphin"; current = ds; options = dolphinOptions; inherit menuValues; };
+
   spec = pkgs.writeText "dolphin-settings.spec" (
     lib.concatStringsSep "\n" (
       [
         (ini "Dolphin.ini" "Core::GFXBackend" renderers.${ds.renderer})
         (ini "Dolphin.ini" "Display::Fullscreen" (b ds.fullscreen))
-        (ini "Dolphin.ini" "Core::CPUThread" (b ds.dualCore))
         (ini "Dolphin.ini" "DSP::Backend" ds.audioBackend)
-        (ini "GFX.ini" "Hardware::VSync" (b ds.vsync))
-        (ini "GFX.ini" "Settings::InternalResolution" (toString ds.internalResolution))
-        (ini "GFX.ini" "Settings::MSAA" (pick msaa ds.msaa))
-        (ini "GFX.ini" "Settings::AspectRatio" (pick aspect ds.aspectRatio))
-        (ini "GFX.ini" "Enhancements::MaxAnisotropy" (pick aniso ds.anisotropy))
-        (ini "GFX.ini" "Settings::ShaderCache" (b ds.shaderCache))
-        (ini "GFX.ini" "Settings::HiresTextures" (b ds.hiresTextures))
-        (ini "GFX.ini" "Settings::CacheHiresTextures" (b ds.hiresTextures))
-        (ini "GFX.ini" "Settings::FastDepthCalc" (b ds.fastDepth))
-        (ini "GFX.ini" "Settings::ShaderCompilationMode" (pick shaderModes ds.shaderCompilation))
-        (ini "GFX.ini" "Settings::WaitForShadersBeforeStarting" (b ds.precompileShaders))
-        (ini "GFX.ini" "Settings::wideScreenHack" (b ds.widescreenHack))
       ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
       # Gecko codes only run with cheats on; left alone when none are declared.
       ++ lib.optional geckoUsed (ini "Dolphin.ini" "Core::EnableCheats" "True")
       # GameCube ports 1..N hold a standard controller (SI device 6), the rest
@@ -395,6 +422,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.dolphin = {
+      title = "GameCube & Wii (Dolphin)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = dolphinOptions.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationDolphinSettings = ''
       export PATH="${
         lib.makeBinPath [

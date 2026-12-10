@@ -27,7 +27,11 @@
 -- platform that get no tile),
 -- BIGPICTURE_CURL (absolute path), BIGPICTURE_APPS (optional: one non-ROM
 -- shortcut per line, "title<TAB>exe<TAB>launch options<TAB>label<TAB>art dir",
--- the art dir optional).
+-- the art dir optional),
+-- BIGPICTURE_ROM_OVERRIDES (optional: one per line,
+-- "platform<TAB>rom file<TAB>exe<TAB>launch options<TAB>label"): that ROM's
+-- tile launches `exe` instead of the platform emulator (a native recomp/port
+-- of one game).
 
 local SELF_DIR = (debug.getinfo(1, "S").source or ""):match("^@(/.*)/") or "."
 local vdf = dofile(SELF_DIR .. "/bigpicture-steam-shortcuts-vdf.lua")
@@ -93,6 +97,19 @@ local function parseApps(spec)
   end
   return out
 end
+
+-- "platform\trom file\texe\targs\tlabel" lines ->
+-- overrides["platform/rom file"] = { exe =, args =, label = }
+local function parseOverrides(spec)
+  local out = {}
+  for line in (spec or ""):gmatch("[^\n]+") do
+    local plat, file, exe, args, label = line:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]*)\t?([^\t]*)$")
+    if plat then out[plat .. "/" .. file] = { exe = exe, args = args, label = label } end
+  end
+  return out
+end
+
+local OVERRIDES = parseOverrides(os.getenv("BIGPICTURE_ROM_OVERRIDES"))
 
 -- A denylist rather than an allowlist: ROM extensions span dozens of
 -- platforms (including none at all, for headerless dumps), where sidecar
@@ -235,7 +252,8 @@ local function inputSignature()
   local stats = h and h:read("*a") or ""
   if h then h:close() end
   return table.concat({ SELF_DIR, ROM_ROOT, RETROARCH, os.getenv("BIGPICTURE_PLATFORMS") or "",
-    os.getenv("BIGPICTURE_APPS") or "", os.getenv("BIGPICTURE_HIDE_EXT") or "", LIBRARY, stats }, "\n")
+    os.getenv("BIGPICTURE_APPS") or "", os.getenv("BIGPICTURE_HIDE_EXT") or "",
+    os.getenv("BIGPICTURE_ROM_OVERRIDES") or "", LIBRARY, stats }, "\n")
 end
 
 -- --if-changed (used right before Steam starts, where every second shows):
@@ -328,7 +346,16 @@ local function main()
   local links = {}
   local library, picked = loadLibrary(), {}
   for _, rom in ipairs(built) do
-    local e = buildEntry(RETROARCH, rom.platform.key .. " " .. quoteArg(rom.path), rom.title, rom.platform.label)
+    local file = rom.path:match("([^/]+)$") or rom.path
+    local ov = OVERRIDES[rom.platform.key .. "/" .. file]
+    local exe, args, label
+    if ov then
+      exe, args = ov.exe, ov.args
+      label = ov.label ~= "" and ov.label or rom.platform.label
+    else
+      exe, args, label = RETROARCH, rom.platform.key .. " " .. quoteArg(rom.path), rom.platform.label
+    end
+    local e = buildEntry(exe, args, rom.title, label)
     final[#final + 1] = { "", e.entry } -- index placeholder, fixed up below
     rom.gridId = vdf.gridId(e.appid)
     rom.name = e.title

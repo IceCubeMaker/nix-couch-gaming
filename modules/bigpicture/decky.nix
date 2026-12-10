@@ -2,8 +2,11 @@
 # Decky Loader: plugins inside Steam's Big Picture, in the Quick Access menu
 # (the "..." button). Comes with the SteamGridDB plugin, which picks covers,
 # heroes, logos and icons for any tile right in Big Picture (it asks for your
-# SteamGridDB API key the first time). More plugins install from Decky's own
-# store in the same menu.
+# SteamGridDB API key the first time). With emulator menu settings it also
+# gets Couch Settings (tools/decky-couch-settings), with gaming.voiceChat the
+# Voice Chat panel (tools/decky-voice-chat), and always a Bluetooth panel
+# (tools/decky-bluetooth). More plugins install from
+# Decky's own store in the same menu.
 #
 # Decky talks to Steam's UI through Chromium's remote debugging port
 # (localhost:8080), which Steam opens when ~/.steam/steam/.cef-enable-remote-debugging
@@ -29,6 +32,9 @@ let
   stateDir = "${home}/homebrew"; # where Decky lives on SteamOS too
 
   decky = pkgs.callPackage ../../packages/decky-loader/package.nix { };
+  couchSettings = pkgs.callPackage ../../tools/decky-couch-settings/package.nix { };
+  voiceChat = pkgs.callPackage ../../tools/decky-voice-chat/package.nix { };
+  bluetooth = pkgs.callPackage ../../tools/decky-bluetooth/package.nix { };
 
   # A plugin as Decky's store serves it: the store names each zip by its sha256.
   storePlugin =
@@ -63,6 +69,20 @@ in
         Picture are left alone.
       '';
     };
+
+    builtPlugins = mkOption {
+      type = types.listOf types.package;
+      default =
+        lib.optional (config.gaming.emulation.menus != { }) couchSettings
+        ++ lib.optional config.gaming.voiceChat.enable voiceChat
+        ++ [ bluetooth ];
+      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings), Voice Chat (with gaming.voiceChat), and Bluetooth";
+      description = ''
+        Plugins built by Nix: packages whose top-level folders are Decky
+        plugin folders. Copied in fresh at every start, so they always match
+        this config.
+      '';
+    };
   };
 
   config = mkIf cfg.enable {
@@ -79,12 +99,28 @@ in
       path = [
         pkgs.unzip
         pkgs.coreutils
+        pkgs.jq
       ];
       preStart = ''
         mkdir -p ${stateDir}/plugins
         for zip in ${lib.escapeShellArgs cfg.plugins}; do
           top=$(unzip -Z1 "$zip" | head -1 | cut -d/ -f1)
           [ -e "${stateDir}/plugins/$top" ] || unzip -q "$zip" -d ${stateDir}/plugins
+        done
+        for pkg in ${lib.escapeShellArgs cfg.builtPlugins}; do
+          for dir in "$pkg"/*/; do
+            name=$(basename "$dir")
+            rm -rf "${stateDir}/plugins/$name"
+            cp -r --no-preserve=mode "$dir" "${stateDir}/plugins/$name"
+            # Decky's menu lists only the plugins in its saved order, and only
+            # its own store adds to it; put a built plugin at the end.
+            settings=${stateDir}/settings/loader.json
+            mkdir -p "$(dirname "$settings")"
+            [ -s "$settings" ] || echo '{}' > "$settings"
+            jq --arg n "$(jq -r .name "$dir/plugin.json")" \
+              '.pluginOrder = ((.pluginOrder // []) | if any(.[]; . == $n) then . else . + [$n] end)' \
+              "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
+          done
         done
         chown -R ${user}: ${stateDir}
       '';

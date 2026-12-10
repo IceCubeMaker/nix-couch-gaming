@@ -9,6 +9,7 @@
 # Options: gaming.emulation.cemu.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -94,23 +95,37 @@ let
     "Surround" = 2;
   };
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: graphics/audio API,
+  # scaling mode and the TV sound device are what keeps Cemu working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  cemuOptions = options.gaming.emulation.cemu.settings;
+  menuSettings = {
+    vsync = v: [ (x "//Graphic/VSync" (pick vsyncModes v)) ];
+    upscaleFilter = v: [ (x "//Graphic/UpscaleFilter" (pick upsample v)) ];
+    downscaleFilter = v: [ (x "//Graphic/DownscaleFilter" (pick downscale v)) ];
+  };
+  menuSetting = ms.of { prefix = "cemu"; current = ce; options = cemuOptions; };
+
   spec = pkgs.writeText "cemu-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (x "//Graphic/api" (pick graphicApis ce.graphicApi))
-      (x "//Graphic/VSync" (pick vsyncModes ce.vsync))
-      (x "//Graphic/UpscaleFilter" (pick upsample ce.upscaleFilter))
-      (x "//Graphic/DownscaleFilter" (pick downscale ce.downscaleFilter))
-      (x "//Graphic/FullscreenScaling" (if ce.fullscreenScaling == "Stretch" then "1" else "0"))
-      (x "//Graphic/AsyncCompile" (b ce.asyncCompile))
-      (x "//Graphic/GX2DrawdoneSync" (b ce.gx2DrawdoneSync))
-      (x "//Audio/api" (pick audioApis ce.audioApi))
-      # Cemu plays no TV sound at all while TVDevice is empty (its first-run
-      # state); "default" is Cubeb's default device, i.e. PipeWire's default sink.
-      (x "//Audio/TVDevice" "default")
-      (x "//Audio/TVChannels" (pick channels ce.tvChannels))
-      (x "//Audio/TVVolume" (toString ce.tvVolume))
-      (x "//Audio/delay" (toString ce.audioDelay))
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (x "//Graphic/api" (pick graphicApis ce.graphicApi))
+        (x "//Graphic/FullscreenScaling" (if ce.fullscreenScaling == "Stretch" then "1" else "0"))
+        (x "//Graphic/AsyncCompile" (b ce.asyncCompile))
+        (x "//Graphic/GX2DrawdoneSync" (b ce.gx2DrawdoneSync))
+        (x "//Audio/api" (pick audioApis ce.audioApi))
+        # Cemu plays no TV sound at all while TVDevice is empty (its first-run
+        # state); "default" is Cubeb's default device, i.e. PipeWire's default sink.
+        (x "//Audio/TVDevice" "default")
+        (x "//Audio/TVChannels" (pick channels ce.tvChannels))
+        (x "//Audio/TVVolume" (toString ce.tvVolume))
+        (x "//Audio/delay" (toString ce.audioDelay))
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -229,6 +244,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.cemu = {
+      title = "Nintendo Wii U (Cemu)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = cemuOptions.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationCemuSettings = ''
       export PATH="${
         lib.makeBinPath [

@@ -83,6 +83,7 @@ reach emulator windows.
 | `gaming.emulation.bundle` | `"all"` installs every emulator at once |
 | `gaming.emulation.<emulator>.settings` | resolution, renderer, ... per emulator |
 | `gaming.bigpicture.steamShortcuts.enable` | ROMs as Steam tiles |
+| `gaming.bigpicture.steamShortcuts.romOverrides` | run one ROM through a native recomp/port instead of the emulator |
 | `gaming.console.enable` | Big Picture at login |
 | `gaming.decky.enable` | Decky Loader with the SteamGridDB plugin |
 | `gaming.controllers.*` | navigation, chords, drivers |
@@ -108,6 +109,9 @@ passwordless sudo for `nixos-rebuild` (see `gaming.settingsApp.rebuildCommand`).
 
 ## What is in here
 
+[`modules/README.md`](modules/README.md) maps the option namespaces, the module
+import chain and what happens when a ROM tile launches.
+
 ```
 flake.nix      nixosModules.default / .withHomeManager, lib.settingsFile, an example system
 default.nix    the module
@@ -118,6 +122,12 @@ tools/         small apps (game launcher, Emulator Settings, split screen, play 
 assets/        DS/3DS screen layouts
 examples/      a complete living-room console
 ```
+
+Each directory has a short README that maps its files to the feature they serve:
+[`modules/`](modules/README.md), [`lua/`](lua/README.md),
+[`scripts/`](scripts/README.md), [`tools/`](tools/README.md),
+[`packages/`](packages/README.md), [`assets/`](assets/README.md) and
+[`examples/`](examples/README.md).
 
 A few helper windows (split-screen name labels and keyboard, the Play
 Together invite, the Emulator Settings window) are drawn with my own GTK

@@ -5,6 +5,7 @@
 # Options: gaming.emulation.azahar.settings.*  — gaming.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -70,23 +71,47 @@ let
     "LLE (multithreaded)" = 2;
   };
 
+  # Settings the player may change from a menu (menu-setting.nix): the value
+  # here is the default. The rest of the spec is fixed: graphics API, CPU, system model, audio and full screen are what keeps Azahar working on the TV.
+  ms = import ./menu-setting.nix { inherit lib; };
+  azaharOptions = options.gaming.emulation.azahar.settings;
+  menuSettings = {
+    resolutionFactor = v: [ (ini "Renderer::resolution_factor" (toString v)) ];
+    integerScaling = v: [ (ini "Renderer::use_integer_scaling" (b v)) ];
+    vsync = v: [ (ini "Renderer::use_vsync" (b v)) ];
+    textureFilter = v: [ (ini "Renderer::texture_filter" (pick textureFilters v)) ];
+    asyncShaders = v: [ (ini "Renderer::async_shader_compilation" (b v)) ];
+    diskShaderCache = v: [ (ini "Renderer::use_disk_shader_cache" (b v)) ];
+  };
+  # Menu values for settings whose type doesn't list them.
+  menuValues = {
+    resolutionFactor = [
+      1
+      2
+      3
+      4
+      5
+      6
+    ];
+  };
+  menuSetting = ms.of { prefix = "azahar"; current = az; options = azaharOptions; inherit menuValues; };
+
   spec = pkgs.writeText "azahar-settings.spec" (
-    lib.concatStringsSep "\n" [
-      (ini "Renderer::graphics_api" (pick graphicsApis az.graphicsApi))
-      (ini "Renderer::resolution_factor" (toString az.resolutionFactor))
-      (ini "Renderer::use_integer_scaling" (b az.integerScaling))
-      (ini "Renderer::use_vsync" (b az.vsync))
-      (ini "Renderer::texture_filter" (pick textureFilters az.textureFilter))
-      (ini "Renderer::async_shader_compilation" (b az.asyncShaders))
-      (ini "Renderer::use_disk_shader_cache" (b az.diskShaderCache))
-      (ini "Core::use_cpu_jit" (b az.cpuJit))
-      (ini "Core::cpu_clock_percentage" (toString az.cpuClock))
-      (ini "System::is_new_3ds" (b az.new3ds))
-      (ini "Audio::audio_emulation" (pick audioModes az.audioEmulation))
-      (ini "Audio::enable_audio_stretching" (b az.audioStretching))
-      (ini "UI::fullscreen" (b az.fullscreen))
-      (ini "Miscellaneous::enable_gamemode" (b az.gameMode))
-    ]
+    lib.concatStringsSep "\n" (
+      [
+        (ini "Renderer::graphics_api" (pick graphicsApis az.graphicsApi))
+        (ini "Core::use_cpu_jit" (b az.cpuJit))
+        (ini "Core::cpu_clock_percentage" (toString az.cpuClock))
+        (ini "System::is_new_3ds" (b az.new3ds))
+        (ini "Audio::audio_emulation" (pick audioModes az.audioEmulation))
+        (ini "Audio::enable_audio_stretching" (b az.audioStretching))
+        (ini "UI::fullscreen" (b az.fullscreen))
+        (ini "Miscellaneous::enable_gamemode" (b az.gameMode))
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (name: lines: ms.lines (menuSetting name // { inherit lines; })) menuSettings
+      )
+    )
   );
 in
 {
@@ -222,6 +247,14 @@ in
   };
 
   config = lib.mkIf running {
+    gaming.emulation.menus.azahar = {
+      title = "Nintendo 3DS (Azahar)";
+      inherit spec;
+      settings = lib.mapAttrsToList (
+        name: _: ms.entry (menuSetting name // { option = azaharOptions.${name}; })
+      ) menuSettings;
+    };
+
     home-manager.users."${user}".home.activation.emulationAzaharSettings = ''
       export PATH="${
         lib.makeBinPath [

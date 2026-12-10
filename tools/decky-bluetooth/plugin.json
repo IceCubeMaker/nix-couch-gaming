@@ -1,0 +1,11 @@
+{
+  "name": "Bluetooth",
+  "author": "IceCubeMaker",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["bluetooth", "settings"],
+    "description": "Connect and disconnect Bluetooth devices from Big Picture's Quick Access menu (nix-couch-gaming).",
+    "image": ""
+  }
+}

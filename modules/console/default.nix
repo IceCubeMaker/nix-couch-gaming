@@ -6,6 +6,7 @@
   imports = [
     ./console.nix
     ./steam-window-guard.nix
+    ./steam-input-watchdog.nix
     ./steamos-tweaks.nix
     ./controller-wake.nix
   ];

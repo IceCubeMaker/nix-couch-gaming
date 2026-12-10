@@ -5,6 +5,7 @@
 {
   imports = [
     ./wiimote-pad.nix
+    ./wiimote-mouse.nix
     ./controllers.nix
     ./udev.nix
   ];

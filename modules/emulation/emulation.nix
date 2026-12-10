@@ -103,9 +103,9 @@ let
     MAPPINGS
   '';
 
-  enabledPlatforms = lib.filterAttrs (key: plat: cfg.platforms.${key}.enable) platforms;
+  enabledPlatforms = lib.filterAttrs (key: _plat: cfg.platforms.${key}.enable) platforms;
   selectedEntries = lib.mapAttrsToList (
-    key: plat: selectedEntryFor cfg.platforms key
+    key: _plat: selectedEntryFor cfg.platforms key
   ) enabledPlatforms;
 
   selectedCores = lib.unique (
@@ -231,6 +231,7 @@ in
   imports = [
     ./retroarch.nix
     ./mods.nix
+    ./menu-settings.nix
     ./dolphin.nix
     ./pcsx2.nix
     ./ppsspp.nix
@@ -277,7 +278,7 @@ in
     };
 
     platforms = lib.mapAttrs (
-      key: plat:
+      _key: plat:
       {
         enable = mkEnableOption "${plat.label} emulation" // {
           default = false;
@@ -355,7 +356,7 @@ in
     ]
     ++ [ "d ${saveDirAbs} 0755 ${user} users -" ]
     ++ (lib.mapAttrsToList (
-      key: plat: "d ${romRoot}/${plat.dir} 0755 ${user} users -"
+      _key: plat: "d ${romRoot}/${plat.dir} 0755 ${user} users -"
     ) enabledPlatforms);
 
     # One-shot: consolidate every emulator's save directory under the

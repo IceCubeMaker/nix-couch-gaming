@@ -20,8 +20,6 @@ let
   inherit (lib)
     mkIf
     mkEnableOption
-    mkOption
-    types
     ;
   cfg = config.gaming.bigpicture;
   shell = { inherit (config.gaming) terminal; };
@@ -34,7 +32,6 @@ let
   # ./terminal-runner.nix; this module (unlike that one) needs the
   # *unwrapped* command as a single string for a .desktop Exec= line.
   terminalRunner = import ./terminal-runner.nix { inherit pkgs shell; };
-  terminalPkg = terminalRunner.terminalPkg;
   runInTerminal = terminalRunner.runInTerminal;
 
   # Section tabs the TUI shows, in order. `games` is always on: a launcher with
