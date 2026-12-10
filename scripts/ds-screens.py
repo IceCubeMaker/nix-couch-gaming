@@ -17,21 +17,29 @@ Games not listed are "map" with "copy" saves.
 split-screen (scripts/split-screen.py) imports this file for the same layouts
 with 2-4 players, one window per screen.
 """
+
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-# The live repo copy first: the Emulator Settings tile edits it, and a launch
-# should see that without a rebuild. The store copy (from the wrapper) is the
-# fallback when the repo isn't there.
-GAMES_FILES = ["/etc/nixos/gaming/assets/ds-games.tsv", os.environ.get("DS_GAMES", "")]
+# The live copy first: the Emulator Settings tile edits it at runtime, and a
+# launch should see that without a rebuild. The store copy (DS_GAMES from the
+# wrapper) is the fallback until a live one exists, then the table bundled
+# next to this script.
+LIVE_GAMES = Path.home() / ".local/share/nix-couch-gaming/ds-games.tsv"
+GAMES_FILES = [
+    str(LIVE_GAMES),
+    os.environ.get("DS_GAMES", ""),
+    str(Path(__file__).resolve().parent.parent / "assets" / "ds-games.tsv"),
+]
 XDOTOOL = os.environ.get("SPLIT_XDOTOOL", "xdotool")
 HOME = Path.home()
 
 
 # ── Roles ─────────────────────────────────────────────────────────────────────
+
 
 def game_name(rom):
     """The table's key for a ROM path: file name without extension, (...)/[...]
@@ -67,8 +75,11 @@ def load_games(path=None):
         cols = line.split("\t") + ["", "", "", "", ""]
         if cols[2] in ROLES:
             games[(cols[0], cols[1].strip().lower())] = {
-                "name": cols[1].strip(), "screens": cols[2], "tagged": cols[3] or "guess",
-                "saves": cols[4] if cols[4] in SAVES else "copy"}
+                "name": cols[1].strip(),
+                "screens": cols[2],
+                "tagged": cols[3] or "guess",
+                "saves": cols[4] if cols[4] in SAVES else "copy",
+            }
     return games
 
 
@@ -78,22 +89,41 @@ def _key(platform, rom):
 
 def role_for(platform, rom, games=None):
     """platform: nds or n3ds (3ds accepted)."""
-    return (games if games is not None else load_games()).get(_key(platform, rom), {}).get("screens", "map")
+    return (
+        (games if games is not None else load_games())
+        .get(_key(platform, rom), {})
+        .get("screens", "map")
+    )
 
 
 def saves_for(platform, rom, games=None):
-    return (games if games is not None else load_games()).get(_key(platform, rom), {}).get("saves", "copy")
+    return (
+        (games if games is not None else load_games())
+        .get(_key(platform, rom), {})
+        .get("saves", "copy")
+    )
 
 
 def set_game(platform, name, screens=None, saves=None, path=None):
     """Change one game's row in the table (added if missing), keeping the rest
     of the file as it is. A changed row is marked known."""
-    path = Path(path or games_file() or GAMES_FILES[0])
+    path = Path(path) if path else LIVE_GAMES
+    if not path.exists():
+        # First edit on this machine: start from the table the system ships.
+        src = games_file()
+        if src:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(Path(src).read_bytes())
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     for i, line in enumerate(lines):
         body, sep, comment = line.partition("  #")
         cols = body.rstrip().split("\t")
-        if line.startswith("#") or len(cols) < 3 or cols[0] != platform or cols[1].strip().lower() != name.lower():
+        if (
+            line.startswith("#")
+            or len(cols) < 3
+            or cols[0] != platform
+            or cols[1].strip().lower() != name.lower()
+        ):
             continue
         cols += [""] * (5 - len(cols))
         cols[2] = screens or cols[2]
@@ -102,7 +132,10 @@ def set_game(platform, name, screens=None, saves=None, path=None):
         lines[i] = "\t".join(cols[:5]) + (f"  #{comment}" if sep else "")
         break
     else:
-        lines.append("\t".join([platform, name, screens or "map", "known", saves or "copy"]))
+        lines.append(
+            "\t".join([platform, name, screens or "map", "known", saves or "copy"])
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -110,12 +143,16 @@ def set_game(platform, name, screens=None, saves=None, path=None):
 
 # ── Layouts ───────────────────────────────────────────────────────────────────
 
-SIZES = {"3ds": {"top": (400, 240), "bottom": (320, 240)},
-         "ds": {"top": (256, 192), "bottom": (256, 192)}}
+SIZES = {
+    "3ds": {"top": (400, 240), "bottom": (320, 240)},
+    "ds": {"top": (256, 192), "bottom": (256, 192)},
+}
 ROLES = ("map", "extended", "touch", "both")
-MINOR_WEIGHT = 0.35      # how much a map screen's area counts
-MINOR_MIN = 0.3          # a minor screen is at least this fraction of the main's scale
-NATIVE_MIN = 1.0         # and never below the console's own resolution (Azahar refuses smaller windows)
+MINOR_WEIGHT = 0.35  # how much a map screen's area counts
+MINOR_MIN = 0.3  # a minor screen is at least this fraction of the main's scale
+NATIVE_MIN = (
+    1.0  # and never below the console's own resolution (Azahar refuses smaller windows)
+)
 
 
 def _grids(k):
@@ -130,24 +167,45 @@ def _pair_options(sys_, role, w, h):
     """(score, [(screen, x, y, w, h)]) arrangements of one player's screens in a w x h cell."""
     t, b = SIZES[sys_]["top"], SIZES[sys_]["bottom"]
     main, minor = ("bottom", "top") if role == "touch" else ("top", "bottom")
-    weights = {"top": 1.0, "bottom": 1.0} if role in ("extended", "both") else {main: 1.0, minor: MINOR_WEIGHT}
+    weights = (
+        {"top": 1.0, "bottom": 1.0}
+        if role in ("extended", "both")
+        else {main: 1.0, minor: MINOR_WEIGHT}
+    )
     opts = []
     # stacked, equal scale (the DS itself)
     s = _fit((max(t[0], b[0]), t[1] + b[1]), w, h)
     tw, th, bw, bh = t[0] * s, t[1] * s, b[0] * s, b[1] * s
     x0, y0 = (w - max(tw, bw)) / 2, (h - th - bh) / 2
-    opts.append(("stack", [("top", x0 + (max(tw, bw) - tw) / 2, y0, tw, th),
-                           ("bottom", x0 + (max(tw, bw) - bw) / 2, y0 + th, bw, bh)]))
+    opts.append(
+        (
+            "stack",
+            [
+                ("top", x0 + (max(tw, bw) - tw) / 2, y0, tw, th),
+                ("bottom", x0 + (max(tw, bw) - bw) / 2, y0 + th, bw, bh),
+            ],
+        )
+    )
     if role != "extended":
         s = _fit((t[0] + b[0], max(t[1], b[1])), w, h)
         tw, th, bw, bh = t[0] * s, t[1] * s, b[0] * s, b[1] * s
         x0, y0 = (w - tw - bw) / 2, (h - max(th, bh)) / 2
-        opts.append(("side", [("top", x0, y0 + (max(th, bh) - th) / 2, tw, th),
-                              ("bottom", x0 + tw, y0 + (max(th, bh) - bh) / 2, bw, bh)]))
+        opts.append(
+            (
+                "side",
+                [
+                    ("top", x0, y0 + (max(th, bh) - th) / 2, tw, th),
+                    ("bottom", x0 + tw, y0 + (max(th, bh) - bh) / 2, bw, bh),
+                ],
+            )
+        )
     if role in ("map", "touch"):
         M, m = SIZES[sys_][main], SIZES[sys_][minor]
         for k in [i / 20 for i in range(int(MINOR_MIN * 20), 20)]:
-            for horiz in (True, False):   # small screen beside (right) or below the big one
+            for horiz in (
+                True,
+                False,
+            ):  # small screen beside (right) or below the big one
                 if horiz:
                     s = _fit((M[0] + m[0] * k, M[1]), w, h)
                 else:
@@ -161,8 +219,11 @@ def _pair_options(sys_, role, w, h):
                 else:
                     x0, y0 = (w - Mw) / 2, (h - Mh - mh) / 2
                     r = [(main, x0, y0, Mw, Mh), (minor, x0 + Mw - mw, y0 + Mh, mw, mh)]
-                    if main == "bottom":   # keep the top screen above the bottom one
-                        r = [(minor, x0 + Mw - mw, y0, mw, mh), (main, x0, y0 + mh, Mw, Mh)]
+                    if main == "bottom":  # keep the top screen above the bottom one
+                        r = [
+                            (minor, x0 + Mw - mw, y0, mw, mh),
+                            (main, x0, y0 + mh, Mw, Mh),
+                        ]
                 opts.append(("hybrid", r))
     return [(sum(weights[sc] * rw * rh for sc, _, _, rw, rh in r), r) for _, r in opts]
 
@@ -182,7 +243,7 @@ def _pairs(sys_, role, n, W, H, only_stack=False):
         rows = [list(range(i * c, min(n, (i + 1) * c))) for i in range(r)]
         out = []
         for ri, row in enumerate(rows):
-            xoff = (W - len(row) * cw) / 2          # centre a short last row
+            xoff = (W - len(row) * cw) / 2  # centre a short last row
             for ci, p in enumerate(row):
                 out += [(p, *q) for q in _place(rects, xoff + ci * cw, ri * ch)]
         if best is None or score * n > best[0]:
@@ -221,7 +282,14 @@ def _gather(sys_, role, n, W, H):
             ri, ci = divmod(i, c)
             row_len = min(c, k - ri * c)
             xoff = (w - row_len * cw) / 2
-            cells.append((x + xoff + ci * cw + (cw - rw) / 2, y + ri * ch + (ch - rh) / 2, rw, rh))
+            cells.append(
+                (
+                    x + xoff + ci * cw + (cw - rw) / 2,
+                    y + ri * ch + (ch - rh) / 2,
+                    rw,
+                    rh,
+                )
+            )
         return s, cells
 
     for frac in [i / 40 for i in range(3, 24)]:
@@ -237,7 +305,7 @@ def _gather(sys_, role, n, W, H):
                 sreg = (0, H - sh, W, sh)
             elif where == "right":
                 sreg = (W - sw, 0, sw, H)
-            elif where == "midcol":   # mains in two columns around a centre strip
+            elif where == "midcol":  # mains in two columns around a centre strip
                 half = (W - sw) / 2
                 sM, left = lay(-(-n // 2), M, (0, 0, half, H))
                 sM2, right = lay(n // 2, M, (half + sw, 0, half, H), sM)
@@ -249,7 +317,7 @@ def _gather(sys_, role, n, W, H):
                 for i, cell in enumerate(right):
                     mcells[2 * i + 1] = cell
                 sreg = (half, 0, sw, H)
-            else:   # mains in two rows around a centre strip
+            else:  # mains in two rows around a centre strip
                 half = (H - sh) / 2
                 top_n = -(-n // 2)
                 sM, upper = lay(top_n, M, (0, 0, W, half))
@@ -263,8 +331,12 @@ def _gather(sys_, role, n, W, H):
             if sm < MINOR_MIN * sM or sm < NATIVE_MIN:
                 continue
             _, scells = lay(n, m, sreg, sm)
-            out = [(p, main, *mcells[p]) for p in range(n)] + [(p, minor, *scells[p]) for p in range(n)]
-            consider(n * (sM * sM * M[0] * M[1] + MINOR_WEIGHT * sm * sm * m[0] * m[1]), out)
+            out = [(p, main, *mcells[p]) for p in range(n)] + [
+                (p, minor, *scells[p]) for p in range(n)
+            ]
+            consider(
+                n * (sM * sM * M[0] * M[1] + MINOR_WEIGHT * sm * sm * m[0] * m[1]), out
+            )
     # minors in the free cells of the main grid (3 players: the 4th quadrant)
     for r, c in _grids(n):
         if r * c <= n:
@@ -274,7 +346,14 @@ def _gather(sys_, role, n, W, H):
         mcells = []
         for p in range(n):
             ri, ci = divmod(p, c)
-            mcells.append((ci * cw + (cw - M[0] * sM) / 2, ri * ch + (ch - M[1] * sM) / 2, M[0] * sM, M[1] * sM))
+            mcells.append(
+                (
+                    ci * cw + (cw - M[0] * sM) / 2,
+                    ri * ch + (ch - M[1] * sM) / 2,
+                    M[0] * sM,
+                    M[1] * sM,
+                )
+            )
         free = [divmod(i, c) for i in range(n, r * c)]
         fr, fc = free[0]
         sreg = (fc * cw, fr * ch, cw * (len(free) if fr == free[-1][0] else 1), ch)
@@ -283,8 +362,12 @@ def _gather(sys_, role, n, W, H):
         if sm < MINOR_MIN * sM or sm < NATIVE_MIN:
             continue
         _, scells = lay(n, m, sreg, sm)
-        out = [(p, main, *mcells[p]) for p in range(n)] + [(p, minor, *scells[p]) for p in range(n)]
-        consider(n * (sM * sM * M[0] * M[1] + MINOR_WEIGHT * sm * sm * m[0] * m[1]), out)
+        out = [(p, main, *mcells[p]) for p in range(n)] + [
+            (p, minor, *scells[p]) for p in range(n)
+        ]
+        consider(
+            n * (sM * sM * M[0] * M[1] + MINOR_WEIGHT * sm * sm * m[0] * m[1]), out
+        )
     return best
 
 
@@ -299,7 +382,9 @@ def layout(sys_, role, n, W=1920, H=1080):
 
 
 def _rounded(rects):
-    return [(p, sc, round(x), round(y), round(w), round(h)) for p, sc, x, y, w, h in rects]
+    return [
+        (p, sc, round(x), round(y), round(w), round(h)) for p, sc, x, y, w, h in rects
+    ]
 
 
 def label_spots(rects, sizes, W=1920, H=1080, gap=6):
@@ -315,14 +400,28 @@ def label_spots(rects, sizes, W=1920, H=1080, gap=6):
         x, y, w, h = r
         if x < 0 or y < 0 or x + w > W or y + h > H:
             return False
-        return not any(x < ox + ow and ox < x + w and y < oy + oh and oy < y + h for ox, oy, ow, oh in screens + taken)
+        return not any(
+            x < ox + ow and ox < x + w and y < oy + oh and oy < y + h
+            for ox, oy, ow, oh in screens + taken
+        )
 
     spots = {}
     for p, scr, x, y, w, h in rects:
         lw, lh = sizes[(p, scr)]
-        cands = [(x, y - lh - gap), (x, y + h + gap), (x - lw - gap, y), (x + w + gap, y),
-                 (x + w - lw, y - lh - gap), (x + w - lw, y + h + gap), (x - lw - gap, y + h - lh), (x + w + gap, y + h - lh)]
-        spot = next(((cx, cy, False) for cx, cy in cands if free((cx, cy, lw, lh))), (x + gap, y + gap, True))
+        cands = [
+            (x, y - lh - gap),
+            (x, y + h + gap),
+            (x - lw - gap, y),
+            (x + w + gap, y),
+            (x + w - lw, y - lh - gap),
+            (x + w - lw, y + h + gap),
+            (x - lw - gap, y + h - lh),
+            (x + w + gap, y + h - lh),
+        ]
+        spot = next(
+            ((cx, cy, False) for cx, cy in cands if free((cx, cy, lw, lh))),
+            (x + gap, y + gap, True),
+        )
         taken.append((spot[0], spot[1], lw, lh))
         spots[(p, scr)] = spot
     return spots
@@ -344,9 +443,12 @@ def apart(rects):
 
 # ── Single player ─────────────────────────────────────────────────────────────
 
+
 def display_size():
     try:
-        out = subprocess.run([XDOTOOL, "getdisplaygeometry"], capture_output=True, text=True, timeout=5).stdout.split()
+        out = subprocess.run(
+            [XDOTOOL, "getdisplaygeometry"], capture_output=True, text=True, timeout=5
+        ).stdout.split()
         return int(out[0]), int(out[1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return 1920, 1080
@@ -354,8 +456,16 @@ def display_size():
 
 # RetroArch's melonDS core has fixed layouts; the closest to each role.
 RETROARCH_LAYOUT = {
-    "map": {"melonds_screen_layout": "Hybrid Top", "melonds_hybrid_ratio": "3", "melonds_hybrid_small_screen": "Bottom"},
-    "touch": {"melonds_screen_layout": "Hybrid Bottom", "melonds_hybrid_ratio": "3", "melonds_hybrid_small_screen": "Top"},
+    "map": {
+        "melonds_screen_layout": "Hybrid Top",
+        "melonds_hybrid_ratio": "3",
+        "melonds_hybrid_small_screen": "Bottom",
+    },
+    "touch": {
+        "melonds_screen_layout": "Hybrid Bottom",
+        "melonds_hybrid_ratio": "3",
+        "melonds_hybrid_small_screen": "Top",
+    },
     "extended": {"melonds_screen_layout": "Top/Bottom"},
     "both": {"melonds_screen_layout": "Left/Right"},
 }
@@ -376,7 +486,9 @@ def prep_retroarch(rom, role):
     name = Path(rom).name
     name = name.rsplit(".", 1)[0] if "." in name else name
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{name}.opt").write_text("".join(f'{k} = "{v}"\n' for k, v in sorted(opts.items())))
+    (d / f"{name}.opt").write_text(
+        "".join(f'{k} = "{v}"\n' for k, v in sorted(opts.items()))
+    )
 
 
 def ini_set(text, section, key, value):
@@ -384,8 +496,16 @@ def ini_set(text, section, key, value):
     lines = text.splitlines()
     start = next((i for i, l in enumerate(lines) if l.strip() == f"[{section}]"), None)
     if start is None:
-        return "\n".join(lines + ["", f"[{section}]", f"{key}={value}", f"{key}\\default=false"]) + "\n"
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("[")), len(lines))
+        return (
+            "\n".join(
+                lines + ["", f"[{section}]", f"{key}={value}", f"{key}\\default=false"]
+            )
+            + "\n"
+        )
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("[")),
+        len(lines),
+    )
     for i in range(start + 1, end):
         if lines[i].split("=", 1)[0] == key:
             lines[i] = f"{key}={value}"
@@ -406,8 +526,12 @@ def azahar_layout_keys(rects):
     """[Layout] keys for Azahar's custom layout (absolute pixels) from one player's rects."""
     keys = [("layout_option", "6"), ("swap_screen", "false")]
     for _, scr, x, y, w, h in rects:
-        keys += [(f"custom_{scr}_x", str(x)), (f"custom_{scr}_y", str(y)),
-                 (f"custom_{scr}_width", str(w)), (f"custom_{scr}_height", str(h))]
+        keys += [
+            (f"custom_{scr}_x", str(x)),
+            (f"custom_{scr}_y", str(y)),
+            (f"custom_{scr}_width", str(w)),
+            (f"custom_{scr}_height", str(h)),
+        ]
     return keys
 
 
@@ -425,16 +549,24 @@ def prep_azahar(role, config_dir=None):
 def main(argv):
     if argv[:1] == ["list"]:
         import json
+
         rows = [dict(v, platform=k[0]) for k, v in sorted(load_games().items())]
         print(json.dumps(rows))
         return
     if argv[:1] == ["set"] and len(argv) >= 3:
         opts = dict(a.split("=", 1) for a in argv[3:] if "=" in a)
-        if opts.get("screens", "map") not in ROLES or opts.get("saves", "copy") not in SAVES:
+        if (
+            opts.get("screens", "map") not in ROLES
+            or opts.get("saves", "copy") not in SAVES
+        ):
             sys.exit("screens: " + "|".join(ROLES) + ", saves: " + "|".join(SAVES))
         set_game(argv[1], argv[2], opts.get("screens"), opts.get("saves"))
         return
-    if len(argv) < 3 or argv[0] not in ("prep", "show") or argv[1] not in ("nds", "n3ds", "3ds"):
+    if (
+        len(argv) < 3
+        or argv[0] not in ("prep", "show")
+        or argv[1] not in ("nds", "n3ds", "3ds")
+    ):
         sys.exit(__doc__.split("\n\n")[2])
     cmd, platform, rom = argv[:3]
     role = role_for(platform, rom)
