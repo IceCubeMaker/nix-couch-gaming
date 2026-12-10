@@ -79,8 +79,4 @@ in
     };
   };
 
-  # The player's settings are written through home-manager; a host that has no
-  # home-manager user for them yet gets one at the system's state version.
-  config.home-manager.users.${config.gaming.user}.home.stateVersion =
-    lib.mkDefault config.system.stateVersion;
 }

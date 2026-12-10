@@ -279,8 +279,8 @@ in
     (mkIf (cfg.enable && cfg.donorAppId != null) {
       assertions = [
         {
-          assertion = config.gaming.console.enable && config.gaming.bigpicture.enable;
-          message = "gaming.playTogether.donorAppId writes the donor's launch options before Big Picture starts, so it needs gaming.console and gaming.bigpicture enabled.";
+          assertion = config.gaming.console.enable;
+          message = "gaming.playTogether.donorAppId writes the donor's launch options before Big Picture starts, so it needs gaming.console enabled.";
         }
       ];
       gaming.bigpicture.playTogetherRedirect = redirect;

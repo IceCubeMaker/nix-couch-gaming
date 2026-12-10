@@ -6,8 +6,9 @@
 { ... }:
 
 {
-  # Where the Emulator Settings app saves (created on first save). With the
-  # flake: (inputs.gaming.lib.settingsFile ./game-settings.json)
+  # Where the Emulator Settings app saves (created on first save). From another
+  # setup use lib.nix: (inputs.gaming.lib.settingsFile ./game-settings.json)
+  # with flakes, or (import (gaming + "/lib.nix")).settingsFile ... without.
   imports = [ (import ../modules/games/game-settings-overrides.nix ./game-settings.json) ];
 
   # ── yours ───────────────────────────────────────────────────────────────
@@ -48,11 +49,7 @@
   };
   gaming.console.enable = true; # Big Picture at login, power button sleeps
   gaming.decky.enable = true; # plugins in Big Picture: SteamGridDB art picker, Decky's store
-  gaming.bigpicture = {
-    enable = true;
-    frontend = "steam";
-    steamShortcuts.enable = true; # every ROM becomes a Steam tile
-  };
+  gaming.bigpicture.steamShortcuts.enable = true; # every ROM becomes a Steam tile
   gaming.emulation = {
     bundle = "all";
     platforms = {

@@ -21,15 +21,15 @@ unless its own `gaming.<feature>.enable` (or equivalent) is set.
 | [`games/`](games/) | Installable games (terminal and graphical), the controller-friendly launcher and the Emulator Settings app. Also holds `game-settings-overrides.nix`, which is *not* imported here — it is applied per setup. | `gaming.gamesTui.*`, `gaming.gamesGui.*`, `gaming.gameLauncher`, `gaming.settingsApp` |
 | [`stores/`](stores/) | Game-store tweaks: Heroic download cap and the Epic EOS overlay. | `gaming.heroicDownloadLimit`, `gaming.heroicEosOverlay` |
 | [`voice/`](voice/) | In-game voice chat (Element Desktop). | `gaming.voiceChat` |
-| [`bigpicture/`](bigpicture/) | The console-style Big Picture TUI, the Steam-shortcut and ROM launches, Pegasus/ES-DE frontends, Decky Loader. | `gaming.bigpicture`, `gaming.decky` |
+| [`bigpicture/`](bigpicture/) | ROM tiles in Steam, per-platform emulator dispatch, Steam-sized artwork and Decky Loader. Steam is the only launcher — no separate TUI or frontend. | `gaming.bigpicture.steamShortcuts`, `gaming.decky` |
 | [`console/`](console/) | Optional console mode: Big Picture at login, SteamOS tweaks, the Steam window guard, wake-on-pad. | `gaming.console` |
 | [`controllers/`](controllers/) | Controller drivers, udev permissions, Bluetooth reconnect/wake, Wii Remotes as pads or as a sensor-bar mouse pointer. | `gaming.controllers`, `gaming.wiimote.pad`, `gaming.wiimote` |
 | [`emulation/`](emulation/) | Platforms, every per-emulator settings module, mods, RetroAchievements, split screen. | `gaming.emulation.*` |
 | [`streaming/`](streaming/) | Steam Remote Play and Remote Play Together. | `gaming.remotePlay`, `gaming.playTogether` |
 
 Helpers used by a single feature live next to it (for example
-[`bigpicture/terminal-runner.nix`](bigpicture/terminal-runner.nix) and
-[`bigpicture/bigpicture-retroarch.sh`](bigpicture/bigpicture-retroarch.sh)).
+[`bigpicture/bigpicture-retroarch.sh`](bigpicture/bigpicture-retroarch.sh), the
+per-platform emulator dispatch that every ROM tile calls).
 See the root [`README.md`](../README.md) for the option reference and install
 instructions.
 

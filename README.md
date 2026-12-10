@@ -38,12 +38,11 @@ Add the flake to your system flake and import the module:
       system = "x86_64-linux";
       modules = [
         ./configuration.nix
-        # use .default instead if your config already imports home-manager
-        couch-gaming.nixosModules.withHomeManager
+        couch-gaming.nixosModules.default   # brings home-manager along
         {
           nixpkgs.config.allowUnfree = true; # Steam
           gaming.user = "alex";              # the account that plays
-          gaming.emulation.bundle = "all";   # every emulator
+          gaming.couchMode = true;           # a ready couch console
         }
       ];
     };
@@ -60,7 +59,35 @@ nix flake update couch-gaming && sudo nixos-rebuild switch
 [`examples/living-room.nix`](examples/living-room.nix) is a complete console
 setup to copy from; `nix flake check` in this repo evaluates it.
 
+### Without flakes
+
+The module works in a plain `configuration.nix` too. Point at a pinned commit
+and import it directly:
+
+```nix
+let
+  couch-gaming = builtins.fetchGit {
+    url = "https://github.com/IceCubeMaker/nix-couch-gaming.git";
+    rev = "<commit sha>";
+  };
+in
+{
+  imports = [ (couch-gaming + "/default.nix") ];
+  nixpkgs.config.allowUnfree = true;
+  gaming.user = "alex";
+  gaming.emulation.bundle = "all";
+}
+```
+
+`lib.nix` and `overlay.nix` at the repository root are the non-flake
+equivalents of the flake's `lib.settingsFile` and the Decky packages. See
+[`docs/install-without-flakes.md`](docs/install-without-flakes.md) for the full
+walkthrough, including home-manager and nix-channel variants.
+
 ## Your desktop, or a console
+
+Steam is the only game launcher: ROMs become ordinary Steam tiles and launch
+through Steam. There is no separate Big Picture TUI, Pegasus or ES-DE frontend.
 
 Nothing here replaces your desktop. Pick how much you want:
 
@@ -77,6 +104,7 @@ reach emulator windows.
 
 | Option | What it does |
 |---|---|
+| `gaming.couchMode` | one switch for a ready couch console (Steam, every emulator as tiles, controllers, console mode, settings tile) |
 | `gaming.user` | the account that plays (required) |
 | `gaming.gamesDir` | where games live, default `~/Games`; ROMs go in `ROMs/<platform>` |
 | `gaming.emulation.platforms.<name>.enable` | consoles you play: `nes`, `snes`, `n64`, `gc`, `wii`, `wiiu`, `switch`, `gb`, `gbc`, `gba`, `nds`, `n3ds`, `ps1`, `ps2`, `ps3`, `psp`, `genesis`, ... |
@@ -92,7 +120,9 @@ reach emulator windows.
 | `gaming.secrets.retroachievements{Username,Password}` | log the emulators into RetroAchievements |
 
 Every option has a description (`nixos-option gaming.console.enable`, for
-example). Secrets set as options end up in the Nix store.
+example). The complete generated list, with real defaults, is in
+[`docs/options.md`](docs/options.md). Secrets set as options end up in the Nix
+store.
 
 ### Emulator Settings app
 
@@ -113,11 +143,13 @@ passwordless sudo for `nixos-rebuild` (see `gaming.settingsApp.rebuildCommand`).
 import chain and what happens when a ROM tile launches.
 
 ```
-flake.nix      nixosModules.default / .withHomeManager, lib.settingsFile, an example system
-default.nix    the module (imports modules/)
+flake.nix      nixosModules.default (brings home-manager) / .plain, lib, an example system
+default.nix    the module (imports modules/) — the non-flake entry point
+lib.nix        settingsFile helper, usable with or without flakes
+overlay.nix    the two Decky plugins as pkgs attributes, without flakes
 modules/       NixOS options and config, grouped by feature: core/, games/, stores/,
                voice/, bigpicture/, console/, controllers/, emulation/, streaming/
-lua/           Lua helpers, grouped by feature: bigpicture/{tui,steam,pokemon,scrape}/,
+lua/           Lua helpers, grouped by feature: bigpicture/{steam,pokemon}/,
                controllers/, steam/, emulation/
 scripts/       command-line helpers, grouped by feature: steam/, controllers/,
                emulation/, split-screen/, streaming/, voice/

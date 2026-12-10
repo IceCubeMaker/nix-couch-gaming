@@ -19,19 +19,25 @@
       home-manager,
     }:
     {
-      # For configs that already use home-manager.
-      nixosModules.default = import ./default.nix;
-      # For configs that don't: brings home-manager's NixOS module along.
-      nixosModules.withHomeManager = {
+      # One import does everything: the gaming module plus home-manager's
+      # NixOS module (importing it twice is harmless, so this also works in
+      # configs that already use home-manager).
+      nixosModules.default = {
         imports = [
           home-manager.nixosModules.home-manager
           ./default.nix
         ];
       };
+      # Backwards-compatible alias; `.default` now already includes it.
+      nixosModules.withHomeManager = self.nixosModules.default;
+      # Plain module for configs that manage home-manager themselves (or want
+      # the home-manager-free path from modules/home.nix).
+      nixosModules.plain = import ./default.nix;
 
       # Where the Emulator Settings app saves; import it with a path in your config:
       #   imports = [ (inputs.gaming.lib.settingsFile ./game-settings.json) ];
-      lib.settingsFile = import ./modules/games/game-settings-overrides.nix;
+      # The same helper is available without flakes in ./lib.nix.
+      lib = import ./lib.nix;
 
       # The Decky plugins (gaming.decky adds them by itself).
       packages.x86_64-linux.decky-couch-settings =

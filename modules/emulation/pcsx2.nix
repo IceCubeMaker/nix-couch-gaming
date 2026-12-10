@@ -277,7 +277,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationPcsx2Settings = ''
+    gaming.home.activation.emulationPcsx2Settings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.crudini

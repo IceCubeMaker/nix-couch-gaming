@@ -268,7 +268,7 @@ in
           # reaches are enabled (power menu, on-screen keyboard, pairing, Wi-Fi),
           # so there's no separate "is this chord on" toggle to keep in sync with
           # the feature it's a shortcut to. The tapped key lands wherever the
-          # focused terminal is -- bigpicture-tui.lua listens for p/o/b/w.
+          # focused window is.
           environment = {
             GAMEPAD_NAV = if cfg.nav then "1" else "0";
             GAMEPAD_MOUSE = if cfg.mouse then "1" else "0";

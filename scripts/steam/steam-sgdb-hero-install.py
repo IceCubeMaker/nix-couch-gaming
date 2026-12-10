@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replace screenshot-derived Steam heroes with real SteamGridDB key art.
 
-Only `<gridid>_hero.jpg` is touched.  The local Pegasus scrape has almost no
+Only `<gridid>_hero.jpg` is touched.  Local sidecar art has almost no
 background/fanart assets, so the art-fit script was filling the hero slot from
 per-game screenshots.  This script uses the cached SGDB game id from the art
 index, fetches a static hero, fits it to 1920x620, and leaves a marker so the

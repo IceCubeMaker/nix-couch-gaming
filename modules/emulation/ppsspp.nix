@@ -280,7 +280,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationPpssppSettings = ''
+    gaming.home.activation.emulationPpssppSettings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.crudini

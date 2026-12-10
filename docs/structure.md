@@ -1,29 +1,32 @@
 # Repository structure
 
 A quick map of what lives where. The public surface never changes when files
-move: `flake.nix` still exports `nixosModules.default`, `.withHomeManager`,
+move: `flake.nix` still exports `nixosModules.default`, `.plain`,
 `lib.settingsFile` and the example system, and every `gaming.*` option keeps its
-name. Everything below is internal layout.
+name. Everything below is internal layout. To use the repo without flakes, see
+[install without flakes](install-without-flakes.md).
 
 ```
 .
-├── flake.nix, default.nix   flake outputs and the single imported module
+├── flake.nix                flake outputs
+├── default.nix              the module — also the non-flake entry point
+├── lib.nix, overlay.nix     settingsFile helper and Decky packages without flakes
 ├── modules/                 NixOS options and configuration, by feature
+│   ├── home.nix             dotfiles/activation via home-manager or plain NixOS
+│   ├── presets.nix          the gaming.couchMode one-switch preset
 │   ├── core/                shared facts (user, games dir, WM) + PRIME offload
 │   ├── games/               games, launcher, Emulator Settings app
 │   ├── stores/              Heroic / Epic / GOG tweaks
 │   ├── voice/               in-game voice chat
-│   ├── bigpicture/          TUI, ROM tiles, Pegasus/ES-DE, Decky Loader
+│   ├── bigpicture/          ROM tiles in Steam, emulator dispatch, art, Decky Loader
 │   ├── console/             optional console mode, Steam guards
 │   ├── controllers/         drivers, udev, Bluetooth, Wii Remotes
 │   ├── emulation/           platforms, per-emulator settings, mods, split screen
 │   └── streaming/           Remote Play and Remote Play Together
 ├── lua/                     Lua helpers, grouped by feature
 │   ├── bigpicture/
-│   │   ├── tui/             TUI entry, drawing, data, launch, terminal primitives
-│   │   ├── steam/           shortcuts.vdf writer, art, VDF codec
-│   │   ├── pokemon/         save index per generation and storage bank
-│   │   └── scrape/          ROM scraper and Pegasus theme picker
+│   │   ├── steam/           shortcuts.vdf writer, ROM folder scan, art, VDF codec
+│   │   └── pokemon/         Pokémon save index per generation (TUI data)
 │   ├── controllers/         Bluetooth trust/wake/reconnect, pairing
 │   ├── steam/               launch guard, window guard, input watchdog
 │   └── emulation/           settings applier, graphic packs, mod manager
@@ -45,7 +48,7 @@ name. Everything below is internal layout.
 | add or rename a `gaming.*` option | `modules/core/interface.nix` (shared) or the matching `modules/<feature>/` module |
 | add an emulator or a platform | `modules/emulation/platforms.nix` and `modules/emulation/<emulator>.nix` |
 | change how ROMs become Steam tiles | `lua/bigpicture/steam/` and `modules/bigpicture/steam-shortcuts.nix` |
-| change the Big Picture TUI | `lua/bigpicture/tui/` and `modules/bigpicture/bigpicture.nix` |
+| change how a ROM tile launches an emulator | `modules/bigpicture/emulator-launch.nix` and `modules/bigpicture/bigpicture-retroarch.sh` |
 | change Bluetooth / pad behaviour | `lua/controllers/`, `scripts/controllers/`, `modules/controllers/` |
 | change emulator settings from the couch | `lua/emulation/`, `scripts/emulation/`, `tools/decky/couch-settings/` |
 | add a command-line helper | the matching `scripts/<feature>/` directory |

@@ -185,9 +185,14 @@ let
       esac
       echo "step: Applying to the emulators..."
       gen=$(readlink -f /nix/var/nix/profiles/system)
-      hm=$(grep -o '/nix/store/[a-z0-9]*-home-manager-generation' "$gen/etc/systemd/system/home-manager-$USER.service" | head -1)
-      [ -n "$hm" ] || { echo "error: no home-manager generation in $gen"; exit 1; }
-      "$hm/activate" >/dev/null 2>&1 || { echo "error: applying the settings failed"; exit 1; }
+      hm=$(grep -o '/nix/store/[a-z0-9]*-home-manager-generation' "$gen/etc/systemd/system/home-manager-$USER.service" 2>/dev/null | head -1)
+      if [ -n "$hm" ]; then
+        "$hm/activate" >/dev/null 2>&1 || { echo "error: applying the settings failed"; exit 1; }
+      else
+        # Without home-manager the steps live in a user oneshot service.
+        ${pkgs.systemd}/bin/systemctl --user restart gaming-home-activation >/dev/null 2>&1 || \
+          echo "warning: could not apply immediately; settings apply at next login"
+      fi
       echo "done: Saved. The new settings are active."
     '';
   };

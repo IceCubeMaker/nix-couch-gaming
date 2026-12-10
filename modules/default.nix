@@ -4,6 +4,8 @@
 
 {
   imports = [
+    ./home.nix
+    ./presets.nix
     ./core
     ./games
     ./stores

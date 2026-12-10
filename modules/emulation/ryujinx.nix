@@ -251,7 +251,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationRyujinxSettings = ''
+    gaming.home.activation.emulationRyujinxSettings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.jq

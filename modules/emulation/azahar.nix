@@ -255,7 +255,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationAzaharSettings = ''
+    gaming.home.activation.emulationAzaharSettings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.crudini

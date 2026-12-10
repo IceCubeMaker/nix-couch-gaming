@@ -393,7 +393,7 @@ in
       ) menuNames;
     };
 
-    home-manager.users."${user}".home.activation.cemuGraphicPacks = ''
+    gaming.home.activation.cemuGraphicPacks = ''
       ${pkgs.lua5_3}/bin/lua ${../../lua/emulation/cemu-graphicpacks.lua} ${spec} \
         ${lib.escapeShellArg "/home/${user}/.config/Cemu/settings.xml"}
     '';

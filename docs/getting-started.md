@@ -4,6 +4,10 @@ This guide takes you from a working NixOS install to playing your first game
 on the couch. It assumes you can open a terminal and edit a text file; you
 don't need to know the Nix language.
 
+> This guide uses flakes. If your system does not, follow
+> [install without flakes](install-without-flakes.md) instead — the options
+> below are exactly the same.
+
 > Only play games you own. Emulators need your own game files (ROMs) and, for
 > some consoles, files copied from your own console. This repo contains none.
 
@@ -34,7 +38,7 @@ its module to your system's **modules**.
       system = "x86_64-linux";
       modules = [
         ./configuration.nix
-        couch-gaming.nixosModules.withHomeManager                  # ← add
+        couch-gaming.nixosModules.default                           # ← add
         ./gaming.nix                                               # ← add (step 2)
       ];
     };
@@ -43,8 +47,9 @@ its module to your system's **modules**.
 ```
 
 `my-pc` is the name of your system; keep whatever name yours already has.
-If your config already uses home-manager, write
-`couch-gaming.nixosModules.default` instead of `.withHomeManager`.
+`.default` brings home-manager along, so you do not need to set it up first;
+if your config already imports home-manager, that is harmless too. Use
+`couch-gaming.nixosModules.plain` only if you want the module without it.
 
 ## 2. Say what you want
 
@@ -64,9 +69,7 @@ Create `/etc/nixos/gaming.nix` next to `flake.nix`:
     switch.enable = true;
   };
 
-  # Every game shows up as a tile in Steam.
-  gaming.bigpicture.enable = true;
-  gaming.bigpicture.frontend = "steam";
+  # Every ROM shows up as a tile in Steam. Steam is the only launcher.
   gaming.bigpicture.steamShortcuts.enable = true;
 }
 ```

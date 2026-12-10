@@ -1,0 +1,201 @@
+-- rom-list.lua — ROM list and local sidecar art from a plain folder scan.
+--
+-- No frontend metadata is involved: M.games(dir) walks the platform folder
+-- recursively, takes files with ROM extensions (skipping hidden files/dirs
+-- and .metadata), and pairs each with conventional sidecar art next to the
+-- ROM or in the platform's .metadata/covers/. Steam grid images link to that
+-- art directly; the fitted copies are made by bigpicture-steam-art-fit.lua.
+
+local M = {}
+
+local function shellQuote(s)
+	return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function exists(path)
+	local f = io.open(path, "rb")
+	if f then
+		f:close()
+		return true
+	end
+	return false
+end
+
+-- A whitelist keeps cover thumbnails, saves and transfer leftovers out of
+-- the tile list without having to maintain a denylist for every platform.
+local ROM_EXT = {}
+for e in
+	([=[
+rom zip 7z rar cue bin iso chd nes sfc smc gb gbc gba nds n3ds 3ds n64 z64
+v64 rvz gc wbfs wad elf xci nsp pbp psx ps2 ppsspp exe adf dsk a26 a52 a78
+col int nav ndd fba mame pak txz img ccd mdf mds nrg cdi gdi
+pce tg16 gen md smd 32x gg sms ngp ngpc wsc neo
+d64 prg tap tzx z80 cas
+]=]):gmatch("%S+")
+do
+	ROM_EXT[e] = true
+end
+
+-- One recursive find, NUL-separated so spaces and newlines in names survive.
+local function romFiles(platformDir)
+	local out = {}
+	local h = io.popen("find " .. shellQuote(platformDir) .. " -type f -print0 2>/dev/null")
+	if not h then
+		return out
+	end
+	local blob = h:read("*a")
+	h:close()
+	for path in (blob .. "\0"):gmatch("([^%z]+)%z") do
+		local rel = path:sub(1, #platformDir) == platformDir and path:sub(#platformDir + 2) or path
+		local visible = true
+		for part in rel:gmatch("[^/]+") do
+			if part:sub(1, 1) == "." then
+				visible = false
+				break
+			end
+		end
+		if visible then
+			local ext = (path:match("%.([%w]+)$") or ""):lower()
+			if ROM_EXT[ext] then
+				out[#out + 1] = path
+			end
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+-- Sidecar names and the asset kinds SLOTS below understands. Specific names
+-- come before the plain <name>.png so they win for the same kind.
+local ART = {
+	{ "-boxFront", { "boxFront", "poster" } },
+	{ "-box_front", { "box_front", "poster" } },
+	{ "-boxart", { "boxFront" } },
+	{ "-poster", { "poster" } },
+	{ "-hero", { "background" } },
+	{ "-background", { "background" } },
+	{ "-banner", { "fanart" } },
+	{ "-fanart", { "fanart" } },
+	{ "-screenshot", { "screenshot" } },
+	{ "-titlescreen", { "titlescreen" } },
+	{ "-logo", { "logo" } },
+	{ "-wheel", { "wheel" } },
+	{ "-marquee", { "logo" } },
+	{ "", { "boxFront", "poster" } },
+}
+local ART_EXT = { "png", "jpg", "jpeg" }
+
+local function sidecarArt(platformDir, path, stem)
+	local assets, romDir = {}, path:match("^(.*)/") or "."
+	local dirs = { romDir, platformDir .. "/.metadata/covers" }
+	for _, dir in ipairs(dirs) do
+		for _, art in ipairs(ART) do
+			for _, ext in ipairs(ART_EXT) do
+				local src = dir .. "/" .. stem .. art[1] .. "." .. ext
+				if exists(src) then
+					for _, kind in ipairs(art[2]) do
+						if not assets[kind] then
+							assets[kind] = src
+						end
+					end
+					break
+				end
+			end
+		end
+	end
+	return assets
+end
+
+-- "01 - Chrono_Trigger" -> "Chrono Trigger"; keep the raw name if nothing
+-- readable is left (e.g. "(Disc 1)" alone).
+local function titleFromStem(stem)
+	local t = stem:gsub("^%d+%s*[-%.]%s*", ""):gsub("_", " ")
+	t = t:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+	if t ~= "" then
+		return t
+	end
+	return stem:gsub("_", " ")
+end
+
+-- { { path, title, assets }, ... } for the platform folder, or nil when the
+-- folder is missing or has no ROMs.
+function M.games(platformDir)
+	platformDir = platformDir:gsub("/+$", "")
+	local out = {}
+	for _, path in ipairs(romFiles(platformDir)) do
+		local name = path:match("([^/]+)$") or path
+		local stem = name:gsub("%.[%w]+$", "")
+		out[#out + 1] = { path = path, title = titleFromStem(stem), assets = sidecarArt(platformDir, path, stem) }
+	end
+	if #out == 0 then
+		return nil
+	end
+	return out
+end
+
+-- Steam grid slots: file suffix, the Steam-sized version
+-- bigpicture-steam-art-fit.lua makes (nil: used as is), and the asset kinds
+-- to take it from, best first.
+M.SLOTS = {
+	{ suffix = "p", fit = "portrait", size = "600x900", kinds = { "boxFront", "box_front", "poster" } },
+	{ suffix = "", fit = "wide", size = "920x430", kinds = { "boxFront", "box_front", "poster" } },
+	{
+		suffix = "_hero",
+		fit = "hero",
+		size = "1920x620",
+		kinds = { "background", "fanart", "screenshot", "titlescreen" },
+	},
+	{ suffix = "_logo", kinds = { "wheel", "logo" } }, -- transparent, any size works
+}
+
+-- Where the fitted copy of `src` for a slot lives:
+-- <platform>/.metadata/covers/X.png -> <platform>/.metadata/steam/portrait/X.jpg
+function M.fitted(src, fit)
+	local dir, name = src:match("^(.*)/[^/]+/([^/]+)$")
+	if not dir then
+		return nil
+	end
+	return dir .. "/steam/" .. fit .. "/" .. name:gsub("%.%w+$", "") .. ".jpg"
+end
+
+-- Appends shell commands to `cmds` that put a game's art into Steam's grid
+-- folder: the fitted JPG (copied, replacing a raw link from an earlier run)
+-- when bigpicture-steam-art-fit.lua has made it, else a link to the raw
+-- scraped file. Real files someone put there by hand are never replaced.
+function M.linkArt(assets, gridId, gridDir, cmds, quote)
+	for _, slot in ipairs(M.SLOTS) do
+		local base = gridDir .. "/" .. gridId .. slot.suffix
+		local png, jpg = quote(base .. ".png"), quote(base .. ".jpg")
+		for _, kind in ipairs(slot.kinds) do
+			local src = assets[kind]
+			local fit = src and slot.fit and M.fitted(src, slot.fit)
+			if fit then
+				cmds[#cmds + 1] = ("if [ -f %s ] && [ ! -e %s ] && { [ ! -e %s ] || [ -L %s ]; }; then cp %s %s.tmp && mv -f %s.tmp %s && rm -f %s; fi"):format(
+					quote(fit),
+					jpg,
+					png,
+					png,
+					quote(fit),
+					jpg,
+					jpg,
+					jpg,
+					png
+				)
+			end
+		end
+		for _, kind in ipairs(slot.kinds) do
+			local src = assets[kind]
+			if src then
+				cmds[#cmds + 1] = ("[ -e %s ] || [ -e %s ] || { [ -e %s ] && ln -sfn %s %s; }"):format(
+					png,
+					jpg,
+					quote(src),
+					quote(src),
+					png
+				)
+			end
+		end
+	end
+end
+
+return M

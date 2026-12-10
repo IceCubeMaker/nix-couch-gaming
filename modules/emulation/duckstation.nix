@@ -290,7 +290,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationDuckstationSettings = ''
+    gaming.home.activation.emulationDuckstationSettings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.crudini

@@ -166,7 +166,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationGopher64Settings = ''
+    gaming.home.activation.emulationGopher64Settings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.jq

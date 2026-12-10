@@ -41,17 +41,13 @@ in
   };
 
   config = lib.mkIf (cfg.enable && secrets.retroachievementsUsername != "") {
-    home-manager.users.${user} = { lib, ... }: {
-      home.activation.emulationRetroachievements = lib.mkIf (cfg.clients != [ ]) (
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          export RA_USERNAME=${lib.escapeShellArg secrets.retroachievementsUsername}
-          export RA_PASSWORD=${lib.escapeShellArg secrets.retroachievementsPassword}
-          export RA_CLIENTS=${lib.escapeShellArg (lib.concatStringsSep " " cfg.clients)}
-          export RA_CURL=${pkgs.curl}/bin/curl
-          export RA_OPENSSL=${pkgs.openssl}/bin/openssl
-          ${pkgs.python3}/bin/python3 ${script}
-        ''
-      );
-    };
+    gaming.home.activation.emulationRetroachievements = lib.mkIf (cfg.clients != [ ]) ''
+      export RA_USERNAME=${lib.escapeShellArg secrets.retroachievementsUsername}
+      export RA_PASSWORD=${lib.escapeShellArg secrets.retroachievementsPassword}
+      export RA_CLIENTS=${lib.escapeShellArg (lib.concatStringsSep " " cfg.clients)}
+      export RA_CURL=${pkgs.curl}/bin/curl
+      export RA_OPENSSL=${pkgs.openssl}/bin/openssl
+      ${pkgs.python3}/bin/python3 ${script}
+    '';
   };
 }

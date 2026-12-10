@@ -5,10 +5,9 @@
 # *configured* choice to one of those entries. Shared between
 # modules/emulation/emulation.nix (which turns a choice into an installed package),
 # modules/bigpicture/emulator-launch.nix (which turns the exact same choice
-# into a runnable launch command) and modules/bigpicture/esde.nix (which
-# turns `extensions` + the same launch command into an ES-DE system entry),
-# so none of the three can drift on what e.g. "N64 -> Gopher64" actually
-# means. Extracted out of emulation.nix's own `let` block, which used to keep
+# into a runnable launch command), so neither can drift on what e.g.
+# "N64 -> Gopher64" actually means. Extracted out of emulation.nix's own
+# `let` block, which used to keep
 # all of this private to itself.
 #
 # `extensions` is a best-effort, standard/common list per platform (the kind

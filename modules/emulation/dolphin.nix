@@ -430,7 +430,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationDolphinSettings = ''
+    gaming.home.activation.emulationDolphinSettings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.crudini

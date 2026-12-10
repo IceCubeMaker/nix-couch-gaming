@@ -252,7 +252,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationCemuSettings = ''
+    gaming.home.activation.emulationCemuSettings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.xmlstarlet

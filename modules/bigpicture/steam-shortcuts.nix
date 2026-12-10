@@ -64,8 +64,8 @@ let
   luaDir = ../../lua;
   lua = pkgs.lua5_3;
 
-  # Same "current system" symlink gaming/bigpicture/kiosk.nix's own service already
-  # relies on (PATH=/run/current-system/sw/bin:...) — stable across rebuilds,
+  # Same "current system" symlink the console-mode services rely on
+  # (PATH=/run/current-system/sw/bin:...) — stable across rebuilds,
   # unlike the store path, and the only way to reference bigpicture-retroarch
   # without duplicating gaming/bigpicture/emulator-launch.nix's dispatch table here.
   retroarchBin = "/run/current-system/sw/bin/bigpicture-retroarch";
@@ -84,6 +84,7 @@ let
       lib.makeBinPath [
         pkgs.diffutils
         pkgs.coreutils
+        pkgs.findutils
       ]
     }:$PATH
     ${lib.optionalString (cfg.artLibrary != null) "export BIGPICTURE_ART_LIBRARY=${cfg.artLibrary}"}
@@ -134,6 +135,20 @@ in
           from its own in-memory copy the moment it next exits.
         '';
       };
+
+    syncInterval = mkOption {
+      type = types.str;
+      default = "60min";
+      example = "15min";
+      description = "How often the background timer refreshes the ROM shortcuts (systemd time span). The sync also runs right before Steam starts.";
+    };
+
+    artFitInterval = mkOption {
+      type = types.str;
+      default = "1d";
+      example = "6h";
+      description = "How often the background timer makes Steam-sized copies of new local artwork (systemd time span).";
+    };
 
     artLibrary = mkOption {
       type = types.nullOr types.path;
@@ -230,7 +245,7 @@ in
     };
   };
 
-  config = mkIf (bpcfg.enable && cfg.enable) {
+  config = mkIf cfg.enable {
     assertions = [
       {
         assertion = bpcfg.parts.library;
@@ -265,7 +280,7 @@ in
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnBootSec = "2min";
-        OnUnitActiveSec = "60min";
+        OnUnitActiveSec = cfg.syncInterval;
       };
     };
   };

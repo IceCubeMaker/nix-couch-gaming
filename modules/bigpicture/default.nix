@@ -1,17 +1,13 @@
 # modules/bigpicture/default.nix
-# Big Picture: the console-style kiosk launcher and its frontends.
+# Steam-side ROM launching: tiles in Steam, per-platform emulator dispatch,
+# artwork and Decky plugins. No separate TUI or frontend — Steam is the launcher.
 { ... }:
 
 {
   imports = [
-    ./bigpicture.nix
-    ./kiosk.nix
     ./emulator-launch.nix
     ./steam-art-fit.nix
     ./steam-shortcuts.nix
-    ./esde.nix
-    ./pegasus.nix
-    ./pegasus-themes.nix
     ./decky.nix
   ];
 }

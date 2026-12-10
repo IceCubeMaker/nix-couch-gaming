@@ -45,7 +45,7 @@ let
 in
 {
   # Console mode only (modules/console/console.nix), where Steam itself is the launcher.
-  config = lib.mkIf (config.gaming.bigpicture.enable && cfg.enable && config.gaming.console.enable) {
+  config = lib.mkIf cfg.enable {
     environment.systemPackages = [ fitScript ];
 
     systemd.user.services.bigpicture-steam-art-fit = {
@@ -64,7 +64,7 @@ in
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnStartupSec = "5min";
-        OnUnitActiveSec = "1d";
+        OnUnitActiveSec = cfg.artFitInterval;
       };
     };
   };

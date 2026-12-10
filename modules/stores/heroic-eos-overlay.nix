@@ -74,26 +74,24 @@ in
     };
 
   config = mkIf cfg.heroic {
-    home-manager.users."${user}" = {
-      systemd.user.services.heroic-eos-overlay = {
-        Unit.Description = "Keep Epic's EOS overlay ${
-          if cfg.heroicEosOverlay then "installed and enabled" else "disabled"
-        } in Heroic games";
-        Service = {
-          Type = "oneshot";
-          ExecStart = "${sync (if cfg.heroicEosOverlay then "enable" else "disable")}";
-          Nice = 10;
-          IOSchedulingClass = "idle";
-        };
+    systemd.user.services.heroic-eos-overlay = {
+      Unit.Description = "Keep Epic's EOS overlay ${
+        if cfg.heroicEosOverlay then "installed and enabled" else "disabled"
+      } in Heroic games";
+      Service = {
+        Type = "oneshot";
+        ExecStart = "${sync (if cfg.heroicEosOverlay then "enable" else "disable")}";
+        Nice = 10;
+        IOSchedulingClass = "idle";
       };
-      systemd.user.timers.heroic-eos-overlay = {
-        Unit.Description = "Keep Heroic's EOS overlay setting applied";
-        Timer = {
-          OnStartupSec = "2min";
-          OnUnitActiveSec = "30min";
-        };
-        Install.WantedBy = [ "timers.target" ];
+    };
+    systemd.user.timers.heroic-eos-overlay = {
+      Unit.Description = "Keep Heroic's EOS overlay setting applied";
+      Timer = {
+        OnStartupSec = "2min";
+        OnUnitActiveSec = "30min";
       };
+      Install.WantedBy = [ "timers.target" ];
     };
   };
 }

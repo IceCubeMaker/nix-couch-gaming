@@ -331,7 +331,7 @@ in
       ) menuSettings;
     };
 
-    home-manager.users."${user}".home.activation.emulationRpcs3Settings = ''
+    gaming.home.activation.emulationRpcs3Settings = ''
       export PATH="${
         lib.makeBinPath [
           pkgs.yq-go

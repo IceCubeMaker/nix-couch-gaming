@@ -23,7 +23,6 @@ let
 
   frontendPkgs = {
     steam-rom-manager = pkgs.steam-rom-manager;
-    pegasus = pkgs.pegasus-frontend;
   };
   frontendPkg = if cfg.frontend != "none" then frontendPkgs.${cfg.frontend} else null;
   gamingExtraPkgs = map (name: pkgs.${name}) (
@@ -130,7 +129,6 @@ in
       type = types.enum [
         "none"
         "steam-rom-manager"
-        "pegasus"
       ];
       default = "none";
       description = "An emulation front-end that organises and launches ROMs across multiple emulators.";
@@ -216,16 +214,12 @@ in
 
     # Point Heroic at the games folder by default. Seed once, then Heroic
     # manages its own config.json from then on.
-    home-manager.users."${user}" = {
-      programs.mangohud.enable = lib.mkIf cfg.mangohud true;
-
-      home.activation.seedHeroicGamePath = ''
-        cfg="$HOME/.config/heroic/config.json"
-        if [ ! -f "$cfg" ]; then
-          mkdir -p "$HOME/.config/heroic"
-          printf '%s\n' '{"defaultSettings":{"defaultInstallPath":"${gamesDirAbs}/Heroic"}}' > "$cfg"
-        fi
-      '';
-    };
+    gaming.home.activation.seedHeroicGamePath = ''
+      cfg="$HOME/.config/heroic/config.json"
+      if [ ! -f "$cfg" ]; then
+        mkdir -p "$HOME/.config/heroic"
+        printf '%s\n' '{"defaultSettings":{"defaultInstallPath":"${gamesDirAbs}/Heroic"}}' > "$cfg"
+      fi
+    '';
   };
 }

@@ -1,16 +1,11 @@
 # modules/bigpicture/emulator-launch.nix
 #
-# Turns gaming.emulation's *per-platform emulator choice* into something
-# actually launchable from Big Picture's TUI. `bigpicture-retroarch` is the
-# exact binary name lua/bigpicture/tui/bigpicture-tui-launch.lua already shells out
-# to (see its M.launch/M.command_for) -- it just never existed as an
-# installed package before this; nothing on the Lua side needed to change.
+# Turns gaming.emulation's *per-platform emulator choice* into the one launcher
+# every ROM tile in Steam calls. `bigpicture-retroarch` takes a platform key and
+# a ROM path and dispatches to the right emulator (or RetroArch core).
 # `bigpicture-emulator-info` answers "is this platform's emulator RetroArch,
-# and which core" for the netplay prompt (gaming.bigpicture.sections.netplay),
-# derived from the exact same resolved choice, so the two can never disagree
-# about which platforms support netplay. `bigpicture-track` (the loading-
-# screen watcher) is packaged here too,
-# next to the thing it watches.
+# and which core" for the netplay prompt, derived from the exact same resolved
+# choice, so the two can never disagree about which platforms support netplay.
 #
 # Deliberately generic: nothing here reads *which setup* turned
 # gaming.bigpicture on. It reads gaming.emulation.platforms exactly the way
@@ -316,29 +311,32 @@ let
     esac
   '';
 
-  bigpictureTrack = pkgs.writeShellScriptBin "bigpicture-track" ''
-    exec ${pkgs.lua5_3}/bin/lua ${luaDir}/bigpicture-tui-track.lua "$@"
-  '';
 in
 {
-  options.gaming.bigpicture.appDispatches = lib.mkOption {
-    type = lib.types.attrsOf lib.types.str;
-    default = { };
-    description = "Extra bigpicture-retroarch dispatch keys: name -> command. Lets an app tile run through the ROM launcher (launch.pid, controller prep, the play-together donor) while its launcher still finds the game itself.";
+  options.gaming.bigpicture = {
+    parts.library = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      internal = true;
+      description = "Install bigpicture-retroarch, the emulator dispatch used by every ROM shortcut in Steam.";
+    };
+    appDispatches = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Extra bigpicture-retroarch dispatch keys: name -> command. Lets an app tile run through the ROM launcher (launch.pid, controller prep, the play-together donor) while its launcher still finds the game itself.";
+    };
+    playTogetherRedirect = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      internal = true;
+      description = "Shell run at the top of bigpicture-retroarch, before anything else (set by gaming/streaming/play-together.nix).";
+    };
   };
 
-  options.gaming.bigpicture.playTogetherRedirect = lib.mkOption {
-    type = lib.types.lines;
-    default = "";
-    internal = true;
-    description = "Shell run at the top of bigpicture-retroarch, before anything else (set by gaming/streaming/play-together.nix).";
-  };
-
-  config = mkIf (cfg.enable && cfg.parts.library) {
+  config = mkIf cfg.parts.library {
     environment.systemPackages = [
       bigpictureRetroarch
       bigpictureEmulatorInfo
-    ]
-    ++ lib.optional cfg.parts.loadingScreen bigpictureTrack;
+    ];
   };
 }

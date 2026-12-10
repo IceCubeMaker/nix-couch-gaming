@@ -305,42 +305,38 @@ in
     # RetroArch's global shader preset: the auto preset it loads for every
     # core and game unless a core- or game-specific one (saved from its own
     # Shaders menu) exists. It only references a preset in the store.
-    home-manager.users.${user} = {
-      xdg.configFile."retroarch/config/global.slangp" =
-        lib.mkIf (needsRetroarch && cfg.retroarch.settings.shader != "none")
-          {
-            text = ''
-              #reference "${pkgs.libretro-shaders-slang}/share/libretro/shaders/shaders_slang/${
-                retroarchShaders.${cfg.retroarch.settings.shader}
-              }"
-            '';
-          };
+    gaming.home.files.".config/retroarch/config/global.slangp".text =
+      lib.mkIf (needsRetroarch && cfg.retroarch.settings.shader != "none")
+        ''
+          #reference "${pkgs.libretro-shaders-slang}/share/libretro/shaders/shaders_slang/${
+            retroarchShaders.${cfg.retroarch.settings.shader}
+          }"
+        '';
 
-      # Core options (gaming.emulation.retroarch.coreOptions) into each core's
-      # override file, config/<core>/<core>.opt, which beats the global one.
-      # Only the named keys change; the rest of the file stays as the core wrote it.
-      home.activation.retroarchCoreOptions =
-        lib.mkIf (needsRetroarch && cfg.retroarch.coreOptions != { })
-          (
-            lib.concatStrings (
-              lib.mapAttrsToList (
-                core: opts:
-                let
-                  f = "$HOME/.config/retroarch/config/${core}/${core}.opt";
-                in
-                ''
-                  mkdir -p "$(dirname "${f}")"; touch "${f}"
-                ''
-                + lib.concatStrings (
-                  lib.mapAttrsToList (key: value: ''
-                    ${pkgs.gnused}/bin/sed -i '/^${key} = /d' "${f}"
-                    echo '${key} = "${value}"' >> "${f}"
-                  '') opts
-                )
-              ) cfg.retroarch.coreOptions
-            )
-          );
-    };
+    # Core options (gaming.emulation.retroarch.coreOptions) into each core's
+    # override file, config/<core>/<core>.opt, which beats the global one.
+    # Only the named keys change; the rest of the file stays as the core wrote it.
+    gaming.home.activation.retroarchCoreOptions =
+      lib.mkIf (needsRetroarch && cfg.retroarch.coreOptions != { })
+        (
+          lib.concatStrings (
+            lib.mapAttrsToList (
+              core: opts:
+              let
+                f = "$HOME/.config/retroarch/config/${core}/${core}.opt";
+              in
+              ''
+                mkdir -p "$(dirname "${f}")"; touch "${f}"
+              ''
+              + lib.concatStrings (
+                lib.mapAttrsToList (key: value: ''
+                  ${pkgs.gnused}/bin/sed -i '/^${key} = /d' "${f}"
+                  echo '${key} = "${value}"' >> "${f}"
+                '') opts
+              )
+            ) cfg.retroarch.coreOptions
+          )
+        );
 
     # Standalone emulators, plus RetroArch once if any selected entry is a core.
     # `flatten-roms` is always present (part of the general emulation setup).
