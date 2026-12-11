@@ -2,48 +2,97 @@
 -- stops handing out virtual gamepads. Steam can survive its own game-stream
 -- asserts (desktopstreamthread.cpp) with the client up but zero uinput pads:
 -- every pad press then goes nowhere until someone restarts it.
-local padsFile = "/proc/bus/input/devices"
+--
+-- A virtual pad only exists while a real pad Steam can read is connected.
+-- With every pad off (8BitDo receivers idle, Bluetooth holding only
+-- headphones) Steam correctly creates none, and restarting it cannot conjure
+-- one -- counting that as "dead" restarted Big Picture every cooldown,
+-- forever (2026-12-11). So a missing virtual pad only counts when a real pad
+-- is present, or one was handed out for this very Steam process and vanished.
+-- Restarts that never produce a virtual pad are also capped
+-- (WATCHDOG_MAX_FUTILE_RESTARTS) until the connected pad set changes, so a
+-- persistently broken Steam Input cannot loop either.
+local padsFile = os.getenv("WATCHDOG_DEVICES_FILE") or "/proc/bus/input/devices"
 local padMark = "Microsoft X-Box 360 pad"
+-- Joystick-handler devices Steam must never be expected to source a virtual
+-- pad from, by vendor:product -- the same matches the udev rules use:
+--   146b:0d06  Bigben PS4 receiver: deliberately hidden (72-zz-hide-bigben-pad.rules,
+--              MODE=0000) so it cannot steal player 1 from the real pad.
+--   1b1c:2b07  Corsair K65 PLUS receiver: a keyboard whose spurious joystick
+--              interface is dropped from SDL by clearing ID_INPUT_JOYSTICK.
+-- Valve's own 28de devices are Steam-created virtual pads, not real ones.
+local spuriousPads = { ["146b:0d06"] = true, ["1b1c:2b07"] = true }
 local checkSeconds = tonumber(os.getenv("WATCHDOG_CHECK_SECONDS") or "10") or 10
 local deadLimit = tonumber(os.getenv("WATCHDOG_DEAD_CHECKS") or "6") or 6
 local cooldown = tonumber(os.getenv("WATCHDOG_COOLDOWN_SECONDS") or "300") or 300
+local maxFutile = tonumber(os.getenv("WATCHDOG_MAX_FUTILE_RESTARTS") or "3") or 3
 
 local function sleep(s)
 	os.execute((os.getenv("SLEEP") or "sleep") .. " " .. s)
 end
 
-local function padCount()
+-- Returns the virtual pad count and a signature of the real pads Steam could
+-- source one from (joystick-handler devices minus the spurious ones above);
+-- the signature is "" when no such pad is connected. -1 when unreadable.
+local function scanDevices()
 	local f = io.open(padsFile)
 	if not f then
-		return -1
+		return -1, ""
 	end
-	local n = 0
-	for line in f:lines() do
-		if line:find(padMark, 1, true) then
-			n = n + 1
+	local virtual, sig = 0, ""
+	local vendorProduct, name, handlers = "", "", ""
+	local function flush()
+		if name == "" then
+			return
+		end
+		if name:find(padMark, 1, true) then
+			virtual = virtual + 1
+		elseif
+			vendorProduct:sub(1, 4) ~= "28de"
+			and not spuriousPads[vendorProduct]
+			and (" " .. handlers .. " "):find("%sjs%d+%s")
+		then
+			sig = sig .. vendorProduct .. ":" .. name .. ";"
 		end
 	end
+	for line in f:lines() do
+		if line:sub(1, 2) == "I:" then
+			flush()
+			vendorProduct = (line:match("Vendor=([0-9a-fA-F]+)") or ""):lower()
+				.. ":"
+				.. (line:match("Product=([0-9a-fA-F]+)") or ""):lower()
+			name, handlers = "", ""
+		elseif line:sub(1, 2) == "N:" then
+			name = line:match('Name="(.*)"') or ""
+		elseif line:sub(1, 2) == "H:" then
+			handlers = line:match("^H:%s*Handlers=(.*)$") or ""
+		end
+	end
+	flush()
 	f:close()
-	return n
+	return virtual, sig
 end
 
-local function steamRunning()
+local function steamPid()
 	local f = io.open((os.getenv("HOME") or "") .. "/.steam/steam.pid")
 	if not f then
-		return false
+		return nil
 	end
 	local pid = (f:read("l") or ""):gsub("%s", "")
 	f:close()
 	if pid == "" then
-		return false
+		return nil
 	end
 	local c = io.open("/proc/" .. pid .. "/comm")
 	if not c then
-		return false
+		return nil
 	end
 	local name = (c:read("l") or "")
 	c:close()
-	return name == "steam"
+	if name ~= "steam" then
+		return nil
+	end
+	return pid
 end
 
 local function restart()
@@ -60,21 +109,46 @@ local function restart()
 	os.execute(systemctl .. " --user start " .. unit)
 end
 
-local dead, last = 0, 0
+local dead, last, futile, armedPid, sigAtLastRestart, gaveUp = 0, 0, 0, nil, nil, false
 while true do
 	sleep(checkSeconds)
-	local n = padCount()
-	if n < 0 or not steamRunning() then
-		dead = 0
-	elseif n == 0 then
-		dead = dead + 1
-		if dead >= deadLimit and os.time() - last >= cooldown then
-			last = os.time()
-			dead = 0
-			restart()
-			sleep(60) -- let the client come back before counting again
-		end
+	local pid = steamPid()
+	local n, sig = scanDevices()
+	if n < 0 or not pid then
+		dead, armedPid = 0, nil
+	elseif n > 0 then
+		dead, futile, armedPid, gaveUp = 0, 0, pid, false
 	else
-		dead = 0
+		-- No virtual pad. That is only a fault when Steam has something to
+		-- source one from, or handed one out for this process before.
+		if sig == "" and armedPid ~= pid then
+			dead, futile, gaveUp = 0, 0, false
+		else
+			dead = dead + 1
+		end
+		if dead >= deadLimit and os.time() - last >= cooldown then
+			if futile >= maxFutile and sig == sigAtLastRestart then
+				if not gaveUp then
+					gaveUp = true
+					print(
+						os.date(
+							"%H:%M:%S steam-input-watchdog: "
+								.. maxFutile
+								.. " restarts produced no virtual gamepad; "
+								.. "giving up until the connected pads change\n"
+						)
+					)
+				end
+				dead = 0
+			else
+				last = os.time()
+				dead, gaveUp = 0, false
+				futile = futile + 1
+				sigAtLastRestart = sig
+				restart()
+				armedPid = nil
+				sleep(60) -- let the client come back before counting again
+			end
+		end
 	end
 end
