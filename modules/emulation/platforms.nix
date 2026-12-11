@@ -104,13 +104,22 @@ rec {
     computers = "Computers";
   };
 
-  # platform -> { label, bundle, dir, order, emulators = [ { name, pkg, retroarch } ], extensions }
+  # platform -> { label, bundle, dir, emulators = [ { name, pkg, retroarch } ], extensions }
+  # extensions is host-side data (the /etc/nixos filepicker auto-sort and
+  # rom-send match files to platform folders by it); nothing here reads it.
   platforms = {
     # ── Nintendo ──────────────────────────────────────────────
     nes = {
       label = "NES";
       bundle = "nintendo";
       dir = "NES";
+      extensions = [
+        ".nes"
+        ".unf"
+        ".unif"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Mesen" "mesen")
         (emu "FCEUX" pkgs.fceux)
@@ -121,6 +130,12 @@ rec {
       label = "SNES";
       bundle = "nintendo";
       dir = "SNES";
+      extensions = [
+        ".sfc"
+        ".smc"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Snes9x" "snes9x")
         (emu "snes9x" pkgs.snes9x)
@@ -132,6 +147,12 @@ rec {
       label = "Nintendo 64";
       bundle = "nintendo";
       dir = "N64";
+      extensions = [
+        ".n64"
+        ".z64"
+        ".v64"
+        ".zip"
+      ];
       emulators = [
         (ra "Mupen64Plus-Next" "mupen64plus")
         (emu "Mupen64Plus" pkgs.mupen64plus)
@@ -144,30 +165,57 @@ rec {
       label = "GameCube";
       bundle = "nintendo";
       dir = "GameCube";
+      extensions = [
+        ".iso"
+        ".rvz"
+        ".gcz"
+        ".ciso"
+      ];
       emulators = [ (emu "Dolphin" dolphinPkg) ];
     };
     wii = {
       label = "Wii";
       bundle = "nintendo";
       dir = "Wii";
+      extensions = [
+        ".iso"
+        ".rvz"
+        ".wbfs"
+        ".wad"
+      ];
       emulators = [ (emu "Dolphin" dolphinPkg) ];
     };
     wiiu = {
       label = "Wii U";
       bundle = "nintendo";
       dir = "WiiU";
+      extensions = [
+        ".rpx"
+        ".wud"
+        ".wux"
+      ];
       emulators = [ (emu "Cemu" pkgs.cemu) ];
     };
     switch = {
       label = "Switch";
       bundle = "nintendo";
       dir = "Switch";
+      extensions = [
+        ".nsp"
+        ".xci"
+        ".nca"
+      ];
       emulators = [ (emu "Ryujinx" ryubingMii) ];
     };
     gb = {
       label = "Game Boy";
       bundle = "nintendo";
       dir = "GB";
+      extensions = [
+        ".gb"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Gambatte" "gambatte")
         (emu "SameBoy" pkgs.sameboy)
@@ -177,6 +225,11 @@ rec {
       label = "Game Boy Color";
       bundle = "nintendo";
       dir = "GBC";
+      extensions = [
+        ".gbc"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Gambatte" "gambatte")
         (emu "SameBoy" pkgs.sameboy)
@@ -186,6 +239,11 @@ rec {
       label = "Game Boy Advance";
       bundle = "nintendo";
       dir = "GBA";
+      extensions = [
+        ".gba"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "mGBA" "mgba")
         (emu "mGBA" pkgs.mgba)
@@ -195,6 +253,11 @@ rec {
       label = "Nintendo DS";
       bundle = "nintendo";
       dir = "NDS";
+      extensions = [
+        ".nds"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "melonDS" "melonds")
         (ra "DeSmuME" "desmume")
@@ -206,6 +269,11 @@ rec {
       label = "Nintendo 3DS";
       bundle = "nintendo";
       dir = "3DS";
+      extensions = [
+        ".3ds"
+        ".cia"
+        ".cci"
+      ];
       emulators = [ (emu "Azahar" azaharOverlay) ];
     };
 
@@ -214,6 +282,14 @@ rec {
       label = "PlayStation";
       bundle = "sony";
       dir = "PS1";
+      extensions = [
+        ".cue"
+        ".bin"
+        ".img"
+        ".chd"
+        ".pbp"
+        ".zip"
+      ];
       emulators = [
         (ra "SwanStation" "swanstation")
         (emu "DuckStation" pkgs.duckstation)
@@ -224,24 +300,42 @@ rec {
       label = "PlayStation 2";
       bundle = "sony";
       dir = "PS2";
+      extensions = [
+        ".iso"
+        ".chd"
+        ".cso"
+      ];
       emulators = [ (emu "PCSX2" pkgs.pcsx2) ];
     };
     ps3 = {
       label = "PlayStation 3";
       bundle = "sony";
       dir = "PS3";
+      extensions = [
+        ".iso"
+        ".pkg"
+      ];
       emulators = [ (emu "RPCS3" pkgs.rpcs3) ];
     };
     psp = {
       label = "PSP";
       bundle = "sony";
       dir = "PSP";
+      extensions = [
+        ".iso"
+        ".cso"
+        ".chd"
+        ".pbp"
+      ];
       emulators = [ (emu "PPSSPP" pkgs.ppsspp) ];
     };
     vita = {
       label = "PS Vita";
       bundle = "sony";
       dir = "Vita";
+      extensions = [
+        ".vpk"
+      ];
       emulators = [ (emu "Vita3K" pkgs.vita3k) ];
     };
 
@@ -250,6 +344,11 @@ rec {
       label = "Master System";
       bundle = "sega";
       dir = "MasterSystem";
+      extensions = [
+        ".sms"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Genesis Plus GX" "genesis-plus-gx")
         (emu "Mednafen" pkgs.mednafen)
@@ -259,6 +358,13 @@ rec {
       label = "Genesis / Mega Drive";
       bundle = "sega";
       dir = "Genesis";
+      extensions = [
+        ".md"
+        ".gen"
+        ".bin"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Genesis Plus GX" "genesis-plus-gx")
         (emu "BlastEm" pkgs.blastem)
@@ -268,6 +374,11 @@ rec {
       label = "Game Gear";
       bundle = "sega";
       dir = "GameGear";
+      extensions = [
+        ".gg"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Genesis Plus GX" "genesis-plus-gx")
         (emu "Mednafen" pkgs.mednafen)
@@ -277,6 +388,12 @@ rec {
       label = "Saturn";
       bundle = "sega";
       dir = "Saturn";
+      extensions = [
+        ".cue"
+        ".bin"
+        ".chd"
+        ".iso"
+      ];
       emulators = [
         (ra "Beetle Saturn" "beetle-saturn")
         (emu "Mednafen" pkgs.mednafen)
@@ -287,6 +404,11 @@ rec {
       label = "Dreamcast";
       bundle = "sega";
       dir = "Dreamcast";
+      extensions = [
+        ".gdi"
+        ".cdi"
+        ".chd"
+      ];
       emulators = [ (emu "Flycast" pkgs.flycast) ];
     };
 
@@ -295,6 +417,10 @@ rec {
       label = "Arcade (MAME)";
       bundle = "arcade";
       dir = "Arcade";
+      extensions = [
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (emu "MAME" pkgs.mame)
         (ra "MAME" "mame")
@@ -304,6 +430,10 @@ rec {
       label = "Neo Geo";
       bundle = "arcade";
       dir = "NeoGeo";
+      extensions = [
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "FinalBurn Neo" "fbneo")
         (emu "MAME" pkgs.mame)
@@ -315,6 +445,11 @@ rec {
       label = "Atari 2600";
       bundle = "retro";
       dir = "Atari2600";
+      extensions = [
+        ".a26"
+        ".bin"
+        ".zip"
+      ];
       emulators = [
         (ra "Stella" "stella")
         (emu "Stella" pkgs.stella)
@@ -324,12 +459,22 @@ rec {
       label = "Atari 7800";
       bundle = "retro";
       dir = "Atari7800";
+      extensions = [
+        ".a78"
+        ".bin"
+        ".zip"
+      ];
       emulators = [ (emu "ares" pkgs.ares) ];
     };
     tg16 = {
       label = "TurboGrafx-16 / PC Engine";
       bundle = "retro";
       dir = "TurboGrafx16";
+      extensions = [
+        ".pce"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Beetle PCE" "beetle-pce")
         (emu "Mednafen" pkgs.mednafen)
@@ -339,6 +484,11 @@ rec {
       label = "Neo Geo Pocket";
       bundle = "retro";
       dir = "NeoGeoPocket";
+      extensions = [
+        ".ngc"
+        ".ngp"
+        ".zip"
+      ];
       emulators = [
         (emu "Mednafen" pkgs.mednafen)
         (emu "ares" pkgs.ares)
@@ -348,6 +498,11 @@ rec {
       label = "WonderSwan";
       bundle = "retro";
       dir = "WonderSwan";
+      extensions = [
+        ".ws"
+        ".wsc"
+        ".zip"
+      ];
       emulators = [
         (emu "Mednafen" pkgs.mednafen)
         (emu "ares" pkgs.ares)
@@ -357,6 +512,11 @@ rec {
       label = "Virtual Boy";
       bundle = "retro";
       dir = "VirtualBoy";
+      extensions = [
+        ".vb"
+        ".zip"
+        ".7z"
+      ];
       emulators = [
         (ra "Beetle VB" "beetle-vb")
         (emu "Mednafen" pkgs.mednafen)
@@ -368,30 +528,61 @@ rec {
       label = "MSX";
       bundle = "computers";
       dir = "MSX";
+      extensions = [
+        ".rom"
+        ".dsk"
+        ".cas"
+        ".zip"
+      ];
       emulators = [ (emu "openMSX" pkgs.openmsx) ];
     };
     c64 = {
       label = "Commodore 64";
       bundle = "computers";
       dir = "C64";
+      extensions = [
+        ".d64"
+        ".t64"
+        ".crt"
+        ".zip"
+      ];
       emulators = [ (emu "VICE" pkgs.vice) ];
     };
     amiga = {
       label = "Amiga";
       bundle = "computers";
       dir = "Amiga";
+      extensions = [
+        ".adf"
+        ".ipf"
+        ".lha"
+        ".zip"
+      ];
       emulators = [ (emu "amiberry" pkgs.amiberry) ];
     };
     atarist = {
       label = "Atari ST";
       bundle = "computers";
       dir = "AtariST";
+      extensions = [
+        ".st"
+        ".stx"
+        ".msa"
+        ".zip"
+      ];
       emulators = [ (emu "Hatari" pkgs.hatari) ];
     };
     dos = {
       label = "DOS";
       bundle = "computers";
       dir = "DOS";
+      extensions = [
+        ".exe"
+        ".com"
+        ".bat"
+        ".conf"
+        ".zip"
+      ];
       emulators = [
         (emu "DOSBox" pkgs.dosbox)
         (emu "DOSBox Staging" pkgs.dosbox-staging)
@@ -401,6 +592,9 @@ rec {
       label = "ScummVM";
       bundle = "computers";
       dir = "ScummVM";
+      extensions = [
+        ".scummvm"
+      ];
       emulators = [ (emu "ScummVM" pkgs.scummvm) ];
     };
   };
