@@ -199,6 +199,15 @@ in
       ''
       + optionalString cfg.trust ''
         ACTION=="add", SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}="bt-controller-trust.service"
+        # A Wii Remote never reports joystick capability -- and wiimote-pad
+        # clears ID_INPUT_JOYSTICK on its nodes deliberately -- so the line
+        # above never fires for one. It is also the case the Trusted flag
+        # exists for: a remote leaves no link key behind, and an untrusted
+        # device makes bluetoothd ask a pairing agent on every reconnect.
+        # There is no agent at the Big Picture shell, so the link is refused
+        # and the remote falls back to the SYNC button each session. Trusting
+        # it on connect is what lets a plain button press reconnect it.
+        ACTION=="add", SUBSYSTEM=="input", ATTRS{name}=="Nintendo Wii Remote*", TAG+="systemd", ENV{SYSTEMD_WANTS}="bt-controller-trust.service"
       '';
 
     systemd.services.bt-controller-trust = mkIf cfg.trust {
