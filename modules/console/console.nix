@@ -29,6 +29,23 @@ let
       sleep 2
     done
   '';
+  # The full ROM shortcut sync takes minutes on a huge library, and it ran
+  # around every unit stop and start — the steam-input-watchdog's stop/start
+  # left Big Picture down for that long (2026-12-18). When the watchdog is
+  # mid-restart (lua/steam/steam-input-watchdog.lua touches the marker before
+  # stopping and removes it after starting), skip both syncs: the hourly
+  # bigpicture-steam-shortcuts.timer catches shortcuts up. The pre-start call
+  # clears the marker so a leaked one only skips the next stop-post once.
+  shortcutSync = pkgs.writeShellScript "steam-shortcut-sync" ''
+    set -u
+    marker=/tmp/steam-input-watchdog-restarting
+    if [ -e "$marker" ]; then
+      echo "steam-shortcut-sync: watchdog restart in progress; skipping"
+      [ "''${1-}" = "--if-changed" ] && rm -f "$marker"
+      exit 0
+    fi
+    exec /run/current-system/sw/bin/bigpicture-steam-shortcuts "$@"
+  '';
 in
 {
   options.gaming.console = {
@@ -182,7 +199,7 @@ in
         # wakes. Wait for a connected screen first.
         ExecStartPre =
           lib.optional (!onMango) waitForScreen
-          ++ [ "-/run/current-system/sw/bin/bigpicture-steam-shortcuts --if-changed" ]
+          ++ [ "-${shortcutSync} --if-changed" ]
           ++ lib.optional cfg.steamOSMode "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-oobe-done.py}"
           ++
             lib.optional (cfg.steamSettings != { })
@@ -197,7 +214,7 @@ in
         # Quit Steam (and no game is running): back to the profile picker, like leaving a console's game mode
         # (modules/desktop/login/profiles.nix). Always retry the shortcut sync here.
         ExecStopPost = [
-          "-/run/current-system/sw/bin/bigpicture-steam-shortcuts"
+          "-${shortcutSync}"
         ]
         ++ cfg.steamHooks.exitCommands;
       };

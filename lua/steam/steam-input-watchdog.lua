@@ -99,14 +99,21 @@ local function restart()
 	local systemctl = os.getenv("SYSTEMCTL") or "systemctl"
 	local pkill = os.getenv("PKILL") or "pkill"
 	local unit = os.getenv("STEAM_UNIT") or "steam-bigpicture-autostart.service"
+	local marker = os.getenv("WATCHDOG_MARKER") or "/tmp/steam-input-watchdog-restarting"
 	print(os.date("%H:%M:%S steam-input-watchdog: no virtual gamepad, restarting " .. unit) .. "\n")
 	-- Steam respawns itself outside the unit after a crash, so the unit's main pid
 	-- no longer matches the live client and a plain restart reattaches to the dead
 	-- input server. Stop, clear the leftovers, then start.
+	-- The marker makes the unit's stop-post and pre-start shortcut syncs skip
+	-- (console.nix): with a huge ROM library the full sync takes minutes and the
+	-- "restart" left Big Picture down that long. Shortcut catch-up falls to the
+	-- hourly bigpicture-steam-shortcuts.timer.
+	os.execute("touch " .. marker)
 	os.execute(systemctl .. " --user stop " .. unit)
 	os.execute(pkill .. " -x steam; " .. pkill .. " -x steamwebhelper; true")
 	sleep(5)
 	os.execute(systemctl .. " --user start " .. unit)
+	os.execute("rm -f " .. marker)
 end
 
 local dead, last, futile, armedPid, sigAtLastRestart, gaveUp = 0, 0, 0, nil, nil, false
