@@ -20,8 +20,13 @@ local padMark = "Microsoft X-Box 360 pad"
 --              MODE=0000) so it cannot steal player 1 from the real pad.
 --   1b1c:2b07  Corsair K65 PLUS receiver: a keyboard whose spurious joystick
 --              interface is dropped from SDL by clearing ID_INPUT_JOYSTICK.
--- Valve's own 28de devices are Steam-created virtual pads, not real ones.
-local spuriousPads = { ["146b:0d06"] = true, ["1b1c:2b07"] = true }
+--   1209:0003  libvirtualhid Mouse (Absolute): a virtual absolute pointer that
+--              the kernel also gives a js handler. It is always there, so it
+--              made every sleeping real pad look like a broken Steam Input and
+--              restarted Big Picture three times each time (2026-12-20).
+-- Valve's own 28de devices are Steam-created virtual pads, not real ones, and
+-- mice that also carry a js handler (absolute pointers) are never pads.
+local spuriousPads = { ["146b:0d06"] = true, ["1b1c:2b07"] = true, ["1209:0003"] = true }
 local checkSeconds = tonumber(os.getenv("WATCHDOG_CHECK_SECONDS") or "10") or 10
 local deadLimit = tonumber(os.getenv("WATCHDOG_DEAD_CHECKS") or "6") or 6
 local cooldown = tonumber(os.getenv("WATCHDOG_COOLDOWN_SECONDS") or "300") or 300
@@ -51,6 +56,7 @@ local function scanDevices()
 			vendorProduct:sub(1, 4) ~= "28de"
 			and not spuriousPads[vendorProduct]
 			and (" " .. handlers .. " "):find("%sjs%d+%s")
+			and not (" " .. handlers .. " "):find("%smouse%d+%s")
 		then
 			sig = sig .. vendorProduct .. ":" .. name .. ";"
 		end
