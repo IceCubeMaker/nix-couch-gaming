@@ -1,0 +1,11 @@
+{
+  "name": "Time Left",
+  "author": "IceCubeMaker",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["library"],
+    "description": "Sorts Big Picture's Recent Games by the estimated time left to finish each game (nix-couch-gaming).",
+    "image": ""
+  }
+}

@@ -5,7 +5,9 @@
 # SteamGridDB API key the first time). With emulator menu settings it also
 # gets Couch Settings (tools/decky/couch-settings), with gaming.voiceChat the
 # Voice Chat panel (tools/decky/voice-chat), and always a Bluetooth panel
-# (tools/decky/bluetooth). More plugins install from
+# (tools/decky/bluetooth) and Time Left (tools/decky/time-left: the home
+# page's Recent Games row lists started games by estimated time left to
+# finish). More plugins install from
 # Decky's own store in the same menu.
 #
 # Decky talks to Steam's UI through Chromium's remote debugging port
@@ -35,6 +37,7 @@ let
   couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix { };
   voiceChat = pkgs.callPackage ../../tools/decky/voice-chat/package.nix { };
   bluetooth = pkgs.callPackage ../../tools/decky/bluetooth/package.nix { };
+  timeLeft = pkgs.callPackage ../../tools/decky/time-left/package.nix { };
 
   # A plugin as Decky's store serves it: the store names each zip by its sha256.
   storePlugin =
@@ -75,8 +78,11 @@ in
       default =
         lib.optional (config.gaming.emulation.menus != { }) couchSettings
         ++ lib.optional config.gaming.voiceChat.enable voiceChat
-        ++ [ bluetooth ];
-      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings), Voice Chat (with gaming.voiceChat), and Bluetooth";
+        ++ [
+          bluetooth
+          timeLeft
+        ];
+      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings), Voice Chat (with gaming.voiceChat), Bluetooth, and Time Left";
       description = ''
         Plugins built by Nix: packages whose top-level folders are Decky
         plugin folders. Copied in fresh at every start, so they always match

@@ -1,0 +1,823 @@
+import asyncio
+import http.cookiejar
+import json
+import os
+import re
+import struct
+import tempfile
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import decky
+
+
+_HLTB_BASE = "https://howlongtobeat.com"
+_HLTB_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+)
+_RA_BASE = "https://retroachievements.org/API/"
+_CACHE_30_DAYS = 30 * 24 * 60 * 60
+_CACHE_7_DAYS = 7 * 24 * 60 * 60
+_CACHE_6_HOURS = 6 * 60 * 60
+_RETRY_SECONDS = 60 * 60
+
+_RA_CONSOLES = {
+    "NES": 7,
+    "SNES": 3,
+    "Game Boy": 4,
+    "Game Boy Color": 6,
+    "Game Boy Advance": 5,
+    "Nintendo 64": 2,
+    "Nintendo DS": 18,
+    "GameCube": 16,
+    "Wii": 19,
+    "Wii U": 20,
+    "Nintendo 3DS": 62,
+}
+
+
+def _clean_name(name):
+    name = str(name or "")
+    name = re.sub(r"[™®©]", "", name)
+    name = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", name)
+    name = re.sub(r"\s+Demo\s*$", "", name, flags=re.IGNORECASE)
+    return " ".join(name.split())
+
+
+def _normalize_hltb_name(name):
+    value = _clean_name(name).lower()
+    value = re.sub(r"[^a-z0-9 ]", " ", value)
+    return " ".join(value.split())
+
+
+def _normalize_ra_name(name):
+    value = _clean_name(name).lower()
+    value = value.replace(" - ", " ").replace(": ", " ")
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    value = re.sub(r"[^a-z0-9 ]", " ", value)
+    value = " ".join(value.split())
+    if value.startswith("the "):
+        value = value[4:]
+    return value
+
+
+def _case_get(mapping, key):
+    if not isinstance(mapping, dict):
+        return None
+    wanted = key.lower()
+    for candidate, value in mapping.items():
+        if str(candidate).lower() == wanted:
+            return value
+    return None
+
+
+def _tokenize_vdf(text):
+    tokens = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char.isspace():
+            index += 1
+            continue
+        if text.startswith("//", index):
+            newline = text.find("\n", index + 2)
+            index = length if newline < 0 else newline + 1
+            continue
+        if char in "{}":
+            tokens.append(char)
+            index += 1
+            continue
+        if char != '"':
+            index += 1
+            continue
+        index += 1
+        value = []
+        while index < length:
+            char = text[index]
+            index += 1
+            if char == '"':
+                break
+            if char == "\\" and index < length:
+                escaped = text[index]
+                index += 1
+                if escaped in ('"', "\\"):
+                    value.append(escaped)
+                else:
+                    value.extend(("\\", escaped))
+            else:
+                value.append(char)
+        tokens.append("".join(value))
+    return tokens
+
+
+def _parse_text_vdf(tokens, index=0, nested=False):
+    result = {}
+    while index < len(tokens):
+        key = tokens[index]
+        index += 1
+        if key == "}":
+            return result, index
+        if key == "{":
+            continue
+        if index >= len(tokens):
+            break
+        if tokens[index] == "{":
+            value, index = _parse_text_vdf(tokens, index + 1, True)
+        else:
+            value = tokens[index]
+            index += 1
+        result[key] = value
+    return result, index
+
+
+def _read_cstring(data, index):
+    end = data.find(b"\0", index)
+    if end < 0:
+        raise ValueError("unterminated VDF string")
+    return data[index:end].decode("utf-8", "replace"), end + 1
+
+
+def _parse_binary_map(data, index):
+    result = {}
+    length = len(data)
+    while index < length:
+        kind = data[index]
+        index += 1
+        if kind == 0x08:
+            return result, index
+        key, index = _read_cstring(data, index)
+        if kind == 0x00:
+            value, index = _parse_binary_map(data, index)
+        elif kind == 0x01:
+            value, index = _read_cstring(data, index)
+        elif kind == 0x02:
+            if index + 4 > length:
+                raise ValueError("truncated VDF integer")
+            value = struct.unpack_from("<i", data, index)[0]
+            index += 4
+        else:
+            raise ValueError("unsupported VDF field type")
+        result[key] = value
+    raise ValueError("unterminated VDF map")
+
+
+class Plugin:
+    def __init__(self):
+        self.home = os.fspath(decky.DECKY_USER_HOME)
+        self.settings_dir = os.fspath(decky.DECKY_PLUGIN_SETTINGS_DIR)
+        self.hltb_path = os.path.join(self.settings_dir, "hltb.json")
+        self.ra_path = os.path.join(self.settings_dir, "ra.json")
+        self.finished_path = os.path.join(self.settings_dir, "finished.json")
+
+        self.hltb_cache = {}
+        self.ra_cache = {"consoles": {}, "games": {}}
+        self.finished = []
+        self.latest_games = []
+        self.background_task = None
+        self.hltb_retries = {}
+        self.ra_retries = {}
+        self.ra_console_retries = {}
+        self.ra_enabled = False
+        self.ra_key = ""
+        self.ra_username = ""
+        self._credentials_loaded = False
+        self._hltb_token_data = None
+        self._hltb_cookie_jar = http.cookiejar.CookieJar()
+        self._hltb_opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self._hltb_cookie_jar)
+        )
+        self._last_hltb_request = 0.0
+        self._last_ra_request = 0.0
+        self._userdata_cache = None
+        self._localconfig_cache = (None, None, None)
+        self._shortcuts_cache = (None, None, {})
+
+    def _read_json(self, path, default):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                value = json.load(handle)
+            return value if isinstance(value, type(default)) else default
+        except (OSError, ValueError, TypeError):
+            return default
+
+    def _write_json(self, path, value):
+        os.makedirs(self.settings_dir, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=self.settings_dir, delete=False
+            ) as handle:
+                temporary = handle.name
+                json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        finally:
+            if temporary and os.path.exists(temporary):
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+
+    def _load_caches(self):
+        now = time.time()
+        if os.path.exists(self.hltb_path):
+            self.hltb_cache = self._read_json(self.hltb_path, {})
+        else:
+            legacy_path = os.path.join(
+                self.home, ".cache", "bigpicture", "hltb-hours.json"
+            )
+            legacy = self._read_json(legacy_path, {})
+            seeded = {}
+            for key, hours in legacy.items():
+                match = re.fullmatch(r"steam-(\d+)", str(key))
+                if not match:
+                    continue
+                try:
+                    value = float(hours)
+                except (TypeError, ValueError):
+                    continue
+                seeded[match.group(1)] = {
+                    "hours": 0.0 if value == -1 else round(value, 1),
+                    "name": "",
+                    "checked": now,
+                }
+            self.hltb_cache = seeded
+            if seeded:
+                self._write_json(self.hltb_path, seeded)
+
+        ra_default = {"consoles": {}, "games": {}}
+        loaded_ra = self._read_json(self.ra_path, ra_default)
+        loaded_ra.setdefault("consoles", {})
+        loaded_ra.setdefault("games", {})
+        self.ra_cache = loaded_ra
+        loaded_finished = self._read_json(self.finished_path, [])
+        self.finished = sorted(
+            {
+                int(appid)
+                for appid in loaded_finished
+                if isinstance(appid, (int, str)) and str(appid).lstrip("-").isdigit()
+            }
+        )
+
+    def _save_hltb(self):
+        self._write_json(self.hltb_path, self.hltb_cache)
+
+    def _save_ra(self):
+        self._write_json(self.ra_path, self.ra_cache)
+
+    def _load_ra_credentials(self):
+        if self._credentials_loaded:
+            return
+        self._credentials_loaded = True
+        config_dir = os.path.join(self.home, ".config")
+        try:
+            with open(
+                os.path.join(config_dir, "retroachievements", "web-api-key"),
+                "r",
+                encoding="utf-8",
+            ) as handle:
+                self.ra_key = handle.read().strip()
+        except OSError:
+            self.ra_key = ""
+
+        username = ""
+        try:
+            with open(
+                os.path.join(config_dir, "retroachievements", "username"),
+                "r",
+                encoding="utf-8",
+            ) as handle:
+                username = handle.read().strip()
+        except OSError:
+            pass
+        if not username:
+            cfg_path = os.path.join(config_dir, "retroarch", "retroarch.cfg")
+            try:
+                with open(cfg_path, "r", encoding="utf-8", errors="replace") as handle:
+                    for line in handle:
+                        match = re.match(r'\s*cheevos_username\s*=\s*"([^"]*)"', line)
+                        if match and match.group(1).strip():
+                            username = match.group(1).strip()
+                            break
+            except OSError:
+                pass
+        self.ra_username = username
+        self.ra_enabled = bool(self.ra_key and self.ra_username)
+
+    def _find_userdata(self):
+        base = os.path.join(self.home, ".local", "share", "Steam", "userdata")
+        newest_path = None
+        newest_mtime = -1
+        try:
+            entries = os.scandir(base)
+        except OSError:
+            self._userdata_cache = None
+            return None
+        with entries:
+            for entry in entries:
+                candidate = os.path.join(entry.path, "config", "localconfig.vdf")
+                try:
+                    mtime = os.stat(candidate).st_mtime_ns
+                except OSError:
+                    continue
+                if mtime > newest_mtime:
+                    newest_path = entry.path
+                    newest_mtime = mtime
+        self._userdata_cache = newest_path
+        return newest_path
+
+    def _get_playtime(self, appid):
+        userdata = self._find_userdata()
+        if not userdata:
+            return None
+        path = os.path.join(userdata, "config", "localconfig.vdf")
+        try:
+            mtime = os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+        cached_path, cached_mtime, parsed = self._localconfig_cache
+        if cached_path != path or cached_mtime != mtime:
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    parsed, _ = _parse_text_vdf(_tokenize_vdf(handle.read()))
+            except (OSError, ValueError):
+                return None
+            self._localconfig_cache = (path, mtime, parsed)
+
+        section = _case_get(parsed, "UserLocalConfigStore")
+        for key in ("Software", "Valve", "Steam", "apps"):
+            section = _case_get(section, key)
+        if not isinstance(section, dict):
+            return None
+        numeric_appid = int(appid)
+        signed_appid = (
+            numeric_appid - 2**32 if numeric_appid >= 2**31 else numeric_appid
+        )
+        app = _case_get(section, str(signed_appid))
+        value = _case_get(app, "Playtime")
+        try:
+            return int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def _get_rom_shortcuts(self):
+        userdata = self._find_userdata()
+        if not userdata:
+            return {}
+        path = os.path.join(userdata, "config", "shortcuts.vdf")
+        try:
+            mtime = os.stat(path).st_mtime_ns
+        except OSError:
+            return {}
+        cached_path, cached_mtime, cached = self._shortcuts_cache
+        if cached_path == path and cached_mtime == mtime:
+            return cached
+        roms = {}
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read()
+            if not data or data[0] != 0x00:
+                raise ValueError("invalid shortcuts VDF root")
+            root_name, offset = _read_cstring(data, 1)
+            if root_name.lower() != "shortcuts":
+                raise ValueError("missing shortcuts VDF root")
+            root, _ = _parse_binary_map(data, offset)
+            for shortcut in root.values():
+                if not isinstance(shortcut, dict):
+                    continue
+                try:
+                    numeric_id = int(shortcut.get("appid")) & 0xFFFFFFFF
+                except (TypeError, ValueError):
+                    continue
+                tags = shortcut.get("tags", {})
+                if not isinstance(tags, dict) or tags.get("0") != "bigpicture-rom":
+                    continue
+                roms[numeric_id] = {
+                    "name": str(shortcut.get("AppName", "")),
+                    "platform": str(tags.get("1", "")),
+                }
+        except (OSError, ValueError, struct.error):
+            roms = {}
+        self._shortcuts_cache = (path, mtime, roms)
+        return roms
+
+    def _hltb_cached(self, appid, now=None):
+        record = self.hltb_cache.get(str(appid))
+        if not isinstance(record, dict):
+            return False
+        checked = record.get("checked", 0)
+        try:
+            checked = float(checked)
+        except (TypeError, ValueError):
+            return False
+        return (time.time() if now is None else now) - checked < _CACHE_30_DAYS
+
+    def _ra_progress_cached(self, appid, now=None):
+        record = self.ra_cache.get("games", {}).get(str(appid))
+        if not isinstance(record, dict):
+            return False
+        try:
+            fetched = float(record.get("fetched", 0))
+        except (TypeError, ValueError):
+            return False
+        return (time.time() if now is None else now) - fetched < _CACHE_6_HOURS
+
+    def _pending_count(self, games, now):
+        pending = {
+            int(game["appid"])
+            for game in games
+            if not self._hltb_cached(game["appid"], now)
+        }
+        if self.ra_enabled:
+            roms = self._get_rom_shortcuts()
+            for game in games:
+                rom = roms.get(int(game["appid"]))
+                if rom and _RA_CONSOLES.get(rom["platform"]):
+                    if not self._ra_progress_cached(game["appid"], now):
+                        pending.add(int(game["appid"]))
+        return len(pending)
+
+    async def get_estimates(self, games: list) -> dict:
+        self._load_ra_credentials()
+        self.latest_games = [
+            {
+                "appid": int(game["appid"]),
+                "name": str(game.get("name", "")),
+                "shortcut": bool(game.get("shortcut", False)),
+            }
+            for game in games
+        ]
+        roms = self._get_rom_shortcuts()
+        results = {}
+        for game in self.latest_games:
+            appid = game["appid"]
+            hltb_record = self.hltb_cache.get(str(appid))
+            hltb_value = (
+                float(hltb_record["hours"])
+                if self._hltb_cached(appid) and isinstance(hltb_record, dict)
+                else None
+            )
+            ra_value = None
+            rom = roms.get(appid)
+            if (
+                self.ra_enabled
+                and rom
+                and _RA_CONSOLES.get(rom["platform"])
+                and self._ra_progress_cached(appid)
+            ):
+                record = self.ra_cache["games"].get(str(appid), {})
+                if int(record.get("game", 0) or 0) > 0:
+                    ra_value = {
+                        "earned": int(record.get("earned", 0)),
+                        "total": int(record.get("total", 0)),
+                    }
+            results[str(appid)] = {
+                "hltb": hltb_value,
+                "playtime": self._get_playtime(appid) if game["shortcut"] else None,
+                "ra": ra_value,
+            }
+
+        if self.background_task is None or self.background_task.done():
+            self.background_task = asyncio.create_task(self._work_queue())
+        return {
+            "games": results,
+            "pending": self._pending_count(self.latest_games, time.time()),
+            "ra_enabled": self.ra_enabled,
+            "finished": list(self.finished),
+        }
+
+    async def set_finished(self, appid: int, finished: bool) -> list:
+        value = int(appid)
+        current = set(self.finished)
+        if finished:
+            current.add(value)
+        else:
+            current.discard(value)
+        self.finished = sorted(current)
+        self._write_json(self.finished_path, self.finished)
+        return list(self.finished)
+
+    async def _main(self):
+        self._load_caches()
+        self._load_ra_credentials()
+        decky.logger.info("Time Left loaded")
+
+    async def _unload(self):
+        task = self.background_task
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self.background_task = None
+
+    def _next_hltb_game(self, now):
+        for game in self.latest_games:
+            appid = game["appid"]
+            if self._hltb_cached(appid, now):
+                continue
+            if self.hltb_retries.get(appid, 0) > now:
+                continue
+            return game
+        return None
+
+    def _ra_jobs(self, now):
+        if not self.ra_enabled:
+            return []
+        roms = self._get_rom_shortcuts()
+        jobs = []
+        for game in self.latest_games:
+            appid = game["appid"]
+            rom = roms.get(appid)
+            console = _RA_CONSOLES.get(rom["platform"]) if rom else None
+            if (
+                console
+                and not self._ra_progress_cached(appid, now)
+                and self.ra_retries.get(appid, 0) <= now
+            ):
+                jobs.append((game, rom, console))
+        return jobs
+
+    async def _work_queue(self):
+        try:
+            while True:
+                game = self._next_hltb_game(time.time())
+                if game:
+                    appid = game["appid"]
+                    await self._wait_hltb_gap()
+                    try:
+                        result = await asyncio.to_thread(
+                            self._lookup_hltb, game["name"]
+                        )
+                    except Exception:
+                        self.hltb_retries[appid] = time.time() + _RETRY_SECONDS
+                    else:
+                        hours, matched_name = result
+                        self.hltb_cache[str(appid)] = {
+                            "hours": hours,
+                            "name": matched_name,
+                            "checked": time.time(),
+                        }
+                        self._save_hltb()
+                        decky.logger.info("hltb %s -> %s", game["name"], hours)
+                    continue
+
+                jobs = self._ra_jobs(time.time())
+                if not jobs:
+                    return
+                game, rom, console = jobs[0]
+                # If the frontend added a new game during the RA phase, HLTB
+                # lookups retain priority over further RA requests.
+                if self._next_hltb_game(time.time()):
+                    continue
+                try:
+                    await self._lookup_ra(game, rom, console)
+                except Exception:
+                    self.ra_retries[game["appid"]] = time.time() + _RETRY_SECONDS
+        finally:
+            if self.background_task is asyncio.current_task():
+                self.background_task = None
+
+    async def _wait_hltb_gap(self):
+        delay = 1.5 - (time.monotonic() - self._last_hltb_request)
+        if delay > 0:
+            await asyncio.sleep(delay)
+        self._last_hltb_request = time.monotonic()
+
+    async def _wait_ra_gap(self):
+        delay = 1.0 - (time.monotonic() - self._last_ra_request)
+        if delay > 0:
+            await asyncio.sleep(delay)
+        self._last_ra_request = time.monotonic()
+
+    def _hltb_request(self, url, data=None, headers=None):
+        request_headers = {
+            "User-Agent": _HLTB_USER_AGENT,
+            "Referer": _HLTB_BASE + "/",
+            "Origin": _HLTB_BASE,
+        }
+        request_headers.update(headers or {})
+        request = urllib.request.Request(
+            url,
+            data=data,
+            method="POST" if data is not None else "GET",
+            headers=request_headers,
+        )
+        with self._hltb_opener.open(request, timeout=15) as response:
+            return response.read().decode("utf-8")
+
+    def _refresh_hltb_token(self):
+        url = "%s/api/search/site/init?t=%d" % (
+            _HLTB_BASE,
+            int(time.time() * 1000),
+        )
+        payload = json.loads(self._hltb_request(url))
+        if not payload.get("token"):
+            raise ValueError("HLTB did not return a token")
+        self._hltb_token_data = payload
+        return payload
+
+    def _lookup_hltb(self, query):
+        cleaned = _clean_name(query)
+        if self._hltb_token_data is None:
+            self._refresh_hltb_token()
+        body = {
+            "searchType": "games",
+            "searchTerms": cleaned.split(),
+            "searchPage": 1,
+            "size": 5,
+            "searchOptions": {
+                "games": {
+                    "userId": 0,
+                    "platform": "",
+                    "sortCategory": "popular",
+                    "rangeCategory": "main",
+                    "rangeTime": {"min": None, "max": None},
+                    "gameplay": {
+                        "perspective": "",
+                        "flow": "",
+                        "genre": "",
+                        "difficulty": "",
+                    },
+                    "rangeYear": {"max": "", "min": ""},
+                    "modifier": "",
+                },
+                "users": {"sortCategory": "postcount"},
+                "lists": {"sortCategory": "follows"},
+                "filter": "",
+                "sort": 0,
+                "randomizer": 0,
+            },
+            "useCache": True,
+        }
+        token_data = self._hltb_token_data
+        if token_data.get("hpKey"):
+            body[token_data["hpKey"]] = token_data.get("hpVal", "")
+        request_headers = {
+            "Content-Type": "application/json",
+            "x-auth-token": token_data["token"],
+        }
+        url = _HLTB_BASE + "/api/search/site"
+        try:
+            response_text = self._hltb_request(
+                url, json.dumps(body).encode("utf-8"), request_headers
+            )
+        except urllib.error.HTTPError as error:
+            if error.code != 403:
+                raise
+            old_hp_key = token_data.get("hpKey")
+            token_data = self._refresh_hltb_token()
+            if old_hp_key:
+                body.pop(old_hp_key, None)
+            if token_data.get("hpKey"):
+                body[token_data["hpKey"]] = token_data.get("hpVal", "")
+            request_headers["x-auth-token"] = token_data["token"]
+            response_text = self._hltb_request(
+                url, json.dumps(body).encode("utf-8"), request_headers
+            )
+
+        data = json.loads(response_text).get("data") or []
+        if not data:
+            return 0.0, ""
+        normalized_query = _normalize_hltb_name(cleaned)
+        match = next(
+            (
+                item
+                for item in data
+                if _normalize_hltb_name(item.get("game_name", "")) == normalized_query
+            ),
+            data[0],
+        )
+        try:
+            hours = round(float(match.get("comp_main", 0) or 0) / 3600, 1)
+        except (TypeError, ValueError):
+            hours = 0.0
+        if hours == 0.0:
+            return 0.0, str(match.get("game_name", "") or "")
+        return hours, str(match.get("game_name", "") or "")
+
+    def _ra_request(self, endpoint, params):
+        query = urllib.parse.urlencode(params)
+        request = urllib.request.Request(
+            _RA_BASE + endpoint + "?" + query,
+            headers={"User-Agent": "Decky-Time-Left/1.0"},
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    async def _ra_get_console_games(self, console):
+        key = str(console)
+        record = self.ra_cache["consoles"].get(key)
+        now = time.time()
+        if (
+            isinstance(record, dict)
+            and now - float(record.get("fetched", 0)) < _CACHE_7_DAYS
+        ):
+            return record.get("games", [])
+        await self._wait_ra_gap()
+        games = await asyncio.to_thread(
+            self._ra_request,
+            "API_GetGameList.php",
+            {"y": self.ra_key, "i": console, "f": 1},
+        )
+        if not isinstance(games, list):
+            raise ValueError("invalid RetroAchievements game list")
+        self.ra_cache["consoles"][key] = {
+            "fetched": time.time(),
+            "games": games,
+        }
+        self._save_ra()
+        self.ra_console_retries.pop(console, None)
+        return games
+
+    async def _lookup_ra(self, game, rom, console):
+        appid = game["appid"]
+        record = self.ra_cache["games"].get(str(appid), {})
+        now = time.time()
+        game_id = int(record.get("game", 0) or 0)
+        if not game_id:
+            retry_at = self.ra_console_retries.get(console, 0)
+            if retry_at > now:
+                raise RuntimeError("RetroAchievements console retry delayed")
+            try:
+                titles = await self._ra_get_console_games(console)
+            except Exception:
+                self.ra_console_retries[console] = time.time() + _RETRY_SECONDS
+                raise
+            wanted = _normalize_ra_name(rom["name"])
+            matched = next(
+                (
+                    item
+                    for item in titles
+                    if _normalize_ra_name(item.get("Title", "")) == wanted
+                ),
+                None,
+            )
+            if matched is None:
+                self.ra_cache["games"][str(appid)] = {
+                    "game": 0,
+                    "earned": 0,
+                    "total": 0,
+                    "fetched": time.time(),
+                }
+                self._save_ra()
+                return
+            try:
+                game_id = int(matched["ID"])
+            except (KeyError, TypeError, ValueError):
+                self.ra_cache["games"][str(appid)] = {
+                    "game": 0,
+                    "earned": 0,
+                    "total": 0,
+                    "fetched": time.time(),
+                }
+                self._save_ra()
+                return
+
+        await self._wait_ra_gap()
+        progress = await asyncio.to_thread(
+            self._ra_request,
+            "API_GetGameInfoAndUserProgress.php",
+            {
+                "y": self.ra_key,
+                "u": self.ra_username,
+                "g": game_id,
+            },
+        )
+        achievements = progress.get("Achievements", {})
+        if not isinstance(achievements, dict):
+            achievements = {}
+        all_achievements = list(achievements.values())
+        counted = [
+            achievement
+            for achievement in all_achievements
+            if isinstance(achievement, dict)
+            and achievement.get("type") in ("progression", "win_condition")
+        ]
+        if not counted:
+            counted = [
+                achievement
+                for achievement in all_achievements
+                if isinstance(achievement, dict)
+            ]
+        earned = sum(
+            1
+            for achievement in counted
+            if achievement.get("DateEarned") or achievement.get("DateEarnedHardcore")
+        )
+        self.ra_cache["games"][str(appid)] = {
+            "game": game_id,
+            "earned": earned,
+            "total": len(counted),
+            "fetched": time.time(),
+        }
+        self._save_ra()
+        self.ra_retries.pop(appid, None)

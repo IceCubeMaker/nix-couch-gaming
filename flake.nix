@@ -48,6 +48,10 @@
         nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky/voice-chat/package.nix
           { };
 
+      packages.x86_64-linux.decky-time-left =
+        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky/time-left/package.nix
+          { };
+
       # `nix flake check` evaluates the example console.
       nixosConfigurations.example = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
