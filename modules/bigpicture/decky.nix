@@ -61,15 +61,16 @@ in
       default = [
         (storePlugin {
           name = "SteamGridDB";
-          version = "1.8.1";
-          sha256 = "e84f5b1f111af8862b06218479491fbf61036e1bfd9f16f93f9901e9b9ebc5e0";
+          # 1.8.1 fails to load with Decky 4 on Steam's Dec 2026 UI.
+          version = "1.9.0";
+          sha256 = "47f97308170fd28a0709875823b5c6ceade1ee6bbc4afb7b5d8cd2e9ed0c3dc1";
         })
       ];
       defaultText = lib.literalMD "the SteamGridDB plugin";
       description = ''
         Plugin zips (Decky store format) installed at start when that plugin
-        is missing. Plugins installed or updated from Decky's store in Big
-        Picture are left alone.
+        is missing or older. A newer version installed from Decky's store in
+        Big Picture is left alone.
       '';
     };
 
@@ -111,7 +112,14 @@ in
         mkdir -p ${stateDir}/plugins
         for zip in ${lib.escapeShellArgs cfg.plugins}; do
           top=$(unzip -Z1 "$zip" | head -1 | cut -d/ -f1)
-          [ -e "${stateDir}/plugins/$top" ] || unzip -q "$zip" -d ${stateDir}/plugins
+          # Missing or older than this zip: (re)install. A newer version from
+          # Decky's store stays.
+          have=$(jq -r '.version // ""' "${stateDir}/plugins/$top/package.json" 2>/dev/null || true)
+          want=$(unzip -p "$zip" "$top/package.json" | jq -r '.version // ""')
+          if [ -z "$have" ] || [ "$(printf '%s\n%s\n' "$have" "$want" | sort -V | tail -1)" != "$have" ]; then
+            rm -rf "${stateDir}/plugins/$top"
+            unzip -q "$zip" -d ${stateDir}/plugins
+          fi
         done
         for pkg in ${lib.escapeShellArgs cfg.builtPlugins}; do
           for dir in "$pkg"/*/; do
