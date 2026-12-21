@@ -1310,6 +1310,9 @@ function hookSteam() {
     console.error("Time Left: could not hook Steam's jsx()", e);
   }
 }
+// Hook at module load too (idempotent): Decky may call the plugin's init
+// after Steam has already begun rendering its home page.
+hookSteam();
 
 // --- Quick Access panel ---------------------------------------------------
 
@@ -1422,7 +1425,9 @@ function Content() {
 
 export default definePlugin(() => {
   shared.patch = patch;
-  const rehook = setInterval(hookSteam, 2000);
+  // Check often: Steam can render its home row before SP_JSX exists, and a
+  // 2s poll left a visible window with the default menu on every start.
+  const rehook = setInterval(hookSteam, 100);
   const focusPoll = setInterval(followFocus, 120);
   hookSteam();
   followFocus();
