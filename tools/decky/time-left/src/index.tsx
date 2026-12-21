@@ -331,6 +331,24 @@ function showShortcutPlaytime() {
   }
 }
 
+// Steam fills its app list for a while after it starts, and a ranking built
+// from a partial list can be empty even though games are left. Committing it
+// would drop the home row, the added rows and the details panel until a
+// later refresh brings them back — the next refresh can be five minutes
+// away, and the one render that shows the change is whatever the user does
+// (moving the selection), so right after Steam starts the menu seems to
+// vanish for a moment and come back later. A new ranking is held back until
+// the list looks filled in: every game of the last ranking is in it, or it
+// stopped growing since the previous refresh.
+let lastApps = -1;
+let heldBack = false;
+function listFilled(): boolean {
+  const count = appStore.allApps.length;
+  const grew = count !== lastApps;
+  lastApps = count;
+  return !grew || [...state.ranked, ...state.endless].every((r) => appStore.GetAppOverviewByAppID(r.appid));
+}
+
 // false while Steam hasn't filled its app list yet
 async function refresh(): Promise<boolean> {
   if (appStore.allApps.length === 0) return false;
@@ -352,6 +370,8 @@ async function refresh(): Promise<boolean> {
     state.estimates = await getEstimates(playedGames().map(ask));
   showShortcutPlaytime();
   const { story, endless } = rank();
+  heldBack = !listFilled();
+  if (heldBack) return true; // keep the last ranking until the list settles
   state.ranked = story;
   state.endless = endless;
   if (story.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(story));
@@ -1317,9 +1337,9 @@ export default definePlugin(() => {
     } catch (e) {
       console.error("Time Left: refresh failed", e);
     }
-    // soon while Steam is starting, quick while lookups run, then pick up
-    // new playtime now and then
-    timer = setTimeout(loop, !ready ? 3_000 : (state.estimates?.pending ?? 1) > 0 ? 20_000 : 300_000);
+    // soon while Steam is starting or the app list is still filling, quick
+    // while lookups run, then pick up new playtime now and then
+    timer = setTimeout(loop, !ready ? 3_000 : heldBack ? 5_000 : (state.estimates?.pending ?? 1) > 0 ? 20_000 : 300_000);
   };
   loop();
   return {
