@@ -21,7 +21,7 @@ import {
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FaHourglassHalf } from "react-icons/fa";
 
 interface Estimate {
@@ -84,17 +84,49 @@ async function recentUnlocks(appid: number): Promise<Unlock[]> {
       .filter((x: any) => x.bAchieved && x.rtUnlocked)
       .map((x: any) => ({ icon: x.strImage, name: x.strName, who, when: x.rtUnlocked }));
   const byTime = (x: Unlock, y: Unlock) => y.when - x.when;
-  const mine = achieved(await apps?.GetMyAchievementsForApp(String(appid)).catch(() => null), "You").sort(byTime);
-  const friendIds: string[] = (await apps?.GetFriendsWhoPlay(appid).catch(() => [])) ?? [];
+  const [myResult, friendIds] = await Promise.all([
+    apps?.GetMyAchievementsForApp(String(appid)).catch(() => null),
+    apps?.GetFriendsWhoPlay(appid).catch(() => []) as Promise<string[]>,
+  ]);
+  const mine = achieved(myResult, "You").sort(byTime);
   const big = (globalThis as any).BigInt;
-  const friends: Unlock[] = [];
-  for (const sid of friendIds.slice(0, 10)) {
-    const account = Number(big(sid) - big("76561197960265728"));
-    const f = (window as any).friendStore?.allFriends?.find((x: any) => x.m_unAccountID === account);
-    const who = f?.m_strNickname || f?.m_persona?.m_strPlayerName || "A friend";
-    friends.push(...achieved(await apps.GetFriendAchievementsForApp(String(appid), sid).catch(() => null), who));
-  }
+  // all friends at once: one after another took a second or more
+  const perFriend = await Promise.all(
+    (friendIds ?? []).slice(0, 10).map(async (sid) => {
+      const account = Number(big(sid) - big("76561197960265728"));
+      const f = (window as any).friendStore?.allFriends?.find((x: any) => x.m_unAccountID === account);
+      const who = f?.m_strNickname || f?.m_persona?.m_strPlayerName || "A friend";
+      return achieved(await apps.GetFriendAchievementsForApp(String(appid), sid).catch(() => null), who);
+    }),
+  );
+  const friends = perFriend.flat();
   return [...mine.slice(0, 3), ...friends.sort(byTime).slice(0, 3)];
+}
+
+// Details of the games next to the focused one, loaded ahead so moving along
+// a row doesn't make the panel's text and pictures pop in late.
+function neighbours(appid: number): number[] {
+  const rows = [mainRowIds, ...(extraRows?.rows.map((r) => r.games) ?? [])];
+  const row = rows.find((ids) => ids.includes(appid)) ?? [];
+  const i = row.indexOf(appid);
+  return [row[i + 1], row[i - 1], row[i + 2]].filter((id): id is number => typeof id === "number" && id > 0);
+}
+
+async function loadUnlocks(appid: number): Promise<Unlock[]> {
+  const hit = unlockCache.get(appid);
+  if (hit) return hit;
+  const list = await recentUnlocks(appid).catch(() => []);
+  unlockCache.set(appid, list);
+  return list;
+}
+
+async function loadDetails(appid: number): Promise<StoreDetails> {
+  const hit = detailsCache.get(appid);
+  if (hit) return hit;
+  const name = appStore.GetAppOverviewByAppID(appid)?.display_name ?? "";
+  const details = await getDetails(appid, name).catch(() => ({}));
+  detailsCache.set(appid, details);
+  return details;
 }
 
 function ago(when: number): string {
@@ -372,7 +404,8 @@ function rowGames(games: number[]): number[] {
       .map((r) => r.appid)
       .filter((id) => id !== keep[0]);
     // the details panel starts with the row's first game
-    if (focused === undefined) focused = (shared as any).focused = keep[0] || ids[0];
+    if (focus.appid === undefined) focus.appid = keep[0] || ids[0];
+    mainRowIds = ids;
     return [...keep, ...ids].slice(0, ROW_SIZE);
   });
 }
@@ -426,18 +459,22 @@ const extraRowTitle = (games: any) => extraRows?.rows.find((row) => row.games ==
 // it. The rows fill the bottom half and scroll under the panel.
 
 const DETAILS_HEIGHT = "46vh";
-// kept across plugin reloads, like the jsx() wrapper
-let focused: number | undefined = (shared as any).focused;
-const focusListeners = new Set<() => void>();
+// The focused game and who listens for it: shared on window, so a plugin
+// copy Decky reloaded and Steam's still-mounted rows of the last one agree.
+const focus: { appid?: number; listeners: Set<() => void> } = ((shared as any).focus ??= {
+  appid: undefined,
+  listeners: new Set(),
+});
+let mainRowIds: number[] = [];
 const detailsCache = new Map<number, StoreDetails>();
 const unlockCache = new Map<number, Unlock[]>();
 
 // The focused row's block is scrolled to just below the panel (Steam only
 // scrolls once a tile is entirely off screen, and not past the panel).
 function focusGame(appid: number, row: string) {
-  if (typeof appid === "number" && appid > 0 && appid !== focused) {
-    focused = (shared as any).focused = appid;
-    focusListeners.forEach((f) => f());
+  if (typeof appid === "number" && appid > 0 && appid !== focus.appid) {
+    focus.appid = appid;
+    focus.listeners.forEach((f) => f());
   }
   requestAnimationFrame(() => {
     const doc = (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document;
@@ -634,6 +671,10 @@ const DRIFT_CSS = `@keyframes timeLeftDrift {
   0% { transform: translate(0, 0) scale(1); }
   50% { transform: translate(-4%, 3%) scale(1.08); }
   100% { transform: translate(3%, -2%) scale(1.04); }
+}
+@keyframes timeLeftFade {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }`;
 
 function AmbientLayers() {
@@ -641,13 +682,13 @@ function AmbientLayers() {
   useEffect(() => {
     let n = 0;
     const show = () => {
-      const src = focused ? artFor(focused) : undefined;
+      const src = focus.appid ? artFor(focus.appid) : undefined;
       if (src) setLayers((old) => (old[old.length - 1]?.src === src ? old : [...old.slice(-1), { src, key: ++n }]));
     };
     show();
-    focusListeners.add(show);
+    focus.listeners.add(show);
     return () => {
-      focusListeners.delete(show);
+      focus.listeners.delete(show);
     };
   }, []);
   return (
@@ -701,18 +742,97 @@ function AmbientLayers() {
   );
 }
 
+// Steam starts the page's content below its top bar (54 px at 1080p-ish
+// scale). The background and the panel are pulled up by that much so they
+// reach the top edge instead of leaving Steam's dark page background there.
+let topOffset: number | undefined;
+function useTopOffset(ref: { current: HTMLElement | null }) {
+  const [offset, setOffset] = useState(topOffset ?? 0);
+  useLayoutEffect(() => {
+    if (topOffset !== undefined || !ref.current) return;
+    const el = ref.current;
+    const view = el.ownerDocument.defaultView!;
+    let box = el.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(view.getComputedStyle(box).overflowY)))
+      box = box.parentElement;
+    if (!box) return;
+    const natural = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    if (natural > 0 && natural < 200) {
+      topOffset = natural;
+      setOffset(natural);
+    }
+  }, []);
+  return offset;
+}
+
 // Page background, in place of Steam's background art: pinned to the screen
 // (sticky, taking no space) behind the rows.
 function Ambient() {
+  const ref = useRef<HTMLDivElement>(null);
+  const offset = useTopOffset(ref);
   return (
-    <div style={{ position: "sticky", top: 0, height: "100vh", marginBottom: "-100vh", zIndex: 0, pointerEvents: "none" }}>
+    <div
+      ref={ref}
+      style={{
+        position: "sticky",
+        top: 0,
+        height: "100vh",
+        marginTop: -offset,
+        marginBottom: `calc(-100vh + ${offset}px)`,
+        zIndex: 0,
+        pointerEvents: "none",
+      }}
+    >
       <AmbientLayers />
     </div>
   );
 }
 
+// The panel's picture: the game's screenshots one after another, crossfading.
+const SLIDE_SECONDS = 6;
+function Slideshow({ pictures, compact }: { pictures: string[]; compact: boolean }) {
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    setIndex(0);
+    if (pictures.length < 2) return;
+    const timer = setInterval(() => setIndex((i) => (i + 1) % pictures.length), SLIDE_SECONDS * 1000);
+    return () => clearInterval(timer);
+  }, [pictures.join("|")]);
+  return (
+    <div
+      style={{
+        position: "relative",
+        width: compact ? "30vw" : "38vw",
+        maxHeight: "100%",
+        aspectRatio: "16 / 9",
+        flexShrink: 0,
+        borderRadius: 10,
+        overflow: "hidden",
+        boxShadow: "0 12px 40px rgba(0,0,0,0.55)",
+        background: "rgba(0,0,0,0.3)",
+      }}
+    >
+      {pictures.map((src, i) => (
+        <img
+          key={src}
+          src={src}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            opacity: i === index ? 1 : 0,
+            transition: "opacity 0.8s",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 function Details() {
-  const [appid, setAppid] = useState(focused);
+  const [appid, setAppid] = useState(focus.appid);
   const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
   const [noLogo, setNoLogo] = useState<Record<number, boolean>>({});
   const [unlocks, setUnlocks] = useState<Unlock[]>([]);
@@ -721,20 +841,20 @@ function Details() {
     if (!appid || unlockCache.has(appid)) return;
     let gone = false;
     const timer = setTimeout(async () => {
-      const list = await recentUnlocks(appid).catch(() => []);
-      unlockCache.set(appid, list);
+      const list = await loadUnlocks(appid);
       if (!gone) setUnlocks(list);
-    }, 500);
+      for (const id of neighbours(appid)) await loadUnlocks(id);
+    }, 120);
     return () => {
       gone = true;
       clearTimeout(timer);
     };
   }, [appid]);
   useEffect(() => {
-    const f = () => setAppid(focused);
-    focusListeners.add(f);
+    const f = () => setAppid(focus.appid);
+    focus.listeners.add(f);
     return () => {
-      focusListeners.delete(f);
+      focus.listeners.delete(f);
     };
   }, []);
   useEffect(() => {
@@ -743,11 +863,10 @@ function Details() {
     let gone = false;
     // wait a moment: scrolling through a row shouldn't fetch every game
     const timer = setTimeout(async () => {
-      const name = appStore.GetAppOverviewByAppID(appid)?.display_name ?? "";
-      const details = await getDetails(appid, name).catch(() => ({}));
-      detailsCache.set(appid, details);
+      const details = await loadDetails(appid);
       if (!gone) setInfo(details);
-    }, 300);
+      for (const id of neighbours(appid)) await loadDetails(id);
+    }, 250);
     return () => {
       gone = true;
       clearTimeout(timer);
@@ -756,14 +875,18 @@ function Details() {
   const a = appid ? appStore.GetAppOverviewByAppID(appid) : undefined;
   const r = appid ? state.ranked.find((x) => x.appid === appid) : undefined;
   const extra = [info?.genres?.join(", "), info?.developer, info?.released].filter(Boolean).join("  ·  ");
-  const picture = info?.screenshots?.[0] || (appid ? heroFor(appid) : undefined);
+  const pictures = info?.screenshots?.length ? info.screenshots : appid && heroFor(appid) ? [heroFor(appid)!] : [];
   const pills = appid ? statsLine(appid).filter((p) => !p.startsWith("About ")) : [];
+  const ref = useRef<HTMLDivElement>(null);
+  const offset = useTopOffset(ref);
   return (
     <div
+      ref={ref}
       data-time-left-details=""
       style={{
         position: "sticky",
         top: 0,
+        marginTop: -offset,
         zIndex: 5,
         height: DETAILS_HEIGHT,
         boxSizing: "border-box",
@@ -776,9 +899,22 @@ function Details() {
       }}
     >
       <AmbientLayers />
+      {/* Steam's top bar lays a 50% black strip over the page once it
+          scrolls; on this page a soft fade keeps its icons readable instead.
+          (Steam's class name; only while the panel is shown.) */}
+      <style>{`.fWRX0yh9hj0-::before { background: linear-gradient(to bottom, rgba(0,0,0,0.35), rgba(0,0,0,0)) !important; }`}</style>
       {a && (
         <>
-          <div style={{ position: "relative", flex: 1, minWidth: 0, textShadow: "0 2px 12px rgba(0,0,0,0.6)" }}>
+          <div
+            key={appid}
+            style={{
+              position: "relative",
+              flex: 1,
+              minWidth: 0,
+              textShadow: "0 2px 12px rgba(0,0,0,0.6)",
+              animation: "timeLeftFade 0.25s ease-out",
+            }}
+          >
             {logoFor(appid!) && !noLogo[appid!] ? (
               <Logo
                 key={logoFor(appid!)}
@@ -880,22 +1016,7 @@ function Details() {
               ))}
             </div>
           )}
-          {picture && (
-            <img
-              key={picture}
-              src={picture}
-              style={{
-                position: "relative",
-                height: "100%",
-                maxWidth: unlocks.length ? "30vw" : "40vw",
-                aspectRatio: "16 / 9",
-                objectFit: "cover",
-                borderRadius: 10,
-                boxShadow: "0 12px 40px rgba(0,0,0,0.55)",
-                flexShrink: 0,
-              }}
-            />
-          )}
+          {!!pictures.length && <Slideshow pictures={pictures} compact={!!unlocks.length} />}
         </>
       )}
     </div>
