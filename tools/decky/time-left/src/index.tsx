@@ -6,8 +6,9 @@
 //
 // Time left = HowLongToBeat main-story hours x (1 - progress). Progress is the
 // share of RetroAchievements story achievements earned (ROMs, when an RA web
-// API key is set up), else hours played / HowLongToBeat hours. A game played
-// longer than its estimate, or marked finished, drops out. Games without an
+// API key is set up) or hours played / HowLongToBeat hours, whichever is
+// further. A game played longer than its estimate, or marked finished, drops
+// out. Games without an
 // estimate (no HowLongToBeat match) follow, most recent first.
 import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, staticClasses } from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
@@ -93,9 +94,13 @@ function rank(): Ranked[] {
     const e = est.games[a.appid];
     const minutes = isShortcut(a) ? e?.playtime ?? 0 : a.minutes_playtime_forever;
     const hltb = e?.hltb ?? 0;
-    let progress: number | undefined;
-    if (e?.ra && e.ra.total > 0 && e.ra.earned > 0) progress = e.ra.earned / e.ra.total;
-    else if (hltb > 0 && minutes > 0) progress = minutes / 60 / hltb;
+    // The further of the two: a ROM without achievements, or one that isn't
+    // the version RetroAchievements knows (so none get awarded now), still
+    // moves on with playtime.
+    const raProgress = e?.ra && e.ra.total > 0 && e.ra.earned > 0 ? e.ra.earned / e.ra.total : undefined;
+    const timeProgress = hltb > 0 && minutes > 0 ? minutes / 60 / hltb : undefined;
+    const progress =
+      raProgress === undefined ? timeProgress : timeProgress === undefined ? raProgress : Math.max(raProgress, timeProgress);
     if (progress !== undefined && progress >= 1) continue; // done (or played past the estimate)
     const installed = isShortcut(a) || !!a.installed;
     if (hltb > 0 && progress !== undefined)
