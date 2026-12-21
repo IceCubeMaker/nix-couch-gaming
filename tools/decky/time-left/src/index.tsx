@@ -42,6 +42,7 @@ const setFinished = callable<[appid: number, finished: boolean], number[]>("set_
 declare const appStore: any;
 declare const SP_REACT: any;
 
+const PROGRESS_WEIGHT = 1; // sorted as hours left x share of the game left (0 = hours left only)
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
 const ENABLED_KEY = "time-left:enabled";
 // The last ranking, so Steam's first render after a start already uses it
@@ -108,7 +109,10 @@ function rank(): Ranked[] {
     else without.push({ appid: a.appid, name: a.display_name, progress, installed, last: lastPlayed(a) });
   }
   // installed first: a game that isn't downloaded can't be played right now
-  withEstimate.sort((x, y) => +y.installed - +x.installed || x.hoursLeft! - y.hoursLeft!);
+  // Fewest hours left first, weighed by how much of the game is left: 10 h
+  // left with 80% done sorts like 2 h (the caption still says 10 h).
+  const score = (r: Ranked) => r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0));
+  withEstimate.sort((x, y) => +y.installed - +x.installed || score(x) - score(y));
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
   return [...withEstimate, ...without];
 }
@@ -137,6 +141,13 @@ async function refresh(): Promise<boolean> {
   // Non-Steam tiles count as played only once the backend has their playtime,
   // so ask about every non-Steam tile Steam saw launched at least once.
   state.estimates = await getEstimates(games);
+  // The reply names the ROM tiles RetroAchievements shows as started; ask
+  // again at once with them in, rather than at the next refresh.
+  const asked = new Set(games.map((g) => g.appid));
+  if ((state.estimates.ra_started ?? []).some((id) => !asked.has(id)))
+    state.estimates = await getEstimates(
+      playedGames().map((a: any) => ({ appid: a.appid, name: a.display_name, shortcut: isShortcut(a) })),
+    );
   showShortcutPlaytime();
   state.ranked = rank();
   if (state.ranked.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(state.ranked));
