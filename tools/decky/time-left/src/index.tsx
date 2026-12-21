@@ -513,12 +513,10 @@ function artFor(appid: number): string | undefined {
       return undefined;
     }
   };
-  return (
-    pick("GetCustomHeroImageURLs") ||
-    pick("GetCustomVerticalCapsuleURLs") ||
-    pick("GetCachedVerticalCapsuleURL") ||
-    pick("GetVerticalCapsuleURLForApp")
-  );
+  // Steam asserts (and reports an error) when asked for custom images of a
+  // Steam game, so only non-Steam tiles use them.
+  if (isShortcut(a)) return pick("GetCustomHeroImageURLs") || pick("GetCustomVerticalCapsuleURLs");
+  return pick("GetCachedVerticalCapsuleURL") || pick("GetVerticalCapsuleURLForApp");
 }
 
 // A wide picture of the game: its hero art (SteamGridDB's for non-Steam
@@ -527,13 +525,12 @@ function artFor(appid: number): string | undefined {
 function logoFor(appid: number): string | undefined {
   const a = appStore.GetAppOverviewByAppID(appid);
   if (!a) return undefined;
-  let custom: string | undefined;
+  if (!isShortcut(a)) return `/assets/${appid}/logo.png`;
   try {
-    custom = appStore.GetCustomLogoImageURLs(a)?.[0];
+    return appStore.GetCustomLogoImageURLs(a)?.[0];
   } catch {
-    custom = undefined;
+    return undefined;
   }
-  return custom || (isShortcut(a) ? undefined : `/assets/${appid}/logo.png`);
 }
 
 // Logos come in every shape, often with transparent margins. Each is cropped
@@ -617,14 +614,12 @@ function Logo({ src, alt, onFail }: { src: string; alt: string; onFail: () => vo
 function heroFor(appid: number): string | undefined {
   const a = appStore.GetAppOverviewByAppID(appid);
   if (!a) return undefined;
-  const custom = (() => {
-    try {
-      return appStore.GetCustomHeroImageURLs(a)?.[0] || appStore.GetCustomLandcapeImageURLs(a)?.[0];
-    } catch {
-      return undefined;
-    }
-  })();
-  return custom || (isShortcut(a) ? undefined : `/assets/${appid}/library_hero.jpg`);
+  if (!isShortcut(a)) return `/assets/${appid}/library_hero.jpg`;
+  try {
+    return appStore.GetCustomHeroImageURLs(a)?.[0] || appStore.GetCustomLandcapeImageURLs(a)?.[0];
+  } catch {
+    return undefined;
+  }
 }
 
 // The focused game's art, blurred into its colours, one screen in size.
@@ -841,7 +836,7 @@ function Details() {
                   color: "#d5dade",
                   maxWidth: "46em",
                   display: "-webkit-box",
-                  WebkitLineClamp: unlocks.length ? 2 : 3,
+                  WebkitLineClamp: 3,
                   WebkitBoxOrient: "vertical",
                   overflow: "hidden",
                 }}
@@ -850,27 +845,41 @@ function Details() {
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
-            {!!unlocks.length && (
-              <div style={{ display: "flex", gap: "1.2em", marginTop: "0.9em", textShadow: "none" }}>
-                {unlocks.slice(0, 4).map((u) => (
-                  <div key={u.who + u.name + u.when} style={{ display: "flex", alignItems: "center", gap: "0.5em", minWidth: 0 }}>
-                    <img
-                      src={u.icon}
-                      style={{ width: "2.6em", height: "2.6em", borderRadius: 4, flexShrink: 0, boxShadow: "0 2px 8px rgba(0,0,0,0.5)" }}
-                    />
-                    <div style={{ minWidth: 0, maxWidth: "11em" }}>
-                      <div style={{ fontSize: "0.75em", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {u.name}
-                      </div>
-                      <div style={{ fontSize: "0.68em", color: "#9aa4ad", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {u.who} · {ago(u.when)}
-                      </div>
+          </div>
+          {!!unlocks.length && (
+            <div
+              style={{
+                position: "relative",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                gap: "0.7em",
+                width: "15em",
+                flexShrink: 0,
+                height: "100%",
+              }}
+            >
+              <div style={{ fontSize: "0.7em", letterSpacing: "0.08em", textTransform: "uppercase", color: "#9aa4ad" }}>
+                Recent achievements
+              </div>
+              {unlocks.slice(0, 5).map((u) => (
+                <div key={u.who + u.name + u.when} style={{ display: "flex", alignItems: "center", gap: "0.6em", minWidth: 0 }}>
+                  <img
+                    src={u.icon}
+                    style={{ width: "2.4em", height: "2.4em", borderRadius: 4, flexShrink: 0, boxShadow: "0 2px 8px rgba(0,0,0,0.5)" }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: "0.78em", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {u.name}
+                    </div>
+                    <div style={{ fontSize: "0.68em", color: "#9aa4ad", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {u.who} · {ago(u.when)}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                </div>
+              ))}
+            </div>
+          )}
           {picture && (
             <img
               key={picture}
@@ -878,7 +887,7 @@ function Details() {
               style={{
                 position: "relative",
                 height: "100%",
-                maxWidth: "40vw",
+                maxWidth: unlocks.length ? "30vw" : "40vw",
                 aspectRatio: "16 / 9",
                 objectFit: "cover",
                 borderRadius: 10,
