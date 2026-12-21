@@ -34,6 +34,7 @@ interface Ranked {
   hoursLeft?: number;
   progress?: number;
   weekHours?: number;
+  multiplayer?: boolean;
 }
 
 const getEstimates = callable<
@@ -54,6 +55,15 @@ const PROGRESS_WEIGHT = 1; // sorted as hours left x share of the game left (0 =
 // so one long binge can't put a huge game ahead of everything.
 const MOMENTUM_HOURS = 2;
 const MOMENTUM_CAP = 12;
+// A little boost for games to play together: the sort value is divided by
+// this. Multiplayer = any of Steam's store categories Multi-player (1),
+// Co-op (9), Shared/Split Screen (24), Shared/Split Screen PvP (37) and Co-op
+// (39), Online Co-op (38), Online PvP (36), PvP (49), LAN PvP/Co-op (47, 48)
+// or Remote Play Together (44). Non-Steam tiles have no categories.
+const MULTIPLAYER_BOOST = 1.25;
+const MULTIPLAYER_CATEGORIES = new Set([1, 9, 24, 36, 37, 38, 39, 44, 47, 48, 49]);
+const isMultiplayer = (a: any) =>
+  Array.isArray(a.store_category) && a.store_category.some((c: number) => MULTIPLAYER_CATEGORIES.has(c));
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
 const ENABLED_KEY = "time-left:enabled";
 // The last ranking, so Steam's first render after a start already uses it
@@ -122,6 +132,7 @@ function rank(): Ranked[] {
         hoursLeft: hltb * (1 - progress),
         progress,
         weekHours: (e?.momentum ?? 0) / 60,
+        multiplayer: isMultiplayer(a),
         installed,
       });
     else without.push({ appid: a.appid, name: a.display_name, progress, installed, last: lastPlayed(a) });
@@ -129,10 +140,12 @@ function rank(): Ranked[] {
   // installed first: a game that isn't downloaded can't be played right now
   // Fewest hours left first, weighed by how much of the game is left: 10 h
   // left with 80% done sorts like 2 h (the caption still says 10 h).
-  // Played in the last two weeks divides it further (momentum).
+  // Played in the last two weeks divides it further (momentum), and a
+  // multiplayer game gets a little boost.
   const score = (r: Ranked) =>
     (r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0))) /
-    (1 + Math.min(r.weekHours ?? 0, MOMENTUM_CAP) / MOMENTUM_HOURS);
+    (1 + Math.min(r.weekHours ?? 0, MOMENTUM_CAP) / MOMENTUM_HOURS) /
+    (r.multiplayer ? MULTIPLAYER_BOOST : 1);
   withEstimate.sort((x, y) => +y.installed - +x.installed || score(x) - score(y));
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
   return [...withEstimate, ...without];
