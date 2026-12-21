@@ -183,6 +183,7 @@ class Plugin:
         self.hltb_retries = {}
         self.ra_retries = {}
         self.ra_console_retries = {}
+        self.ra_progress_retry = 0.0
         self.ra_enabled = False
         self.ra_key = ""
         self.ra_username = ""
@@ -252,10 +253,11 @@ class Plugin:
             if seeded:
                 self._write_json(self.hltb_path, seeded)
 
-        ra_default = {"consoles": {}, "games": {}}
+        ra_default = {"consoles": {}, "games": {}, "progress": {}}
         loaded_ra = self._read_json(self.ra_path, ra_default)
         loaded_ra.setdefault("consoles", {})
         loaded_ra.setdefault("games", {})
+        loaded_ra.setdefault("progress", {})
         self.ra_cache = loaded_ra
         loaded_finished = self._read_json(self.finished_path, [])
         self.finished = sorted(
@@ -363,9 +365,42 @@ class Plugin:
         app = _case_get(section, str(signed_appid))
         value = _case_get(app, "Playtime")
         try:
-            return int(float(value))
+            minutes = int(float(value))
         except (TypeError, ValueError, OverflowError):
-            return None
+            minutes = None
+        pending = self._session_minutes(numeric_appid)
+        if pending:
+            minutes = (minutes or 0) + pending
+        return minutes
+
+    def _session_minutes(self, appid):
+        """Minutes of Play Together sessions not yet folded into localconfig.vdf.
+
+        A ROM tile runs its game through the donor app; play-together-launch
+        writes "<tile game id> <start> <pid>" per session and touches the file
+        while the game runs (its mtime is the end). steam-shortcut-playtime.py
+        adds them to Playtime only when Steam next starts.
+        """
+        folder = os.path.join(self.home, ".local", "share", "play-together", "playtime")
+        seconds = 0
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return 0
+        for name in names:
+            if not name.endswith(".session"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    gameid, start = handle.read().split()[:2]
+                gameid, start = int(gameid) % 2**64, int(start)
+                end = int(os.stat(path).st_mtime)
+            except (OSError, ValueError):
+                continue
+            if (gameid >> 32 if gameid >= 2**32 else gameid) == appid:
+                seconds += max(0, end - start)
+        return seconds // 60
 
     def _get_rom_shortcuts(self):
         userdata = self._find_userdata()
@@ -429,6 +464,90 @@ class Plugin:
             return False
         return (time.time() if now is None else now) - fetched < _CACHE_6_HOURS
 
+    def _ra_user_progress_cached(self, now=None):
+        record = self.ra_cache.get("progress")
+        if not isinstance(record, dict):
+            return False
+        try:
+            fetched = float(record.get("fetched", 0))
+        except (TypeError, ValueError):
+            return False
+        return (time.time() if now is None else now) - fetched < _CACHE_6_HOURS
+
+    def _ra_started_appids(self):
+        if not self.ra_enabled:
+            return set()
+        progress = self.ra_cache.get("progress", {})
+        results = progress.get("results", []) if isinstance(progress, dict) else []
+        awarded_ids = set()
+        awarded_results = []
+        for result in results if isinstance(results, list) else []:
+            if not isinstance(result, dict):
+                continue
+            try:
+                game_id = int(result.get("GameID", 0) or 0)
+                num_awarded = int(result.get("NumAwarded", 0) or 0)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            # Subsets ("[Subset - ...]") and hacks ("~Hack~") share a title
+            # with the main game once normalized; only the main game counts.
+            title = str(result.get("Title", ""))
+            if "[Subset" in title or title.startswith("~"):
+                continue
+            if game_id > 0 and num_awarded > 0:
+                awarded_ids.add(game_id)
+                awarded_results.append((game_id, result))
+
+        started = set()
+        games = self.ra_cache.setdefault("games", {})
+        changed = False
+        for raw_appid, rom in self._get_rom_shortcuts().items():
+            try:
+                appid = int(raw_appid)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not isinstance(rom, dict):
+                continue
+            console = _RA_CONSOLES.get(rom.get("platform"))
+            wanted = _normalize_ra_name(rom.get("name", ""))
+            matched = None
+            if console:
+                for game_id, result in awarded_results:
+                    try:
+                        result_console = int(result.get("ConsoleID", 0) or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if (
+                        result_console == console
+                        and _normalize_ra_name(result.get("Title", "")) == wanted
+                    ):
+                        matched = game_id
+                        break
+            record = games.get(str(appid), {})
+            try:
+                cached_game_id = int(record.get("game", 0) or 0)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                cached_game_id = 0
+            if matched:
+                started.add(appid)
+                if cached_game_id != matched:
+                    updated = dict(record) if isinstance(record, dict) else {}
+                    updated.update(
+                        {
+                            "game": matched,
+                            "earned": 0,
+                            "total": 0,
+                            "fetched": 0,
+                        }
+                    )
+                    games[str(appid)] = updated
+                    changed = True
+            if cached_game_id in awarded_ids:
+                started.add(appid)
+        if changed:
+            self._save_ra()
+        return started
+
     def _pending_count(self, games, now):
         pending = {
             int(game["appid"])
@@ -455,6 +574,7 @@ class Plugin:
             for game in games
         ]
         roms = self._get_rom_shortcuts()
+        ra_started = sorted(self._ra_started_appids())
         results = {}
         for game in self.latest_games:
             appid = game["appid"]
@@ -490,6 +610,7 @@ class Plugin:
             "games": results,
             "pending": self._pending_count(self.latest_games, time.time()),
             "ra_enabled": self.ra_enabled,
+            "ra_started": ra_started,
             "finished": list(self.finished),
         }
 
@@ -568,6 +689,18 @@ class Plugin:
                         }
                         self._save_hltb()
                         decky.logger.info("hltb %s -> %s", game["name"], hours)
+                    continue
+
+                now = time.time()
+                if (
+                    self.ra_enabled
+                    and not self._ra_user_progress_cached(now)
+                    and self.ra_progress_retry <= now
+                ):
+                    try:
+                        await self._ra_get_user_progress()
+                    except Exception:
+                        self.ra_progress_retry = time.time() + _RETRY_SECONDS
                     continue
 
                 jobs = self._ra_jobs(time.time())
@@ -712,6 +845,29 @@ class Plugin:
         )
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.loads(response.read().decode("utf-8"))
+
+    async def _ra_get_user_progress(self):
+        await self._wait_ra_gap()
+        response = await asyncio.to_thread(
+            self._ra_request,
+            "API_GetUserCompletionProgress.php",
+            {"y": self.ra_key, "u": self.ra_username, "c": 500},
+        )
+        results = response.get("Results") if isinstance(response, dict) else None
+        if not isinstance(results, list):
+            raise ValueError("invalid RetroAchievements user progress")
+        fields = ("GameID", "Title", "ConsoleID", "NumAwarded", "MaxPossible")
+        self.ra_cache["progress"] = {
+            "fetched": time.time(),
+            "results": [
+                {field: result[field] for field in fields if field in result}
+                for result in results
+                if isinstance(result, dict)
+            ],
+        }
+        self._save_ra()
+        self.ra_progress_retry = 0.0
+        self._ra_started_appids()
 
     async def _ra_get_console_games(self, console):
         key = str(console)

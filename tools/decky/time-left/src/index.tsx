@@ -23,6 +23,7 @@ interface Estimates {
   games: Record<string, Estimate>;
   pending: number;
   ra_enabled: boolean;
+  ra_started?: number[];
   finished: number[];
 }
 interface Ranked {
@@ -74,8 +75,9 @@ const lastPlayed = (a: any) => a.rt_last_time_locally_played || a.rt_last_time_p
 // the minutes the backend reads from localconfig.vdf.
 function playedGames(): any[] {
   const est = state.estimates?.games ?? {};
+  const raStarted = new Set(state.estimates?.ra_started ?? []);
   return appStore.allApps.filter((a: any) => {
-    if (isShortcut(a)) return (est[a.appid]?.playtime ?? 0) > 0 || lastPlayed(a) > 0;
+    if (isShortcut(a)) return (est[a.appid]?.playtime ?? 0) > 0 || lastPlayed(a) > 0 || raStarted.has(a.appid);
     return a.app_type === 1 && a.minutes_playtime_forever > 0;
   });
 }
@@ -106,6 +108,19 @@ function rank(): Ranked[] {
   return [...withEstimate, ...without];
 }
 
+// Steam shows no playtime for non-Steam tiles: it doesn't read their
+// localconfig.vdf Playtime, and a ROM tile's minutes are counted for the
+// Play Together donor anyway. Put the backend's minutes on Steam's own app
+// overview, so the library and home page show them.
+function showShortcutPlaytime() {
+  for (const [id, e] of Object.entries(state.estimates?.games ?? {})) {
+    const minutes = e.playtime ?? 0;
+    if (minutes <= 0) continue;
+    const a = appStore.GetAppOverviewByAppID(Number(id));
+    if (a && isShortcut(a) && a.minutes_playtime_forever !== minutes) a.minutes_playtime_forever = minutes;
+  }
+}
+
 // false while Steam hasn't filled its app list yet
 async function refresh(): Promise<boolean> {
   if (appStore.allApps.length === 0) return false;
@@ -117,6 +132,7 @@ async function refresh(): Promise<boolean> {
   // Non-Steam tiles count as played only once the backend has their playtime,
   // so ask about every non-Steam tile Steam saw launched at least once.
   state.estimates = await getEstimates(games);
+  showShortcutPlaytime();
   state.ranked = rank();
   if (state.ranked.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(state.ranked));
   changed();
