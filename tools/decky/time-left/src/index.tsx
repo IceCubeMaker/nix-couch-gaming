@@ -529,6 +529,37 @@ function setFocus(appid: number) {
     focus.listeners.forEach((f) => f());
   }, 500);
 }
+// A tile's row and game. Steam's own tile callbacks get no reliable app id;
+// every row we build carries its name and its games in display order.
+function tileGame(tile: Element): { block: Element | null; appid: number } {
+  const block = tile.closest("[data-time-left-row]");
+  const name = block?.getAttribute("data-time-left-row");
+  const games = name === "main" ? mainDisplayed : extraRows?.rows.find((r) => r.title === name)?.games;
+  if (!block || !games) return { block: null, appid: 0 };
+  return { block, appid: games[[...block.querySelectorAll('[role="link"]')].indexOf(tile)] ?? 0 };
+}
+// A on a tile starts the game instead of opening its page. Games that are
+// not installed, and tiles that are not games, still open their page.
+const launchDocs = new WeakSet<Document>();
+function launchOnActivate(doc: Document) {
+  if (launchDocs.has(doc)) return;
+  launchDocs.add(doc);
+  const launch = (e: Event) => {
+    const tile = (e.target as Element | null)?.closest?.('[data-time-left-row] [role="link"]');
+    const appid = tile ? tileGame(tile).appid : 0;
+    const a = appid > 0 ? appStore.GetAppOverviewByAppID(appid) : null;
+    // a.installed is also true when another Remote Play machine has it;
+    // client "0" is this one.
+    const local = a?.per_client_data?.find((c: any) => c.clientid === "0");
+    if (!(local ? local.installed : a?.installed)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    (window as any).SteamClient.Apps.RunGame(String(a.gameid ?? appid), "", -1, 100);
+  };
+  // Capture on the document runs before Steam's handlers on the tile.
+  doc.addEventListener("vgp_onok", launch, true);
+  doc.addEventListener("click", launch, true);
+}
 function followFocus() {
   // The plugin runs in SharedJSContext; the gamepad UI and its panel live in
   // the Big Picture window's document, reachable here through SteamUIStore.
@@ -536,13 +567,11 @@ function followFocus() {
   const tile = (doc?.activeElement ?? doc?.querySelector(".gpfocus")) as Element | null;
   if (!tile || tile === followedTile || tile === doc?.body) return;
   followedTile = tile;
-  const block = tile.closest("[data-time-left-row]");
-  const name = block?.getAttribute("data-time-left-row");
-  const games = name === "main" ? mainDisplayed : extraRows?.rows.find((r) => r.title === name)?.games;
-  if (!block || !games) return;
-  const appid = games[[...block.querySelectorAll('[role="link"]')].indexOf(tile)];
-  if (!appid || appid <= 0) return;
-  setFocus(appid);
+  const { block, appid } = tileGame(tile);
+  if (!block) return;
+  // Tiles that are not games ("View more in your Library") still scroll
+  // their row into view, they just leave the panel on the last game.
+  if (appid > 0) setFocus(appid);
   // Keep the focused row just below the panel. Steam only scrolls once a
   // tile is entirely off screen, and not past the panel. Use this document:
   // SteamUIStore is not reachable from the Big Picture page's script world.
@@ -933,6 +962,7 @@ function hideSteamFrontContent() {
   const doc: Document | undefined =
     (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
   if (!doc?.querySelector("[data-time-left-details]")) return;
+  launchOnActivate(doc);
   if (!doc.querySelector("style[data-tl-hide-front]")) {
     const style = doc.createElement("style");
     style.setAttribute("data-tl-hide-front", "");
@@ -982,6 +1012,59 @@ function navNode(el: Element): any {
   let fiber = key ? (el as any)[key] : null;
   for (let i = 0; i < 4 && fiber; i++, fiber = fiber.return) if (fiber.memoizedProps?.node) return fiber.memoizedProps.node;
   return null;
+}
+
+// The description shows three lines. A longer one scrolls through slowly on
+// its own (nothing in the panel takes controller focus): it rests at the top,
+// scrolls down, rests at the end, then glides back.
+const DESCRIPTION_LINES = 3;
+const SCROLL_PX_PER_SECOND = 22;
+function ScrollingText({ text }: { text: string }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => {
+      if (outer.current && inner.current)
+        setOverflow(Math.max(0, inner.current.scrollHeight - outer.current.clientHeight));
+    };
+    measure();
+    const view = outer.current?.ownerDocument.defaultView as any;
+    const observer = view?.ResizeObserver ? new view.ResizeObserver(measure) : null;
+    if (outer.current) observer?.observe(outer.current);
+    return () => observer?.disconnect();
+  }, [text]);
+  useEffect(() => {
+    if (overflow <= 2 || !inner.current) return;
+    const rest = 4000, back = 1200;
+    const scroll = (overflow / SCROLL_PX_PER_SECOND) * 1000;
+    const total = rest + scroll + rest + back;
+    const at = (ms: number) => ms / total;
+    const animation = inner.current.animate(
+      [
+        { transform: "translateY(0)", offset: 0 },
+        { transform: "translateY(0)", offset: at(rest), easing: "ease-in-out" },
+        { transform: `translateY(-${overflow}px)`, offset: at(rest + scroll) },
+        { transform: `translateY(-${overflow}px)`, offset: at(rest + scroll + rest), easing: "ease-in-out" },
+        { transform: "translateY(0)", offset: 1 },
+      ],
+      { duration: total, iterations: Infinity },
+    );
+    return () => animation.cancel();
+  }, [overflow]);
+  const fade = "linear-gradient(to bottom, transparent 0, black 0.4em, black calc(100% - 0.4em), transparent 100%)";
+  return (
+    <div
+      ref={outer}
+      style={{
+        maxHeight: `${DESCRIPTION_LINES * 1.45}em`,
+        overflow: "hidden",
+        ...(overflow > 2 ? { maskImage: fade, WebkitMaskImage: fade } : {}),
+      }}
+    >
+      <div ref={inner}>{text}</div>
+    </div>
+  );
 }
 
 function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
@@ -1184,13 +1267,9 @@ function Details() {
                   lineHeight: 1.45,
                   color: "#d5dade",
                   maxWidth: "46em",
-                  display: "-webkit-box",
-                  WebkitLineClamp: 3,
-                  WebkitBoxOrient: "vertical",
-                  overflow: "hidden",
                 }}
               >
-                {info.description}
+                <ScrollingText key={shown} text={info.description} />
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
