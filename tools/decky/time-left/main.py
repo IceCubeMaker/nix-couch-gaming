@@ -262,6 +262,7 @@ class Plugin:
         loaded_ra.setdefault("consoles", {})
         loaded_ra.setdefault("games", {})
         loaded_ra.setdefault("progress", {})
+        loaded_ra.setdefault("auto_finished", [])
         self.ra_cache = loaded_ra
         loaded_finished = self._read_json(self.finished_path, [])
         self.finished = sorted(
@@ -328,6 +329,23 @@ class Plugin:
         if two_weeks:
             weighted += max(0, two_weeks - seen) * 0.5 ** ((_WINDOW / 2) / _HALF_LIFE)
         return round(weighted)
+
+    def _auto_finish(self, appid, earned, total):
+        """Mark a ROM finished once all its counted achievements are earned.
+
+        Counted = progression and win-condition achievements where the set
+        types them, else all. Each game is marked once: after "Not finished"
+        in the panel it stays unfinished.
+        """
+        done = self.ra_cache.setdefault("auto_finished", [])
+        if total <= 0 or earned < total or appid in done:
+            return
+        done.append(appid)
+        self._save_ra()
+        if appid not in self.finished:
+            self.finished = sorted(set(self.finished) | {appid})
+            self._write_json(self.finished_path, self.finished)
+            decky.logger.info("all achievements earned: %s marked finished", appid)
 
     def _save_hltb(self):
         self._write_json(self.hltb_path, self.hltb_cache)
@@ -672,6 +690,7 @@ class Plugin:
                         "earned": int(record.get("earned", 0)),
                         "total": int(record.get("total", 0)),
                     }
+                    self._auto_finish(appid, ra_value["earned"], ra_value["total"])
             playtime = self._get_playtime(appid) if game["shortcut"] else None
             total = playtime if game["shortcut"] else steam_minutes.get(appid)
             self._record_playtime(appid, total, now)
@@ -1061,3 +1080,4 @@ class Plugin:
         }
         self._save_ra()
         self.ra_retries.pop(appid, None)
+        self._auto_finish(appid, earned, len(counted))
