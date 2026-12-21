@@ -37,7 +37,9 @@ let
   couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix { };
   voiceChat = pkgs.callPackage ../../tools/decky/voice-chat/package.nix { };
   bluetooth = pkgs.callPackage ../../tools/decky/bluetooth/package.nix { };
-  timeLeft = pkgs.callPackage ../../tools/decky/time-left/package.nix { };
+  timeLeft = pkgs.callPackage ../../tools/decky/time-left/package.nix {
+    inherit (cfg.timeLeft) defaultMenuAccounts;
+  };
 
   # A plugin as Decky's store serves it: the store names each zip by its sha256.
   storePlugin =
@@ -71,6 +73,17 @@ in
         Plugin zips (Decky store format) installed at start when that plugin
         is missing or older. A newer version installed from Decky's store in
         Big Picture is left alone.
+      '';
+    };
+
+    timeLeft.defaultMenuAccounts = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "malleontoast" ];
+      description = ''
+        Steam login names (not display names) that keep Steam's own home page
+        instead of the Time Left menu. Everything else of Time Left stays off
+        for them too.
       '';
     };
 

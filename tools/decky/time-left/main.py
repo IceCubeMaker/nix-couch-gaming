@@ -691,6 +691,15 @@ class Plugin:
                         pending.add(int(game["appid"]))
         return len(pending)
 
+    async def get_config(self) -> dict:
+        """Settings from the Nix module (config.json next to this file)."""
+        try:
+            path = os.path.join(os.fspath(decky.DECKY_PLUGIN_DIR), "config.json")
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"default_menu_accounts": []}
+
     async def get_estimates(self, games: list) -> dict:
         self._load_ra_credentials()
         self.latest_games = [

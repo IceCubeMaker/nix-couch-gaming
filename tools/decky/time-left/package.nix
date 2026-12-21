@@ -6,6 +6,8 @@
   pnpm_10,
   fetchPnpmDeps,
   pnpmConfigHook,
+  # Steam login names that keep Steam's own home page
+  defaultMenuAccounts ? [ ],
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -37,6 +39,7 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preInstall
     mkdir -p "$out/Time Left"
     cp -r dist plugin.json package.json main.py "$out/Time Left/"
+    echo ${lib.escapeShellArg (builtins.toJSON { default_menu_accounts = defaultMenuAccounts; })} > "$out/Time Left/config.json"
     runHook postInstall
   '';
 })

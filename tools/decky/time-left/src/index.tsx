@@ -20,7 +20,7 @@ import {
   showContextMenu,
   staticClasses,
 } from "@decky/ui";
-import { callable, definePlugin } from "@decky/api";
+import { callable, definePlugin, routerHook } from "@decky/api";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FaHourglassHalf } from "react-icons/fa";
 
@@ -61,6 +61,7 @@ const getEstimates = callable<
 >(
   "get_estimates",
 );
+const getConfig = callable<[], { default_menu_accounts?: string[] }>("get_config");
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
 interface Unlock {
   icon: string;
@@ -1168,6 +1169,9 @@ function Details() {
   const pills = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
   const ref = useRef<HTMLDivElement>(null);
   const offset = useTopOffset(ref);
+  // Hide Steam's top bar and tabs before the first paint, not on the next
+  // poll: coming back to the home page flashed them for a moment.
+  useLayoutEffect(() => hideSteamFrontContent(), []);
   return (
     <div
       ref={ref}
@@ -1600,8 +1604,59 @@ function Content() {
   );
 }
 
+// Steam accounts that keep Steam's own home page
+// (gaming.decky.timeLeft.defaultMenuAccounts). The list from the last start
+// applies at once; the backend's answer follows within moments.
+const DEFAULT_MENU_KEY = "time-left:default-menu-accounts";
+let defaultMenuAccounts: string[] = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEFAULT_MENU_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+})();
+const usesDefaultMenu = () =>
+  defaultMenuAccounts.includes(((window as any).App?.m_CurrentUser?.strAccountName ?? "").toLowerCase());
+
+// Steam's start video plays over its UI for several seconds, and Decky loads
+// this plugin well before it ends. Keep Steam's own UI layer transparent until
+// the Time Left panel is in and Steam's leftovers are hidden, so the video
+// gives way straight to this menu. Only while that video plays (a plugin
+// reload later must not blank the screen), and never for longer than 20 s.
+function coverUntilReady() {
+  const doc: Document | undefined =
+    (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document;
+  if (!doc?.head || !state.enabled || doc.querySelector("[data-time-left-details]")) return;
+  if (![...doc.querySelectorAll("video")].some((v) => !v.paused && !v.ended)) return;
+  const style = doc.createElement("style");
+  style.textContent = ".BasicUI.GamepadMode { opacity: 0 !important; }";
+  doc.head.appendChild(style);
+  const start = Date.now();
+  const timer = setInterval(() => {
+    const ready = doc.querySelector("[data-time-left-details]") && doc.querySelector(".tl-hide-front-content");
+    if (!ready && shared.patch && Date.now() - start < 20_000) return;
+    style.remove();
+    clearInterval(timer);
+  }, 30);
+}
+
 export default definePlugin(() => {
-  shared.patch = patch;
+  shared.patch = usesDefaultMenu() ? null : patch;
+  if (shared.patch) coverUntilReady();
+  // Steam renders its home row once, before Decky loads this plugin, and
+  // again only some 10 s into the start; until then the row stays Steam's.
+  // A route patch (that changes nothing) makes Decky render the home again
+  // right away, now through the hooked jsx().
+  const homeRoute = "/library/home";
+  const homePatch = shared.patch ? routerHook.addPatch(homeRoute, (props: any) => props) : null;
+  getConfig()
+    .then((config) => {
+      defaultMenuAccounts = (config.default_menu_accounts ?? []).map((a) => a.toLowerCase());
+      localStorage.setItem(DEFAULT_MENU_KEY, JSON.stringify(defaultMenuAccounts));
+      if (usesDefaultMenu()) shared.patch = null;
+    })
+    .catch((e) => console.error("Time Left: no config", e));
   // Check often: Steam can render its home row before SP_JSX exists, and a
   // 2s poll left a visible window with the default menu on every start.
   const rehook = setInterval(hookSteam, 100);
@@ -1633,6 +1688,7 @@ export default definePlugin(() => {
       clearInterval(rehook);
       clearInterval(focusPoll);
       clearInterval(frontPoll);
+      if (homePatch) routerHook.removePatch(homeRoute, homePatch);
       // the wrapper stays and passes everything through
       if (shared.patch === patch) shared.patch = null;
     },
