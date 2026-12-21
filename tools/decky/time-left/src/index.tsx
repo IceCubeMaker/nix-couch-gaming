@@ -62,7 +62,7 @@ const getEstimates = callable<
   "get_estimates",
 );
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
-const getDetails = callable<[appid: number], StoreDetails>("get_details");
+const getDetails = callable<[appid: number, name: string], StoreDetails>("get_details");
 interface StoreDetails {
   description?: string;
   screenshots?: string[];
@@ -479,6 +479,97 @@ function artFor(appid: number): string | undefined {
 
 // A wide picture of the game: its hero art (SteamGridDB's for non-Steam
 // tiles), else the store's.
+// The game's logo: SteamGridDB's (custom) for any tile, else the store's.
+function logoFor(appid: number): string | undefined {
+  const a = appStore.GetAppOverviewByAppID(appid);
+  if (!a) return undefined;
+  let custom: string | undefined;
+  try {
+    custom = appStore.GetCustomLogoImageURLs(a)?.[0];
+  } catch {
+    custom = undefined;
+  }
+  return custom || (isShortcut(a) ? undefined : `/assets/${appid}/logo.png`);
+}
+
+// Logos come in every shape, often with transparent margins. Each is cropped
+// to its visible pixels and sized to the same area (wide ones lower, compact
+// ones taller) within a box, so they look equally big.
+const LOGO_AREA = 0.022; // share of the screen's area
+const LOGO_MAX_W = 0.32; // of the screen's width
+const LOGO_MAX_H = 0.2; // of its height
+const logoBoxes = new Map<string, { w: number; h: number; crop?: string }>();
+
+function measureLogo(img: HTMLImageElement) {
+  let w = img.naturalWidth;
+  let h = img.naturalHeight;
+  let crop: string | undefined;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    let top = h, left = w, right = -1, bottom = -1;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (data[(y * w + x) * 4 + 3] > 24) {
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
+    if (right >= 0 && (top > 0 || left > 0 || right < w - 1 || bottom < h - 1)) {
+      crop = `inset(${top}px ${w - 1 - right}px ${h - 1 - bottom}px ${left}px)`;
+      w = right - left + 1;
+      h = bottom - top + 1;
+    }
+  } catch {
+    // a cross-origin picture can't be read: keep it whole
+  }
+  return { w, h, crop };
+}
+
+function Logo({ src, alt, onFail }: { src: string; alt: string; onFail: () => void }) {
+  const [shape, setShape] = useState(logoBoxes.get(src));
+  const view = (globalThis as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow;
+  const screenW = view?.innerWidth ?? 1920;
+  const screenH = view?.innerHeight ?? 1080;
+  let size: { width: number; height: number } | undefined;
+  if (shape) {
+    const ratio = shape.w / shape.h;
+    let height = Math.sqrt((LOGO_AREA * screenW * screenH) / ratio);
+    let width = height * ratio;
+    const scale = Math.min(1, (LOGO_MAX_W * screenW) / width, (LOGO_MAX_H * screenH) / height);
+    size = { width: width * scale, height: height * scale };
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      crossOrigin="anonymous"
+      onError={onFail}
+      onLoad={(e) => {
+        if (logoBoxes.has(src)) return;
+        const measured = measureLogo(e.currentTarget);
+        logoBoxes.set(src, measured);
+        setShape(measured);
+      }}
+      style={{
+        display: "block",
+        width: size?.width ?? 1,
+        height: size?.height ?? 1,
+        opacity: size ? 1 : 0,
+        objectFit: "contain",
+        objectPosition: "left bottom",
+        ...(shape?.crop ? ({ objectViewBox: shape.crop } as any) : {}),
+        filter: "drop-shadow(0 4px 14px rgba(0,0,0,0.6))",
+      }}
+    />
+  );
+}
+
 function heroFor(appid: number): string | undefined {
   const a = appStore.GetAppOverviewByAppID(appid);
   if (!a) return undefined;
@@ -564,6 +655,7 @@ function Ambient() {
 function Details() {
   const [appid, setAppid] = useState(focused);
   const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
+  const [noLogo, setNoLogo] = useState<Record<number, boolean>>({});
   useEffect(() => {
     const f = () => setAppid(focused);
     focusListeners.add(f);
@@ -577,7 +669,8 @@ function Details() {
     let gone = false;
     // wait a moment: scrolling through a row shouldn't fetch every game
     const timer = setTimeout(async () => {
-      const details = await getDetails(appid).catch(() => ({}));
+      const name = appStore.GetAppOverviewByAppID(appid)?.display_name ?? "";
+      const details = await getDetails(appid, name).catch(() => ({}));
       detailsCache.set(appid, details);
       if (!gone) setInfo(details);
     }, 300);
@@ -612,9 +705,18 @@ function Details() {
       {a && (
         <>
           <div style={{ position: "relative", flex: 1, minWidth: 0, textShadow: "0 2px 12px rgba(0,0,0,0.6)" }}>
-            <div style={{ fontSize: "2.3em", fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.01em" }}>
-              {prettyName(a.display_name)}
-            </div>
+            {logoFor(appid!) && !noLogo[appid!] ? (
+              <Logo
+                key={logoFor(appid!)}
+                src={logoFor(appid!)!}
+                alt={prettyName(a.display_name)}
+                onFail={() => setNoLogo((old) => ({ ...old, [appid!]: true }))}
+              />
+            ) : (
+              <div style={{ fontSize: "2.3em", fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.01em" }}>
+                {prettyName(a.display_name)}
+              </div>
+            )}
             {r?.hoursLeft !== undefined && (
               <div style={{ display: "flex", alignItems: "center", gap: "0.8em", marginTop: "0.7em" }}>
                 <div style={{ width: "14em", height: 6, borderRadius: 3, background: "rgba(255,255,255,0.18)", overflow: "hidden" }}>

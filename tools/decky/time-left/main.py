@@ -784,21 +784,24 @@ class Plugin:
             return []
         return sorted(int(tagid) for tagid, name in names.items() if name in _ENDLESS_TAGS)
 
-    async def get_details(self, appid: int) -> dict:
-        """Store page bits for the home page's details panel (Steam games).
+    async def get_details(self, appid: int, name: str = "") -> dict:
+        """Bits for the home page's details panel, kept a week.
 
-        Short description, up to four screenshots, genres, developer and
-        release date from the Steam store, kept a week. {} for non-Steam
-        tiles or when the store has nothing.
+        Steam games: short description, up to four screenshots, genres,
+        developer and release date from the Steam store. Non-Steam tiles
+        (ROMs, …): the opening of the game's Wikipedia article, plus genre,
+        developer, release date and screenshots from RetroAchievements when
+        the ROM is matched there.
         """
         appid = int(appid)
-        if appid >= 2**31:
-            return {}
         record = self.details.get(str(appid))
         if isinstance(record, dict) and time.time() - float(record.get("fetched", 0)) < _CACHE_7_DAYS:
             return record
         try:
-            record = await asyncio.to_thread(self._fetch_details, appid)
+            if appid < 2**31:
+                record = await asyncio.to_thread(self._fetch_details, appid)
+            else:
+                record = await asyncio.to_thread(self._fetch_tile_details, appid, str(name))
         except Exception:
             return record if isinstance(record, dict) else {}
         self.details[str(appid)] = record
@@ -827,6 +830,54 @@ class Plugin:
             "developer": (info.get("developers") or [""])[0],
             "released": (info.get("release_date") or {}).get("date", ""),
         }
+
+    def _fetch_tile_details(self, appid, name):
+        record = {"fetched": time.time()}
+        title = _hltb_query(name)
+        if title:
+            try:
+                record["description"] = self._wikipedia_summary(title)
+            except Exception:
+                pass
+        game = self.ra_cache.get("games", {}).get(str(appid), {})
+        game_id = int(game.get("game", 0) or 0) if isinstance(game, dict) else 0
+        if game_id and self.ra_key:
+            try:
+                info = self._ra_request("API_GetGame.php", {"y": self.ra_key, "i": game_id})
+                media = "https://media.retroachievements.org"
+                record["screenshots"] = [
+                    media + info[key] for key in ("ImageIngame", "ImageTitle") if info.get(key)
+                ]
+                record["genres"] = [info["Genre"]] if info.get("Genre") else []
+                record["developer"] = info.get("Developer") or info.get("Publisher") or ""
+                record["released"] = info.get("Released") or ""
+            except Exception:
+                pass
+        return record
+
+    def _wikipedia_summary(self, title):
+        """First sentences of the best Wikipedia match for a game title."""
+        headers = {"User-Agent": "Decky-Time-Left/1.0 (Steam Big Picture plugin)"}
+        query = urllib.parse.urlencode(
+            {"action": "query", "list": "search", "srsearch": title + " video game",
+             "srlimit": 5, "format": "json"}
+        )
+        request = urllib.request.Request("https://en.wikipedia.org/w/api.php?" + query, headers=headers)
+        with urllib.request.urlopen(request, timeout=20) as response:
+            hits = json.loads(response.read().decode("utf-8")).get("query", {}).get("search", [])
+        wanted = _normalize_ra_name(title)
+        pages = [hit["title"] for hit in hits if not hit["title"].lower().startswith("list of")]
+        # the article named like the game, else the first that isn't a list
+        page = next((p for p in pages if _normalize_ra_name(re.sub(r"\s*\(.*\)", "", p)) == wanted), None)
+        page = page or (pages[0] if pages else None)
+        if not page:
+            return ""
+        url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(page.replace(" ", "_"))
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
+            summary = json.loads(response.read().decode("utf-8"))
+        if summary.get("type") == "disambiguation":
+            return ""
+        return str(summary.get("extract") or "").strip()
 
     def _fetch_tags(self):
         request = urllib.request.Request(_TAGS_URL, headers={"User-Agent": "Decky-Time-Left/1.0"})
