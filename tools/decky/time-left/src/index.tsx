@@ -426,7 +426,8 @@ function rowGames(games: number[]): number[] {
     // the details panel starts with the row's first game
     if (focus.appid === undefined) focus.appid = keep[0] || ids[0];
     mainRowIds = ids;
-    return [...keep, ...ids].slice(0, ROW_SIZE);
+    mainDisplayed = [...keep, ...ids].slice(0, ROW_SIZE);
+    return mainDisplayed;
   });
 }
 
@@ -486,45 +487,50 @@ const focus: { appid?: number; listeners: Set<() => void> } = ((shared as any).f
   listeners: new Set(),
 });
 let mainRowIds: number[] = [];
+let mainDisplayed: number[] = [];
 const detailsCache = new Map<number, StoreDetails>();
 const unlockCache = new Map<number, Unlock[]>();
 
-// The focused row's block is scrolled to just below the panel (Steam only
-// scrolls once a tile is entirely off screen, and not past the panel).
-function focusGame(appid: number, row: string) {
-  if (typeof appid === "number" && appid > 0 && appid !== focus.appid) {
+// Steam marks the focused tile with `gpfocus`. Read the focused game from
+// the DOM: onItemFocus callbacks fire for the wrong row when moving between
+// rows (jumping back to the top and leaving the panel on an old game), and
+// their argument is not a reliable app id. Every row we build carries its
+// name and its games in display order, so the tile's position gives the id.
+let followedTile: Element | null = null;
+function setFocus(appid: number) {
+  if (appid > 0 && appid !== focus.appid) {
     focus.appid = appid;
     focus.listeners.forEach((f) => f());
   }
+}
+function followFocus() {
+  // The plugin runs in SharedJSContext; the gamepad UI and its panel live in
+  // the Big Picture window's document, reachable here through SteamUIStore.
+  const doc: Document | undefined = (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
+  const tile = (doc?.activeElement ?? doc?.querySelector(".gpfocus")) as Element | null;
+  if (!tile || tile === followedTile || tile === doc?.body) return;
+  followedTile = tile;
+  const block = tile.closest("[data-time-left-row]");
+  const name = block?.getAttribute("data-time-left-row");
+  const games = name === "main" ? mainDisplayed : extraRows?.rows.find((r) => r.title === name)?.games;
+  if (!block || !games) return;
+  const appid = games[[...block.querySelectorAll('[role="link"]')].indexOf(tile)];
+  if (!appid || appid <= 0) return;
+  setFocus(appid);
+  // Keep the focused row just below the panel. Steam only scrolls once a
+  // tile is entirely off screen, and not past the panel. Use this document:
+  // SteamUIStore is not reachable from the Big Picture page's script world.
   requestAnimationFrame(() => {
-    const doc = (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document;
-    const block = doc?.querySelector(`[data-time-left-row="${row}"]`);
-    const panel = doc?.querySelector("[data-time-left-details]");
-    let box = block?.parentElement;
-    const style = (el: any) => el.ownerDocument.defaultView.getComputedStyle(el);
+    const view = doc!.defaultView ?? window;
+    const panel = doc!.querySelector("[data-time-left-details]");
+    let box: HTMLElement | null = block.parentElement;
+    const style = (el: Element) => view.getComputedStyle(el);
     while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
       box = box.parentElement;
-    if (!block || !panel || !box) return;
+    if (!panel || !box) return;
     const offset = block.getBoundingClientRect().top - panel.getBoundingClientRect().bottom;
     if (Math.abs(offset) > 8) box.scrollTo({ top: box.scrollTop + offset, behavior: "smooth" });
   });
-}
-
-// One wrapper per Steam callback and row, so React sees stable props.
-const focusWrappers = new WeakMap<Function, Map<string, Function>>();
-function onFocusFor(original: Function | undefined, row: string) {
-  const key = original ?? focusGame;
-  let byRow = focusWrappers.get(key);
-  if (!byRow) focusWrappers.set(key, (byRow = new Map()));
-  let wrapper = byRow.get(row);
-  if (!wrapper) {
-    wrapper = (...args: any[]) => {
-      original?.(...args);
-      focusGame(args[0], row);
-    };
-    byRow.set(row, wrapper);
-  }
-  return wrapper;
 }
 
 // No-Intro's "Legend of Zelda, The - The Minish Cap" -> "The Legend of
@@ -693,8 +699,15 @@ const DRIFT_CSS = `@keyframes timeLeftDrift {
   100% { transform: translate(3%, -2%) scale(1.04); }
 }
 @keyframes timeLeftFade {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
   to { opacity: 1; transform: none; }
+}
+@keyframes timeLeftBar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-time-left-details] * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }`;
 
 function AmbientLayers() {
@@ -932,7 +945,7 @@ function Details() {
               flex: 1,
               minWidth: 0,
               textShadow: "0 2px 12px rgba(0,0,0,0.6)",
-              animation: "timeLeftFade 0.25s ease-out",
+              animation: "timeLeftFade 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
             {logoFor(appid!) && !noLogo[appid!] ? (
@@ -956,6 +969,8 @@ function Details() {
                       height: "100%",
                       borderRadius: 3,
                       background: "linear-gradient(90deg, #1a9fff, #6ee7ff)",
+                      transformOrigin: "left",
+                      animation: "timeLeftBar 0.5s cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
                   />
                 </div>
@@ -966,7 +981,7 @@ function Details() {
             )}
             {!!pills.length && (
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4em", marginTop: "0.7em" }}>
-                {pills.map((text) => (
+                {pills.map((text, i) => (
                   <div
                     key={text}
                     style={{
@@ -976,6 +991,9 @@ function Details() {
                       background: "rgba(255,255,255,0.12)",
                       textShadow: "none",
                       color: "#dfe3e6",
+                      animation: "timeLeftFade 0.34s ease-out",
+                      animationDelay: `${i * 35}ms`,
+                      animationFillMode: "backwards",
                     }}
                   >
                     {text}
@@ -1150,7 +1168,7 @@ const patch: Patch = (type, props, jsx) => {
   // home rows (Play Next); the top row doesn't need it.
   const extraTitle = Array.isArray(props.games) && "name" in props ? extraRowTitle(props.games) : undefined;
   if (extraTitle)
-    return { ...props, name: extraTitle, "aria-label": extraTitle, onItemFocus: onFocusFor(props.onItemFocus, extraTitle) };
+    return { ...props, name: extraTitle, "aria-label": extraTitle };
   // home: add the extra rows after the home row's block
   // (not again inside the panel made for them: it holds the same block)
   if (
@@ -1166,11 +1184,7 @@ const patch: Patch = (type, props, jsx) => {
     !shared.ours.has(props.games) &&
     ("showFeaturedItem" in props || "refOnItemFocus" in props)
   )
-    return {
-      ...props,
-      games: rowGames(props.games),
-      ...("onItemFocus" in props ? { onItemFocus: onFocusFor(props.onItemFocus, "main") } : {}),
-    };
+    return { ...props, games: rowGames(props.games) };
   // library: add the tab (once; the inner tab bar gets the same list)
   if (Array.isArray(props.tabs) && "eSortBy" in props && !props.tabs.some((t: any) => t.id === TAB_ID)) {
     const template = props.tabs.find((t: any) => t.content?.props?.collection);
@@ -1328,7 +1342,9 @@ function Content() {
 export default definePlugin(() => {
   shared.patch = patch;
   const rehook = setInterval(hookSteam, 2000);
+  const focusPoll = setInterval(followFocus, 120);
   hookSteam();
+  followFocus();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let ready = false;
@@ -1350,6 +1366,7 @@ export default definePlugin(() => {
     onDismount() {
       clearTimeout(timer);
       clearInterval(rehook);
+      clearInterval(focusPoll);
       // the wrapper stays and passes everything through
       if (shared.patch === patch) shared.patch = null;
     },
