@@ -95,13 +95,14 @@ const reviewFactor = (review?: number) =>
 const MIN_STARTED_MINUTES = 10;
 const MIN_STARTED_SHARE = 0.01;
 // Played with a controller: Steam's Full or Partial Controller Support store
-// category (28, 18), Xbox controller support, or Steam Deck Verified (3).
+// category (28, 18), Xbox controller support, or Steam Deck Verified (3) or
+// Playable (2; Roadwarden has no controller category but plays fine).
 // Non-Steam tiles are emulators: always. The rest go in the keyboard & mouse row.
 const isController = (a: any) =>
   isShortcut(a) ||
   (Array.isArray(a.store_category) && a.store_category.some((c: number) => c === 28 || c === 18)) ||
   a.xbox_controller_support > 0 ||
-  a.steam_deck_compat_category === 3;
+  a.steam_deck_compat_category >= 2;
 // VR only: Steam's VR Only store category (54). Those get a row of their own.
 const isVrOnly = (a: any) => Array.isArray(a.store_category) && a.store_category.includes(54);
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
