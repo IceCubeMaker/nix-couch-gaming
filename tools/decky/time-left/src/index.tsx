@@ -434,6 +434,8 @@ function withExtraRows(children: any[], jsx: any, panel: any) {
 // carrying the selected apps (rgApps). Our items go at the end, made with
 // Steam's own menu item and separator types taken from the same menu.
 function withGameMenuItems(children: any[], jsx: any) {
+  // Steam's menu hands the same items on to an inner element: add them once
+  if (children.some((c: any) => String(c?.key ?? "").startsWith("tl-"))) return children;
   const apps = children.find((c: any) => Array.isArray(c?.props?.rgApps))?.props.rgApps;
   const item = children.find((c: any) => c?.props?.onSelected)?.type;
   if (!item || !Array.isArray(apps) || apps.length !== 1) return children;
