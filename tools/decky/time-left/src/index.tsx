@@ -62,6 +62,49 @@ const getEstimates = callable<
   "get_estimates",
 );
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
+interface Unlock {
+  icon: string;
+  name: string;
+  who: string;
+  when: number;
+}
+const getRaUnlocks = callable<[appid: number], { mine: Unlock[]; friends: Unlock[] }>("get_ra_unlocks");
+
+// Recent unlocks in a game: yours and your friends', newest first, three each.
+// Steam games from Steam's client, non-Steam tiles from RetroAchievements.
+async function recentUnlocks(appid: number): Promise<Unlock[]> {
+  const a = appStore.GetAppOverviewByAppID(appid);
+  if (isShortcut(a)) {
+    const ra = await getRaUnlocks(appid).catch(() => ({ mine: [], friends: [] }));
+    return [...ra.mine, ...ra.friends];
+  }
+  const apps = (window as any).SteamClient?.Apps;
+  const achieved = (r: any, who: string): Unlock[] =>
+    (r?.data?.rgAchievements ?? [])
+      .filter((x: any) => x.bAchieved && x.rtUnlocked)
+      .map((x: any) => ({ icon: x.strImage, name: x.strName, who, when: x.rtUnlocked }));
+  const byTime = (x: Unlock, y: Unlock) => y.when - x.when;
+  const mine = achieved(await apps?.GetMyAchievementsForApp(String(appid)).catch(() => null), "You").sort(byTime);
+  const friendIds: string[] = (await apps?.GetFriendsWhoPlay(appid).catch(() => [])) ?? [];
+  const big = (globalThis as any).BigInt;
+  const friends: Unlock[] = [];
+  for (const sid of friendIds.slice(0, 10)) {
+    const account = Number(big(sid) - big("76561197960265728"));
+    const f = (window as any).friendStore?.allFriends?.find((x: any) => x.m_unAccountID === account);
+    const who = f?.m_strNickname || f?.m_persona?.m_strPlayerName || "A friend";
+    friends.push(...achieved(await apps.GetFriendAchievementsForApp(String(appid), sid).catch(() => null), who));
+  }
+  return [...mine.slice(0, 3), ...friends.sort(byTime).slice(0, 3)];
+}
+
+function ago(when: number): string {
+  const days = Math.floor((Date.now() / 1000 - when) / 86400);
+  if (days < 1) return "today";
+  if (days < 2) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  return new Date(when * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 const getDetails = callable<[appid: number, name: string], StoreDetails>("get_details");
 interface StoreDetails {
   description?: string;
@@ -387,6 +430,7 @@ const DETAILS_HEIGHT = "46vh";
 let focused: number | undefined = (shared as any).focused;
 const focusListeners = new Set<() => void>();
 const detailsCache = new Map<number, StoreDetails>();
+const unlockCache = new Map<number, Unlock[]>();
 
 // The focused row's block is scrolled to just below the panel (Steam only
 // scrolls once a tile is entirely off screen, and not past the panel).
@@ -495,9 +539,9 @@ function logoFor(appid: number): string | undefined {
 // Logos come in every shape, often with transparent margins. Each is cropped
 // to its visible pixels and sized to the same area (wide ones lower, compact
 // ones taller) within a box, so they look equally big.
-const LOGO_AREA = 0.022; // share of the screen's area
+const LOGO_AREA = 0.018; // share of the screen's area
 const LOGO_MAX_W = 0.32; // of the screen's width
-const LOGO_MAX_H = 0.2; // of its height
+const LOGO_MAX_H = 0.16; // of its height
 const logoBoxes = new Map<string, { w: number; h: number; crop?: string }>();
 
 function measureLogo(img: HTMLImageElement) {
@@ -587,6 +631,16 @@ function heroFor(appid: number): string | undefined {
 // Used twice with identical geometry: as the page background (pinned to the
 // screen) and as the details panel's own background, so the rows scrolling
 // up under the panel are hidden without a visible edge.
+// A slow drift of the ambient picture. Both copies (page and panel) run the
+// same animation from one shared start time, so they stay in step.
+const DRIFT_SECONDS = 40;
+const DRIFT_START = ((shared as any).driftStart ??= Date.now());
+const DRIFT_CSS = `@keyframes timeLeftDrift {
+  0% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-4%, 3%) scale(1.08); }
+  100% { transform: translate(3%, -2%) scale(1.04); }
+}`;
+
 function AmbientLayers() {
   const [layers, setLayers] = useState<{ src: string; key: number }[]>([]);
   useEffect(() => {
@@ -614,23 +668,33 @@ function AmbientLayers() {
         background: "#0e141b",
       }}
     >
-      {layers.map((layer, i) => (
-        <img
-          key={layer.key}
-          src={layer.src}
-          style={{
-            position: "absolute",
-            top: "-15%",
-            left: "-15%",
-            width: "130%",
-            height: "130%",
-            objectFit: "cover",
-            filter: "blur(80px) saturate(1.6) brightness(0.55)",
-            opacity: i === layers.length - 1 ? 1 : 0,
-            transition: "opacity 0.6s",
-          }}
-        />
-      ))}
+      <style>{DRIFT_CSS}</style>
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          animation: `timeLeftDrift ${DRIFT_SECONDS}s ease-in-out infinite alternate`,
+          animationDelay: `-${((Date.now() - DRIFT_START) / 1000) % (2 * DRIFT_SECONDS)}s`,
+        }}
+      >
+        {layers.map((layer, i) => (
+          <img
+            key={layer.key}
+            src={layer.src}
+            style={{
+              position: "absolute",
+              top: "-15%",
+              left: "-15%",
+              width: "130%",
+              height: "130%",
+              objectFit: "cover",
+              filter: "blur(80px) saturate(1.6) brightness(0.55)",
+              opacity: i === layers.length - 1 ? 1 : 0,
+              transition: "opacity 0.6s",
+            }}
+          />
+        ))}
+      </div>
       <div
         style={{
           position: "absolute",
@@ -656,6 +720,21 @@ function Details() {
   const [appid, setAppid] = useState(focused);
   const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
   const [noLogo, setNoLogo] = useState<Record<number, boolean>>({});
+  const [unlocks, setUnlocks] = useState<Unlock[]>([]);
+  useEffect(() => {
+    setUnlocks(appid ? unlockCache.get(appid) ?? [] : []);
+    if (!appid || unlockCache.has(appid)) return;
+    let gone = false;
+    const timer = setTimeout(async () => {
+      const list = await recentUnlocks(appid).catch(() => []);
+      unlockCache.set(appid, list);
+      if (!gone) setUnlocks(list);
+    }, 500);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [appid]);
   useEffect(() => {
     const f = () => setAppid(focused);
     focusListeners.add(f);
@@ -762,7 +841,7 @@ function Details() {
                   color: "#d5dade",
                   maxWidth: "46em",
                   display: "-webkit-box",
-                  WebkitLineClamp: 3,
+                  WebkitLineClamp: unlocks.length ? 2 : 3,
                   WebkitBoxOrient: "vertical",
                   overflow: "hidden",
                 }}
@@ -771,6 +850,26 @@ function Details() {
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
+            {!!unlocks.length && (
+              <div style={{ display: "flex", gap: "1.2em", marginTop: "0.9em", textShadow: "none" }}>
+                {unlocks.slice(0, 4).map((u) => (
+                  <div key={u.who + u.name + u.when} style={{ display: "flex", alignItems: "center", gap: "0.5em", minWidth: 0 }}>
+                    <img
+                      src={u.icon}
+                      style={{ width: "2.6em", height: "2.6em", borderRadius: 4, flexShrink: 0, boxShadow: "0 2px 8px rgba(0,0,0,0.5)" }}
+                    />
+                    <div style={{ minWidth: 0, maxWidth: "11em" }}>
+                      <div style={{ fontSize: "0.75em", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {u.name}
+                      </div>
+                      <div style={{ fontSize: "0.68em", color: "#9aa4ad", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {u.who} · {ago(u.when)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           {picture && (
             <img

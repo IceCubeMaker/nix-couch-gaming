@@ -219,6 +219,8 @@ class Plugin:
         self.tags_path = os.path.join(self.settings_dir, "steam-tags.json")
         self.details_path = os.path.join(self.settings_dir, "store-details.json")
         self.tags_retry = 0.0
+        self._ra_unlocks = {}
+        self._ra_follows = (0.0, [])
 
         self.hltb_cache = {}
         self.ra_cache = {"consoles": {}, "games": {}}
@@ -854,6 +856,61 @@ class Plugin:
             except Exception:
                 pass
         return record
+
+    async def get_ra_unlocks(self, appid: int) -> dict:
+        """Recent RetroAchievements unlocks for a ROM tile: yours and those of
+        the people you follow, newest first (kept an hour)."""
+        appid = int(appid)
+        game = self.ra_cache.get("games", {}).get(str(appid), {})
+        game_id = int(game.get("game", 0) or 0) if isinstance(game, dict) else 0
+        if not (game_id and self.ra_enabled):
+            return {"mine": [], "friends": []}
+        cached = self._ra_unlocks.get(appid)
+        if cached and time.time() - cached[0] < 3600:
+            return cached[1]
+        try:
+            result = await asyncio.to_thread(self._fetch_ra_unlocks, game_id)
+        except Exception:
+            return cached[1] if cached else {"mine": [], "friends": []}
+        self._ra_unlocks[appid] = (time.time(), result)
+        return result
+
+    def _fetch_ra_unlocks(self, game_id):
+        badge = "https://media.retroachievements.org/Badge/{}.png"
+
+        def unlocks(user, who):
+            info = self._ra_request(
+                "API_GetGameInfoAndUserProgress.php", {"y": self.ra_key, "u": user, "g": game_id}
+            )
+            out = []
+            for item in (info.get("Achievements") or {}).values():
+                date = item.get("DateEarnedHardcore") or item.get("DateEarned")
+                if not date:
+                    continue
+                try:
+                    when = time.mktime(time.strptime(date, "%Y-%m-%d %H:%M:%S"))
+                except ValueError:
+                    continue
+                out.append({"icon": badge.format(item.get("BadgeName", "")), "name": item.get("Title", ""),
+                            "who": who, "when": int(when)})
+            return sorted(out, key=lambda u: -u["when"])
+
+        mine = unlocks(self.ra_username, "You")[:3]
+        if time.time() - self._ra_follows[0] > _CACHE_7_DAYS:
+            try:
+                follows = self._ra_request("API_GetUsersIFollow.php", {"y": self.ra_key, "c": 50})
+                names = [r.get("User") for r in follows.get("Results", []) if r.get("User")]
+            except Exception:
+                names = []
+            self._ra_follows = (time.time(), names)
+        friends = []
+        for name in self._ra_follows[1][:8]:
+            try:
+                friends += unlocks(name, name)
+            except Exception:
+                continue
+        friends.sort(key=lambda u: -u["when"])
+        return {"mine": mine, "friends": friends[:3]}
 
     def _wikipedia_summary(self, title):
         """First sentences of the best Wikipedia match for a game title."""
