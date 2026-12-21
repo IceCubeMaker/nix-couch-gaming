@@ -956,7 +956,7 @@ function Details() {
       gone = true;
       clearTimeout(timer);
     };
-  }, [appid]);
+  }, [shown]);
   const a = shown ? appStore.GetAppOverviewByAppID(shown) : undefined;
   const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
   const extra = [info?.genres?.join(", "), info?.developer, info?.released].filter(Boolean).join("  ·  ");
