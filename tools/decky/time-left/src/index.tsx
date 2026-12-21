@@ -218,6 +218,8 @@ const changed = () => {
 };
 
 const isShortcut = (a: any) => a.app_type === 1073741824;
+// RetroArch is the launcher RetroAchievements runs in, not a game to show.
+const HIDDEN_HOME_APPS = new Set([1118310]);
 const lastPlayed = (a: any) => a.rt_last_time_locally_played || a.rt_last_time_played || 0;
 
 // Games with any playtime: Steam's own minutes, or for non-Steam tiles (ROMs)
@@ -226,6 +228,7 @@ function playedGames(): any[] {
   const est = state.estimates?.games ?? {};
   const raStarted = new Set(state.estimates?.ra_started ?? []);
   return appStore.allApps.filter((a: any) => {
+    if (HIDDEN_HOME_APPS.has(a.appid)) return false;
     if (isShortcut(a)) return (est[a.appid]?.playtime ?? 0) > 0 || lastPlayed(a) > 0 || raStarted.has(a.appid);
     return a.app_type === 1 && a.minutes_playtime_forever > 0;
   });
@@ -282,6 +285,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         appid: a.appid,
         name: a.display_name,
         hoursLeft: hltb * (1 - progress),
+        last: lastPlayed(a),
         progress,
         weekHours: (e?.momentum ?? 0) / 60,
         multiplayer: isMultiplayer(a),
@@ -315,7 +319,21 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
   // endless: most played first
   endless.sort((x, y) => (y.minutes ?? 0) - (x.minutes ?? 0));
-  return { story: [...withEstimate, ...without], endless };
+  const story: Ranked[] = [...withEstimate, ...without];
+  // The first tile is always the most recently played game. It is taken out
+  // of wherever it ranked (including the endless row); everything else keeps
+  // the recommendation order above.
+  const all: Ranked[] = [...story, ...endless];
+  let recent: Ranked | undefined;
+  for (const r of all) if ((r.last ?? 0) > (recent?.last ?? 0)) recent = r;
+  if (recent && (recent.last ?? 0) > 0) {
+    const inStory = story.indexOf(recent);
+    if (inStory >= 0) story.splice(inStory, 1);
+    const inEndless = endless.indexOf(recent as any);
+    if (inEndless >= 0) endless.splice(inEndless, 1);
+    story.unshift(recent);
+  }
+  return { story, endless };
 }
 
 // Steam shows no playtime for non-Steam tiles: it doesn't read their
@@ -420,7 +438,7 @@ function rowGames(games: number[]): number[] {
     // Steam puts a running game first, followed by a copy of it with appid 0.
     const keep = games[1] === 0 ? games.slice(0, 2) : [];
     const ids = state.ranked
-      .filter((r) => r.controller !== false && !r.vr)
+      .filter((r) => !HIDDEN_HOME_APPS.has(r.appid) && r.controller !== false && !r.vr)
       .map((r) => r.appid)
       .filter((id) => id !== keep[0]);
     // the details panel starts with the row's first game
@@ -500,14 +518,16 @@ let followedTile: Element | null = null;
 let focusTimer: ReturnType<typeof setTimeout> | undefined;
 function setFocus(appid: number) {
   if (appid <= 0) return;
-  // Wait for the focus to settle: scrolling through a row must not run a
-  // crossfade for every tile the user passes.
+  // Commit only after focus has dwelt on one game: scrolling through a row,
+  // even slowly, must not crossfade the top half for each tile passed. Any
+  // further focus change restarts the wait, so the panel follows the game
+  // the user actually settled on.
   if (focusTimer) clearTimeout(focusTimer);
   focusTimer = setTimeout(() => {
     if (appid === focus.appid) return;
     focus.appid = appid;
     focus.listeners.forEach((f) => f());
-  }, 220);
+  }, 500);
 }
 function followFocus() {
   // The plugin runs in SharedJSContext; the gamepad UI and its panel live in
@@ -786,7 +806,7 @@ function AmbientLayers() {
           animationDelay: `-${((Date.now() - DRIFT_START) / 1000) % (2 * DRIFT_SECONDS)}s`,
         }}
       >
-        {layers.map((layer, i) => (
+        {layers.map((layer) => (
           <img
             key={layer.key}
             src={layer.src}
@@ -798,8 +818,11 @@ function AmbientLayers() {
               height: "130%",
               objectFit: "cover",
               filter: "blur(80px) saturate(1.6) brightness(0.55)",
-              opacity: i === layers.length - 1 && visibleKey === layer.key ? 1 : 0,
-              transition: "opacity 0.6s",
+              // Keep the old layer up until the new one has loaded, then
+              // crossfade slowly: fading the old one out on arrival dips to
+              // the base colour before the new art is ready to show.
+              opacity: visibleKey === layer.key ? 1 : 0,
+              transition: "opacity 1.1s ease-in-out",
             }}
           />
         ))}
@@ -1117,7 +1140,10 @@ function Details() {
 }
 
 const isOurRow = (el: any) =>
-  el?.props && Array.isArray(el.props.games) && shared.ours.has(el.props.games) && "showFeaturedItem" in el.props;
+  el?.props &&
+  Array.isArray(el.props.games) &&
+  "showFeaturedItem" in el.props &&
+  (shared.ours.has(el.props.games) || (state.enabled && state.ranked.length > 0));
 
 // The home row sits at the bottom of a screen-high block over the big
 // background art (its heading + row container). The extra rows go after that
