@@ -10,7 +10,16 @@
 // further. A game played longer than its estimate, or marked finished, drops
 // out. Games without an
 // estimate (no HowLongToBeat match) follow, most recent first.
-import { ButtonItem, PanelSection, PanelSectionRow, ToggleField, staticClasses } from "@decky/ui";
+import {
+  ButtonItem,
+  Menu,
+  MenuItem,
+  PanelSection,
+  PanelSectionRow,
+  ToggleField,
+  showContextMenu,
+  staticClasses,
+} from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
 import { useEffect, useState } from "react";
 import { FaHourglassHalf } from "react-icons/fa";
@@ -20,12 +29,16 @@ interface Estimate {
   playtime: number | null;
   ra: { earned: number; total: number } | null;
   momentum?: number; // minutes played in the last 14 days, recent ones weighing more
+  review?: number | null; // HowLongToBeat user rating, 0-100
+  endless_name?: boolean; // a non-Steam tile named like an endless game (Rocket League, …)
 }
 interface Estimates {
   games: Record<string, Estimate>;
   pending: number;
   ra_enabled: boolean;
   ra_started?: number[];
+  endless?: Record<string, boolean>; // marked by hand: endless (true) or story (false)
+  endless_tags?: number[]; // Steam tag ids that make a game endless
   finished: number[];
 }
 interface Ranked {
@@ -35,6 +48,8 @@ interface Ranked {
   progress?: number;
   weekHours?: number;
   multiplayer?: boolean;
+  review?: number;
+  last?: number;
 }
 
 const getEstimates = callable<
@@ -44,6 +59,7 @@ const getEstimates = callable<
   "get_estimates",
 );
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
+const setEndless = callable<[appid: number, endless: boolean | null], Record<string, boolean>>("set_endless");
 
 declare const appStore: any;
 declare const SP_REACT: any;
@@ -64,15 +80,27 @@ const MULTIPLAYER_BOOST = 1.25;
 const MULTIPLAYER_CATEGORIES = new Set([1, 9, 24, 36, 37, 38, 39, 44, 47, 48, 49]);
 const isMultiplayer = (a: any) =>
   Array.isArray(a.store_category) && a.store_category.some((c: number) => MULTIPLAYER_CATEGORIES.has(c));
+// Review scores: Steam's own (without review bombs), else HowLongToBeat's
+// rating. 75% is neutral; 95% sorts like 20% fewer hours left, 55% like 20%
+// more (at most 1.25x either way).
+const REVIEW_NEUTRAL = 75;
+const reviewFactor = (review?: number) =>
+  review ? Math.min(1.25, Math.max(0.8, 1 + (review - REVIEW_NEUTRAL) / 100)) : 1;
+// Started = played at least 10 minutes, or 1% of the game's HowLongToBeat
+// length if that is more (30 min for a 50 h game); earned achievements count
+// as started too. A quick look at a game doesn't put it on the home page.
+const MIN_STARTED_MINUTES = 10;
+const MIN_STARTED_SHARE = 0.01;
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
 const ENABLED_KEY = "time-left:enabled";
 // The last ranking, so Steam's first render after a start already uses it
 // (Steam fills its app list a while after plugins load).
 const RANKED_KEY = "time-left:ranked";
+const ENDLESS_KEY = "time-left:endless";
 
-function savedRanking(): Ranked[] {
+function savedRanking(key: string): Ranked[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(RANKED_KEY) ?? "[]");
+    const saved = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(saved) ? saved : [];
   } catch {
     return [];
@@ -82,7 +110,8 @@ function savedRanking(): Ranked[] {
 const state = {
   enabled: localStorage.getItem(ENABLED_KEY) !== "false",
   estimates: null as Estimates | null,
-  ranked: savedRanking(),
+  ranked: savedRanking(RANKED_KEY),
+  endless: savedRanking(ENDLESS_KEY), // endless games, most played lately first
   version: 0,
   listeners: new Set<() => void>(),
 };
@@ -105,15 +134,34 @@ function playedGames(): any[] {
   });
 }
 
-function rank(): Ranked[] {
+// Endless: no story to finish (Rocket League, Civilization). Marked by hand,
+// else a Steam game whose five most voted tags include one of the backend's
+// endless tags (4X, Sandbox, Sports, …), or a non-Steam tile named like one.
+function isEndless(a: any, e?: Estimate): boolean {
+  const marked = state.estimates?.endless?.[a.appid];
+  if (marked !== undefined) return marked;
+  if (isShortcut(a)) return !!e?.endless_name;
+  const tags = state.estimates?.endless_tags ?? [];
+  return Array.isArray(a.store_tag) && a.store_tag.slice(0, 5).some((t: number) => tags.includes(t));
+}
+
+function rank(): { story: Ranked[]; endless: Ranked[] } {
   const est = state.estimates;
-  if (!est) return [];
+  if (!est) return { story: [], endless: [] };
   const finished = new Set(est.finished);
+  const endless: Ranked[] = [];
   const withEstimate: (Ranked & { installed: boolean })[] = [];
   const without: (Ranked & { installed: boolean; last: number })[] = [];
   for (const a of playedGames()) {
     if (finished.has(a.appid)) continue;
     const e = est.games[a.appid];
+    const played = isShortcut(a) ? e?.playtime ?? 0 : a.minutes_playtime_forever;
+    const earned = (e?.ra?.earned ?? 0) > 0;
+    if (!earned && played < Math.max(MIN_STARTED_MINUTES, (e?.hltb ?? 0) * 60 * MIN_STARTED_SHARE)) continue;
+    if (isEndless(a, e)) {
+      endless.push({ appid: a.appid, name: a.display_name, weekHours: (e?.momentum ?? 0) / 60, last: lastPlayed(a) });
+      continue;
+    }
     const minutes = isShortcut(a) ? e?.playtime ?? 0 : a.minutes_playtime_forever;
     const hltb = e?.hltb ?? 0;
     // The further of the two: a ROM without achievements, or one that isn't
@@ -133,6 +181,7 @@ function rank(): Ranked[] {
         progress,
         weekHours: (e?.momentum ?? 0) / 60,
         multiplayer: isMultiplayer(a),
+        review: (isShortcut(a) ? undefined : a.review_percentage_without_bombs) || e?.review || undefined,
         installed,
       });
     else without.push({ appid: a.appid, name: a.display_name, progress, installed, last: lastPlayed(a) });
@@ -140,15 +189,18 @@ function rank(): Ranked[] {
   // installed first: a game that isn't downloaded can't be played right now
   // Fewest hours left first, weighed by how much of the game is left: 10 h
   // left with 80% done sorts like 2 h (the caption still says 10 h).
-  // Played in the last two weeks divides it further (momentum), and a
-  // multiplayer game gets a little boost.
+  // Played in the last two weeks divides it further (momentum), a
+  // multiplayer game gets a little boost, and good reviews pull a game up.
   const score = (r: Ranked) =>
     (r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0))) /
     (1 + Math.min(r.weekHours ?? 0, MOMENTUM_CAP) / MOMENTUM_HOURS) /
-    (r.multiplayer ? MULTIPLAYER_BOOST : 1);
+    (r.multiplayer ? MULTIPLAYER_BOOST : 1) /
+    reviewFactor(r.review);
   withEstimate.sort((x, y) => +y.installed - +x.installed || score(x) - score(y));
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
-  return [...withEstimate, ...without];
+  // endless: most played lately (momentum), then most recently played
+  endless.sort((x, y) => (y.weekHours ?? 0) - (x.weekHours ?? 0) || (y.last ?? 0) - (x.last ?? 0));
+  return { story: [...withEstimate, ...without], endless };
 }
 
 // Steam shows no playtime for non-Steam tiles: it doesn't read their
@@ -184,8 +236,11 @@ async function refresh(): Promise<boolean> {
   if ((state.estimates.ra_started ?? []).some((id) => !asked.has(id)))
     state.estimates = await getEstimates(playedGames().map(ask));
   showShortcutPlaytime();
-  state.ranked = rank();
-  if (state.ranked.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(state.ranked));
+  const { story, endless } = rank();
+  state.ranked = story;
+  state.endless = endless;
+  if (story.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(story));
+  localStorage.setItem(ENDLESS_KEY, JSON.stringify(endless));
   changed();
   return true;
 }
@@ -257,6 +312,37 @@ function timeLeftTab(template: any, jsx: any) {
 // The home row's heading, in Steam's language ("Recent Games").
 let recentTitle: string | undefined;
 const RECOMMENDED_TITLE = "Recommended Games";
+const ENDLESS_TITLE = "Endless Games";
+
+let endlessRow: { version: number; games: number[] } | null = null;
+function endlessGames(): number[] {
+  if (endlessRow?.version !== state.version) {
+    const games = state.endless.slice(0, ROW_SIZE).map((r) => r.appid);
+    shared.ours.add(games);
+    endlessRow = { version: state.version, games };
+  }
+  return endlessRow.games;
+}
+const isOurRow = (el: any) =>
+  el?.props && Array.isArray(el.props.games) && shared.ours.has(el.props.games) && "showFeaturedItem" in el.props;
+
+// The Endless Games row: a copy of the home row's heading and row, below it.
+function withEndlessRow(children: any[]) {
+  const games = endlessGames();
+  const row = children.find(isOurRow);
+  const heading = children.find((c) => c && c !== row && c.props);
+  if (!games.length || !row || !heading) return children;
+  const { cloneElement } = SP_REACT;
+  const [title, ...rest] = [].concat(heading.props.children ?? []) as any[];
+  return [
+    ...children,
+    cloneElement(heading, { key: "time-left-endless-heading" }, [
+      title?.props ? cloneElement(title, { key: "title" }, ENDLESS_TITLE) : ENDLESS_TITLE,
+      ...rest.filter((c) => c?.props && typeof c.type === "string").map((c, i) => cloneElement(c, { key: i })),
+    ]),
+    cloneElement(row, { key: "time-left-endless", games, autoFocus: false, showFeaturedItem: false }),
+  ];
+}
 
 const patch: Patch = (type, props, jsx) => {
   if (!state.enabled || state.ranked.length === 0) return props;
@@ -265,6 +351,12 @@ const patch: Patch = (type, props, jsx) => {
     recentTitle ??= (window as any).LocalizationManager?.LocalizeString?.("#Showcase_RecentGames");
     return props.children === recentTitle ? { ...props, children: RECOMMENDED_TITLE } : props;
   }
+  // home: the Endless Games row's own name (Steam names the row it renders)
+  if (Array.isArray(props.games) && props.games === endlessRow?.games && "name" in props)
+    return { ...props, name: ENDLESS_TITLE, "aria-label": ENDLESS_TITLE };
+  // home: add the Endless Games row after the (already patched) home row
+  if (type === "div" && Array.isArray(props.children) && props.children.some(isOurRow))
+    return { ...props, children: withEndlessRow(props.children) };
   // home: Recent Games row and its background
   if (
     Array.isArray(props.games) &&
@@ -341,6 +433,19 @@ function Content() {
     await setFinished(appid, finished);
     await refresh();
   };
+  const markEndless = async (appid: number, endless: boolean) => {
+    await setEndless(appid, endless);
+    await refresh();
+  };
+  const options = (r: Ranked, endless: boolean) =>
+    showContextMenu(
+      <Menu label={r.name}>
+        <MenuItem onSelected={() => mark(r.appid, true)}>{endless ? "Not playing it anymore" : "Finished"}</MenuItem>
+        <MenuItem onSelected={() => markEndless(r.appid, !endless)}>
+          {endless ? "Has a story to finish" : "Endless (no story to finish)"}
+        </MenuItem>
+      </Menu>,
+    );
   const finishedNames = (est?.finished ?? []).map((id) => ({
     appid: id,
     name: appStore.GetAppOverviewByAppID(id)?.display_name ?? String(id),
@@ -381,13 +486,29 @@ function Content() {
                   ? `${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`
                   : "No estimate"
               }
-              onClick={() => mark(r.appid, true)}
+              onClick={() => options(r, false)}
             >
-              Finished
+              …
             </ButtonItem>
           </PanelSectionRow>
         ))}
       </PanelSection>
+      {state.endless.length > 0 && (
+        <PanelSection title="Endless">
+          {state.endless.slice(0, ROW_SIZE).map((r) => (
+            <PanelSectionRow key={r.appid}>
+              <ButtonItem
+                layout="inline"
+                label={r.name}
+                description={r.weekHours ? `${hours(r.weekHours)} lately` : undefined}
+                onClick={() => options(r, true)}
+              >
+                …
+              </ButtonItem>
+            </PanelSectionRow>
+          ))}
+        </PanelSection>
+      )}
       {finishedNames.length > 0 && (
         <PanelSection title="Marked finished">
           {finishedNames.map((f) => (

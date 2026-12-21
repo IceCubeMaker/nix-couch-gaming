@@ -21,6 +21,34 @@ _HLTB_USER_AGENT = (
 )
 _RA_BASE = "https://retroachievements.org/API/"
 _CACHE_30_DAYS = 30 * 24 * 60 * 60
+# Records before version 2 lack the review score and searched No-Intro names
+# as they are (so "Legend of Zelda, The - ..." found nothing): looked up again
+# once nothing newer waits.
+_HLTB_RECORD_VERSION = 2
+_TAGS_URL = "https://store.steampowered.com/tagdata/populartags/english"
+# Steam store tags that make a game endless (no story to finish) when among
+# its five most voted. Non-Steam tiles have no tags; _ENDLESS_NAMES covers them.
+_ENDLESS_TAGS = {
+    "4X",
+    "Grand Strategy",
+    "Sandbox",
+    "Open World Survival Craft",
+    "Survival",
+    "Massively Multiplayer",
+    "MMORPG",
+    "Battle Royale",
+    "Sports",
+    "Racing",
+    "City Builder",
+    "Colony Sim",
+    "Automation",
+    "Social Deduction",
+    "Party Game",
+}
+_ENDLESS_NAMES = re.compile(
+    r"rocket league|mario kart|smash bros|tetris|mario party|wii sports|fall guys",
+    re.IGNORECASE,
+)
 _CACHE_7_DAYS = 7 * 24 * 60 * 60
 _CACHE_6_HOURS = 6 * 60 * 60
 _RETRY_SECONDS = 60 * 60
@@ -49,6 +77,14 @@ def _clean_name(name):
     name = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", name)
     name = re.sub(r"\s+Demo\s*$", "", name, flags=re.IGNORECASE)
     return " ".join(name.split())
+
+
+def _hltb_query(name):
+    """A search name: No-Intro's "Legend of Zelda, The - The Minish Cap" ->
+    "The Legend of Zelda: The Minish Cap"."""
+    name = _clean_name(name)
+    name = re.sub(r"^(.*?), (The|A|An)\b", r"\2 \1", name)
+    return name.replace(" - ", ": ")
 
 
 def _normalize_hltb_name(name):
@@ -178,6 +214,9 @@ class Plugin:
         self.ra_path = os.path.join(self.settings_dir, "ra.json")
         self.finished_path = os.path.join(self.settings_dir, "finished.json")
         self.history_path = os.path.join(self.settings_dir, "playtime-history.json")
+        self.endless_path = os.path.join(self.settings_dir, "endless.json")
+        self.tags_path = os.path.join(self.settings_dir, "steam-tags.json")
+        self.tags_retry = 0.0
 
         self.hltb_cache = {}
         self.ra_cache = {"consoles": {}, "games": {}}
@@ -273,6 +312,10 @@ class Plugin:
             }
         )
 
+        endless = self._read_json(self.endless_path, {})
+        self.endless = endless if isinstance(endless, dict) else {}
+        tags = self._read_json(self.tags_path, {})
+        self.tags = tags if isinstance(tags, dict) else {}
         history = self._read_json(self.history_path, {})
         self.history = history if isinstance(history, dict) else {}
 
@@ -694,10 +737,13 @@ class Plugin:
             playtime = self._get_playtime(appid) if game["shortcut"] else None
             total = playtime if game["shortcut"] else steam_minutes.get(appid)
             self._record_playtime(appid, total, now)
+            review = hltb_record.get("review") if isinstance(hltb_record, dict) else None
             results[str(appid)] = {
                 "hltb": hltb_value,
                 "playtime": playtime,
                 "ra": ra_value,
+                "review": review,  # HowLongToBeat user rating, 0-100
+                "endless_name": bool(game["shortcut"] and _ENDLESS_NAMES.search(game["name"])),
             }
         today = self._last_played_at(now)
         for appid_key, result in results.items():
@@ -714,8 +760,35 @@ class Plugin:
             "pending": self._pending_count(self.latest_games, time.time()),
             "ra_enabled": self.ra_enabled,
             "ra_started": ra_started,
+            "endless": dict(self.endless),
+            "endless_tags": self._endless_tag_ids(),
             "finished": list(self.finished),
         }
+
+    async def set_endless(self, appid: int, endless) -> dict:
+        """Mark a game endless (True), story (False) or back to automatic (None)."""
+        if endless is None:
+            self.endless.pop(str(int(appid)), None)
+        else:
+            self.endless[str(int(appid))] = bool(endless)
+        self._write_json(self.endless_path, self.endless)
+        return dict(self.endless)
+
+    def _endless_tag_ids(self):
+        names = self.tags.get("names") if isinstance(self.tags, dict) else None
+        if not isinstance(names, dict):
+            return []
+        return sorted(int(tagid) for tagid, name in names.items() if name in _ENDLESS_TAGS)
+
+    def _fetch_tags(self):
+        request = urllib.request.Request(_TAGS_URL, headers={"User-Agent": "Decky-Time-Left/1.0"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        names = {str(item["tagid"]): str(item["name"]) for item in data if "tagid" in item}
+        if not names:
+            raise ValueError("no Steam tags")
+        self.tags = {"fetched": time.time(), "names": names}
+        self._write_json(self.tags_path, self.tags)
 
     async def set_finished(self, appid: int, finished: bool) -> list:
         value = int(appid)
@@ -751,6 +824,13 @@ class Plugin:
             if self.hltb_retries.get(appid, 0) > now:
                 continue
             return game
+        # then refresh records from before the review score / name fix
+        for game in self.latest_games:
+            appid = game["appid"]
+            record = self.hltb_cache.get(str(appid))
+            if isinstance(record, dict) and record.get("v", 1) < _HLTB_RECORD_VERSION:
+                if self.hltb_retries.get(appid, 0) <= now:
+                    return game
         return None
 
     def _ra_jobs(self, now):
@@ -773,6 +853,19 @@ class Plugin:
     async def _work_queue(self):
         try:
             while True:
+                # Steam's tag names first: one quick request that decides
+                # which games are endless.
+                now = time.time()
+                if (
+                    now - float(self.tags.get("fetched", 0) or 0) > _CACHE_30_DAYS
+                    and self.tags_retry <= now
+                ):
+                    try:
+                        await asyncio.to_thread(self._fetch_tags)
+                    except Exception:
+                        self.tags_retry = time.time() + _RETRY_SECONDS
+                    continue
+
                 game = self._next_hltb_game(time.time())
                 if game:
                     appid = game["appid"]
@@ -784,11 +877,13 @@ class Plugin:
                     except Exception:
                         self.hltb_retries[appid] = time.time() + _RETRY_SECONDS
                     else:
-                        hours, matched_name = result
+                        hours, matched_name, review = result
                         self.hltb_cache[str(appid)] = {
                             "hours": hours,
                             "name": matched_name,
+                            "review": review,
                             "checked": time.time(),
+                            "v": _HLTB_RECORD_VERSION,
                         }
                         self._save_hltb()
                         decky.logger.info("hltb %s -> %s", game["name"], hours)
@@ -862,12 +957,12 @@ class Plugin:
         return payload
 
     def _lookup_hltb(self, query):
-        cleaned = _clean_name(query)
+        cleaned = _hltb_query(query)
         if self._hltb_token_data is None:
             self._refresh_hltb_token()
         body = {
             "searchType": "games",
-            "searchTerms": cleaned.split(),
+            "searchTerms": [w for w in (w.strip(",:;") for w in cleaned.split()) if w],
             "searchPage": 1,
             "size": 5,
             "searchOptions": {
@@ -922,7 +1017,7 @@ class Plugin:
 
         data = json.loads(response_text).get("data") or []
         if not data:
-            return 0.0, ""
+            return 0.0, "", None
         normalized_query = _normalize_hltb_name(cleaned)
         match = next(
             (
@@ -936,9 +1031,11 @@ class Plugin:
             hours = round(float(match.get("comp_main", 0) or 0) / 3600, 1)
         except (TypeError, ValueError):
             hours = 0.0
-        if hours == 0.0:
-            return 0.0, str(match.get("game_name", "") or "")
-        return hours, str(match.get("game_name", "") or "")
+        try:
+            review = int(match.get("review_score") or 0) or None
+        except (TypeError, ValueError):
+            review = None
+        return hours, str(match.get("game_name", "") or ""), review
 
     def _ra_request(self, endpoint, params):
         query = urllib.parse.urlencode(params)
