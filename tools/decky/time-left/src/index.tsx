@@ -706,12 +706,46 @@ const DRIFT_CSS = `@keyframes timeLeftDrift {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+@keyframes timeLeftOut {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-6px) scale(0.99); }
+}
+@keyframes timeLeftPop {
+  from { opacity: 0; transform: scale(0.94) translateY(6px); }
+  60% { opacity: 1; transform: scale(1.02); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes timeLeftPopOut {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(0.96) translateY(-4px); }
+}
 @media (prefers-reduced-motion: reduce) {
   [data-time-left-details] * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }`;
 
 function AmbientLayers() {
   const [layers, setLayers] = useState<{ src: string; key: number }[]>([]);
+  const [visibleKey, setVisibleKey] = useState<number | null>(null);
+  // A new layer must start transparent: mounting it at opacity 1 makes the
+  // background colours snap in while only the old layer fades out.
+  useEffect(() => {
+    const last = layers[layers.length - 1];
+    if (!last || visibleKey === last.key) return;
+    let done = false;
+    const pre = new Image();
+    const reveal = () => {
+      if (done) return;
+      done = true;
+      requestAnimationFrame(() => setVisibleKey(last.key));
+    };
+    if (pre.complete) reveal();
+    else {
+      pre.onload = reveal;
+      pre.onerror = reveal;
+    }
+    pre.src = last.src;
+    return () => { pre.onload = null; pre.onerror = null; };
+  }, [layers, visibleKey]);
   useEffect(() => {
     let n = 0;
     const show = () => {
@@ -758,7 +792,7 @@ function AmbientLayers() {
               height: "130%",
               objectFit: "cover",
               filter: "blur(80px) saturate(1.6) brightness(0.55)",
-              opacity: i === layers.length - 1 ? 1 : 0,
+              opacity: i === layers.length - 1 && visibleKey === layer.key ? 1 : 0,
               transition: "opacity 0.6s",
             }}
           />
@@ -823,7 +857,7 @@ function Ambient() {
 
 // The panel's picture: the game's screenshots one after another, crossfading.
 const SLIDE_SECONDS = 6;
-function Slideshow({ pictures, compact }: { pictures: string[]; compact: boolean }) {
+function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
     setIndex(0);
@@ -857,6 +891,9 @@ function Slideshow({ pictures, compact }: { pictures: string[]; compact: boolean
             objectFit: "cover",
             opacity: i === index ? 1 : 0,
             transition: "opacity 0.8s",
+            animation: i === index
+              ? (leaving ? "timeLeftPopOut 0.15s ease-in forwards" : "timeLeftPop 0.45s cubic-bezier(0.22, 1, 0.36, 1)")
+              : undefined,
           }}
         />
       ))}
@@ -866,23 +903,32 @@ function Slideshow({ pictures, compact }: { pictures: string[]; compact: boolean
 
 function Details() {
   const [appid, setAppid] = useState(focus.appid);
+  const [shown, setShown] = useState(focus.appid);
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (appid === shown) return;
+    setLeaving(true);
+    const ms = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 150;
+    const t = setTimeout(() => { setShown(appid); setLeaving(false); }, ms);
+    return () => clearTimeout(t);
+  }, [appid, shown]);
   const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
   const [noLogo, setNoLogo] = useState<Record<number, boolean>>({});
   const [unlocks, setUnlocks] = useState<Unlock[]>([]);
   useEffect(() => {
-    setUnlocks(appid ? unlockCache.get(appid) ?? [] : []);
-    if (!appid || unlockCache.has(appid)) return;
+    setUnlocks(shown ? unlockCache.get(shown) ?? [] : []);
+    if (!shown || unlockCache.has(shown)) return;
     let gone = false;
     const timer = setTimeout(async () => {
-      const list = await loadUnlocks(appid);
+      const list = await loadUnlocks(shown);
       if (!gone) setUnlocks(list);
-      for (const id of neighbours(appid)) await loadUnlocks(id);
+      for (const id of neighbours(shown)) await loadUnlocks(id);
     }, 120);
     return () => {
       gone = true;
       clearTimeout(timer);
     };
-  }, [appid]);
+  }, [shown]);
   useEffect(() => {
     const f = () => setAppid(focus.appid);
     focus.listeners.add(f);
@@ -891,25 +937,25 @@ function Details() {
     };
   }, []);
   useEffect(() => {
-    setInfo(appid ? detailsCache.get(appid) : undefined);
-    if (!appid || detailsCache.has(appid)) return;
+    setInfo(shown ? detailsCache.get(shown) : undefined);
+    if (!shown || detailsCache.has(shown)) return;
     let gone = false;
     // wait a moment: scrolling through a row shouldn't fetch every game
     const timer = setTimeout(async () => {
-      const details = await loadDetails(appid);
+      const details = await loadDetails(shown);
       if (!gone) setInfo(details);
-      for (const id of neighbours(appid)) await loadDetails(id);
+      for (const id of neighbours(shown)) await loadDetails(id);
     }, 250);
     return () => {
       gone = true;
       clearTimeout(timer);
     };
   }, [appid]);
-  const a = appid ? appStore.GetAppOverviewByAppID(appid) : undefined;
-  const r = appid ? state.ranked.find((x) => x.appid === appid) : undefined;
+  const a = shown ? appStore.GetAppOverviewByAppID(shown) : undefined;
+  const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
   const extra = [info?.genres?.join(", "), info?.developer, info?.released].filter(Boolean).join("  ·  ");
-  const pictures = info?.screenshots?.length ? info.screenshots : appid && heroFor(appid) ? [heroFor(appid)!] : [];
-  const pills = appid ? statsLine(appid).filter((p) => !p.startsWith("About ")) : [];
+  const pictures = info?.screenshots?.length ? info.screenshots : shown && heroFor(shown) ? [heroFor(shown)!] : [];
+  const pills = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
   const ref = useRef<HTMLDivElement>(null);
   const offset = useTopOffset(ref);
   return (
@@ -939,21 +985,23 @@ function Details() {
       {a && (
         <>
           <div
-            key={appid}
+            key={shown}
             style={{
               position: "relative",
               flex: 1,
               minWidth: 0,
               textShadow: "0 2px 12px rgba(0,0,0,0.6)",
-              animation: "timeLeftFade 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
+              animation: leaving
+                ? "timeLeftOut 0.15s ease-in forwards"
+                : "timeLeftFade 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
-            {logoFor(appid!) && !noLogo[appid!] ? (
+            {logoFor(shown!) && !noLogo[shown!] ? (
               <Logo
-                key={logoFor(appid!)}
-                src={logoFor(appid!)!}
+                key={logoFor(shown!)}
+                src={logoFor(shown!)!}
                 alt={prettyName(a.display_name)}
-                onFail={() => setNoLogo((old) => ({ ...old, [appid!]: true }))}
+                onFail={() => setNoLogo((old) => ({ ...old, [shown!]: true }))}
               />
             ) : (
               <div style={{ fontSize: "2.3em", fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.01em" }}>
@@ -1031,6 +1079,7 @@ function Details() {
                 width: "15em",
                 flexShrink: 0,
                 height: "100%",
+                animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftFade 0.34s ease-out",
               }}
             >
               <div style={{ fontSize: "0.7em", letterSpacing: "0.08em", textTransform: "uppercase", color: "#9aa4ad" }}>
@@ -1054,7 +1103,7 @@ function Details() {
               ))}
             </div>
           )}
-          {!!pictures.length && <Slideshow pictures={pictures} compact={!!unlocks.length} />}
+          {!!pictures.length && <Slideshow pictures={pictures} compact={!!unlocks.length} leaving={leaving} />}
         </>
       )}
     </div>
