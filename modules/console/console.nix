@@ -24,8 +24,13 @@ let
   # windows, which is also what Steam's in-game overlay expects.
   onMango = config.gaming.windowManager == "mango";
   sessionTarget = if onMango then "mango-session.target" else "graphical-session.target";
+  # A game stream counts as a screen too: a streaming host (e.g. a Sunshine
+  # prep command) that sizes the X screen for its client with no monitor
+  # attached touches $XDG_RUNTIME_DIR/stream-screen, and Big Picture starts
+  # for the stream.
   waitForScreen = pkgs.writeShellScript "steam-wait-for-screen" ''
-    until ${pkgs.xrandr}/bin/xrandr --current | ${pkgs.gnugrep}/bin/grep -q " connected"; do
+    until ${pkgs.xrandr}/bin/xrandr --current | ${pkgs.gnugrep}/bin/grep -q " connected" \
+        || [ -e "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/stream-screen" ]; do
       sleep 2
     done
   '';
