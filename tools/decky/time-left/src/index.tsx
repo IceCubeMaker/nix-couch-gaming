@@ -762,14 +762,18 @@ function AmbientLayers() {
     const reveal = () => {
       if (done) return;
       done = true;
-      requestAnimationFrame(() => setVisibleKey(last.key));
+      // Two frames: the new layer must be painted at opacity 0 before the
+      // change to 1, otherwise the browser skips the transition entirely.
+      requestAnimationFrame(() => requestAnimationFrame(() => setVisibleKey(last.key)));
     };
+    // Set src first: a fresh Image() reports complete=true with no src,
+    // which would reveal the new layer before its art has loaded.
+    pre.src = last.src;
     if (pre.complete) reveal();
     else {
       pre.onload = reveal;
       pre.onerror = reveal;
     }
-    pre.src = last.src;
     return () => { pre.onload = null; pre.onerror = null; };
   }, [layers, visibleKey]);
   useEffect(() => {
