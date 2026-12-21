@@ -936,15 +936,16 @@ function hideSteamFrontContent() {
     style.textContent = ".tl-hide-front-content { display: none !important; }";
     doc.head.appendChild(style);
   }
-  let best: Element | undefined;
+  // Hide every container of Steam's lower home content: the tab bar and
+  // the news strip are separate nodes, and React can split them further.
   for (const el of doc.querySelectorAll("div")) {
     const text = el.textContent || "";
-    if (text.includes("What's New") && text.includes("Friends") &&
-        !text.includes("@keyframes") && !el.querySelector("[data-time-left-details]")) {
-      if (!best || text.length < (best.textContent || "").length) best = el;
+    if (text.includes("@keyframes") || el.querySelector("[data-time-left-details]")) continue;
+    if ((text.includes("What's New") && text.includes("Friends")) ||
+        (text.includes("Yesterday") && text.includes("News"))) {
+      el.classList.add("tl-hide-front-content");
     }
   }
-  best?.classList.add("tl-hide-front-content");
 }
 
 function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
@@ -1490,7 +1491,7 @@ export default definePlugin(() => {
   // 2s poll left a visible window with the default menu on every start.
   const rehook = setInterval(hookSteam, 100);
   const focusPoll = setInterval(followFocus, 120);
-  const frontPoll = setInterval(hideSteamFrontContent, 300);
+  const frontPoll = setInterval(hideSteamFrontContent, 150);
   hookSteam();
   followFocus();
   hideSteamFrontContent();
