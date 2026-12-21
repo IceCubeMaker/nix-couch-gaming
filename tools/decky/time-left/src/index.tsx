@@ -50,6 +50,9 @@ interface Ranked {
   multiplayer?: boolean;
   review?: number;
   last?: number;
+  minutes?: number; // total playtime
+  controller?: boolean;
+  vr?: boolean;
 }
 
 const getEstimates = callable<
@@ -91,6 +94,16 @@ const reviewFactor = (review?: number) =>
 // as started too. A quick look at a game doesn't put it on the home page.
 const MIN_STARTED_MINUTES = 10;
 const MIN_STARTED_SHARE = 0.01;
+// Played with a controller: Steam's Full or Partial Controller Support store
+// category (28, 18), Xbox controller support, or Steam Deck Verified (3).
+// Non-Steam tiles are emulators: always. The rest go in the keyboard & mouse row.
+const isController = (a: any) =>
+  isShortcut(a) ||
+  (Array.isArray(a.store_category) && a.store_category.some((c: number) => c === 28 || c === 18)) ||
+  a.xbox_controller_support > 0 ||
+  a.steam_deck_compat_category === 3;
+// VR only: Steam's VR Only store category (54). Those get a row of their own.
+const isVrOnly = (a: any) => Array.isArray(a.store_category) && a.store_category.includes(54);
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
 const ENABLED_KEY = "time-left:enabled";
 // The last ranking, so Steam's first render after a start already uses it
@@ -159,7 +172,14 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
     const earned = (e?.ra?.earned ?? 0) > 0;
     if (!earned && played < Math.max(MIN_STARTED_MINUTES, (e?.hltb ?? 0) * 60 * MIN_STARTED_SHARE)) continue;
     if (isEndless(a, e)) {
-      endless.push({ appid: a.appid, name: a.display_name, weekHours: (e?.momentum ?? 0) / 60, last: lastPlayed(a) });
+      endless.push({
+        appid: a.appid,
+        name: a.display_name,
+        weekHours: (e?.momentum ?? 0) / 60,
+        last: lastPlayed(a),
+        minutes: played,
+        vr: isVrOnly(a),
+      });
       continue;
     }
     const minutes = isShortcut(a) ? e?.playtime ?? 0 : a.minutes_playtime_forever;
@@ -182,9 +202,20 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         weekHours: (e?.momentum ?? 0) / 60,
         multiplayer: isMultiplayer(a),
         review: (isShortcut(a) ? undefined : a.review_percentage_without_bombs) || e?.review || undefined,
+        controller: isController(a),
+        vr: isVrOnly(a),
         installed,
       });
-    else without.push({ appid: a.appid, name: a.display_name, progress, installed, last: lastPlayed(a) });
+    else
+      without.push({
+        appid: a.appid,
+        name: a.display_name,
+        progress,
+        installed,
+        last: lastPlayed(a),
+        controller: isController(a),
+        vr: isVrOnly(a),
+      });
   }
   // installed first: a game that isn't downloaded can't be played right now
   // Fewest hours left first, weighed by how much of the game is left: 10 h
@@ -198,8 +229,8 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
     reviewFactor(r.review);
   withEstimate.sort((x, y) => +y.installed - +x.installed || score(x) - score(y));
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
-  // endless: most played lately (momentum), then most recently played
-  endless.sort((x, y) => (y.weekHours ?? 0) - (x.weekHours ?? 0) || (y.last ?? 0) - (x.last ?? 0));
+  // endless: most played first
+  endless.sort((x, y) => (y.minutes ?? 0) - (x.minutes ?? 0));
   return { story: [...withEstimate, ...without], endless };
 }
 
@@ -283,7 +314,10 @@ function rowGames(games: number[]): number[] {
   return memoized(games, () => {
     // Steam puts a running game first, followed by a copy of it with appid 0.
     const keep = games[1] === 0 ? games.slice(0, 2) : [];
-    const ids = state.ranked.map((r) => r.appid).filter((id) => id !== keep[0]);
+    const ids = state.ranked
+      .filter((r) => r.controller !== false && !r.vr)
+      .map((r) => r.appid)
+      .filter((id) => id !== keep[0]);
     return [...keep, ...ids].slice(0, ROW_SIZE);
   });
 }
@@ -312,51 +346,159 @@ function timeLeftTab(template: any, jsx: any) {
 // The home row's heading, in Steam's language ("Recent Games").
 let recentTitle: string | undefined;
 const RECOMMENDED_TITLE = "Recommended Games";
+const KEYBOARD_TITLE = "Recommended for Keyboard & Mouse";
+const VR_TITLE = "VR Games";
 const ENDLESS_TITLE = "Endless Games";
 
-let endlessRow: { version: number; games: number[] } | null = null;
-function endlessGames(): number[] {
-  if (endlessRow?.version !== state.version) {
-    const games = state.endless.slice(0, ROW_SIZE).map((r) => r.appid);
-    shared.ours.add(games);
-    endlessRow = { version: state.version, games };
+// The rows added below the home row, each with its games for this ranking.
+let extraRows: { version: number; rows: { title: string; games: number[] }[] } | null = null;
+function extraRowGames() {
+  if (extraRows?.version !== state.version) {
+    const rows = [
+      { title: KEYBOARD_TITLE, games: state.ranked.filter((r) => r.controller === false && !r.vr).map((r) => r.appid) },
+      { title: ENDLESS_TITLE, games: state.endless.filter((r) => !r.vr).map((r) => r.appid) },
+      // VR: unfinished story games by the ranking, then endless ones by playtime
+      { title: VR_TITLE, games: [...state.ranked, ...state.endless].filter((r) => r.vr).map((r) => r.appid) },
+    ]
+      .map((row) => ({ ...row, games: row.games.slice(0, ROW_SIZE) }))
+      .filter((row) => row.games.length > 0);
+    rows.forEach((row) => shared.ours.add(row.games));
+    extraRows = { version: state.version, rows };
   }
-  return endlessRow.games;
+  return extraRows.rows;
 }
+const extraRowTitle = (games: any) => extraRows?.rows.find((row) => row.games === games)?.title;
+// Steam scrolls the home page only once a focused tile is entirely off
+// screen, so a lower row sat cut off at the bottom with its caption hidden.
+// Scroll so the focused row's heading is near the top instead.
+function scrollRowIntoView(title: string) {
+  requestAnimationFrame(() => {
+    const doc = (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document;
+    const heading = doc && [...doc.querySelectorAll("div")].find((d: any) => d.children.length === 0 && d.textContent === title);
+    let box = heading?.parentElement;
+    const style = (el: any) => el.ownerDocument.defaultView.getComputedStyle(el);
+    while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
+      box = box.parentElement;
+    if (!heading || !box) return;
+    const offset = heading.getBoundingClientRect().top - box.getBoundingClientRect().top - 40;
+    if (Math.abs(offset) > 8) box.scrollTo({ top: box.scrollTop + offset, behavior: "smooth" });
+  });
+}
+
 const isOurRow = (el: any) =>
   el?.props && Array.isArray(el.props.games) && shared.ours.has(el.props.games) && "showFeaturedItem" in el.props;
 
-// The Endless Games row: a copy of the home row's heading and row, below it.
-function withEndlessRow(children: any[]) {
-  const games = endlessGames();
-  const row = children.find(isOurRow);
-  const heading = children.find((c) => c && c !== row && c.props);
-  if (!games.length || !row || !heading) return children;
+// The home row sits at the bottom of a screen-high block over the big
+// background art (its heading + row container). The extra rows go after that
+// block, where Steam's own lower rows are, so they scroll like them: copies of
+// the block with the heading renamed, the row's games swapped and the block's
+// fixed height dropped.
+const isHomeRowBlock = (el: any) =>
+  el?.type === "div" && Array.isArray(el.props?.children) && el.props.children.some(isOurRow);
+
+// `panel` is Steam's focus panel the home page is built from: the home row's
+// block and the added rows go in one with flow-children column, so up/down
+// moves between the rows (as loose siblings, up from an added row jumped to
+// the search bar).
+function withExtraRows(children: any[], jsx: any, panel: any) {
+  const rows = extraRowGames();
+  const block = children.find(isHomeRowBlock);
+  if (!rows.length || !block) return children;
+  const row = block.props.children.find(isOurRow);
+  const heading = block.props.children.find((c: any) => c && c !== row && c.props);
+  if (!heading) return children;
   const { cloneElement } = SP_REACT;
   const [title, ...rest] = [].concat(heading.props.children ?? []) as any[];
-  return [
-    ...children,
-    cloneElement(heading, { key: "time-left-endless-heading" }, [
-      title?.props ? cloneElement(title, { key: "title" }, ENDLESS_TITLE) : ENDLESS_TITLE,
-      ...rest.filter((c) => c?.props && typeof c.type === "string").map((c, i) => cloneElement(c, { key: i })),
-    ]),
-    cloneElement(row, { key: "time-left-endless", games, autoFocus: false, showFeaturedItem: false }),
-  ];
+  const added = rows.map(({ title: text, games }) =>
+      jsx("div", {
+        key: `time-left-${text}`,
+        className: block.props.className,
+        style: { height: "auto", minHeight: 0, paddingBottom: "4em" },
+        children: [
+          cloneElement(heading, { key: "heading" }, [
+            title?.props ? cloneElement(title, { key: "title" }, text) : text,
+            ...rest.filter((c) => c?.props && typeof c.type === "string").map((c, i) => cloneElement(c, { key: i })),
+          ]),
+          cloneElement(row, { key: "row", games, autoFocus: false, showFeaturedItem: false }),
+        ],
+      }),
+  );
+  return children.map((child) =>
+    child === block
+      ? jsx(panel, { key: "time-left-rows", "flow-children": "column", children: [block, ...added] })
+      : child,
+  );
+}
+
+// Steam's game menu (Options button on a tile): its items include elements
+// carrying the selected apps (rgApps). Our items go at the end, made with
+// Steam's own menu item and separator types taken from the same menu.
+function withGameMenuItems(children: any[], jsx: any) {
+  const apps = children.find((c: any) => Array.isArray(c?.props?.rgApps))?.props.rgApps;
+  const item = children.find((c: any) => c?.props?.onSelected)?.type;
+  if (!item || !Array.isArray(apps) || apps.length !== 1) return children;
+  const app = apps[0];
+  const id = app.appid;
+  const est = state.estimates;
+  if (!est || !(app.app_type === 1 || isShortcut(app))) return children;
+  const after = async (call: Promise<unknown>) => {
+    await call;
+    await refresh();
+  };
+  const finished = est.finished.includes(id);
+  const endless = isEndless(app, est.games[id]);
+  const items = finished
+    ? [jsx(item, { key: "tl-unfinish", onSelected: () => after(setFinished(id, false)), children: "Mark as not finished" })]
+    : [
+        jsx(item, {
+          key: "tl-finish",
+          onSelected: () => after(setFinished(id, true)),
+          children: endless ? "Not playing it anymore" : "Mark as finished",
+        }),
+        jsx(item, {
+          key: "tl-endless",
+          onSelected: () => after(setEndless(id, !endless)),
+          children: endless ? "Mark as story game" : "Mark as endless",
+        }),
+      ];
+  return [...children, ...items];
 }
 
 const patch: Patch = (type, props, jsx) => {
+  // the game menu works with the sorting off too
+  if (typeof props.label === "string" && Array.isArray(props.children) && props.children.some((c: any) => c?.props?.rgApps))
+    return { ...props, children: withGameMenuItems(props.children, jsx) };
   if (!state.enabled || state.ranked.length === 0) return props;
   // home: the row's heading (Steam puts "Current Game" there while one runs)
   if (type === "div" && typeof props.children === "string") {
     recentTitle ??= (window as any).LocalizationManager?.LocalizeString?.("#Showcase_RecentGames");
     return props.children === recentTitle ? { ...props, children: RECOMMENDED_TITLE } : props;
   }
-  // home: the Endless Games row's own name (Steam names the row it renders)
-  if (Array.isArray(props.games) && props.games === endlessRow?.games && "name" in props)
-    return { ...props, name: ENDLESS_TITLE, "aria-label": ENDLESS_TITLE };
-  // home: add the Endless Games row after the (already patched) home row
-  if (type === "div" && Array.isArray(props.children) && props.children.some(isOurRow))
-    return { ...props, children: withEndlessRow(props.children) };
+  // home: an extra row's own name (Steam names the row it renders), and
+  // scrolled into view when a tile in it gets focus, like Steam's own lower
+  // home rows (Play Next); the top row doesn't need it.
+  const extraTitle = Array.isArray(props.games) && "name" in props ? extraRowTitle(props.games) : undefined;
+  if (extraTitle) {
+    const onItemFocus = props.onItemFocus;
+    return {
+      ...props,
+      name: extraTitle,
+      "aria-label": extraTitle,
+      onItemFocus: (...args: any[]) => {
+        onItemFocus?.(...args);
+        scrollRowIntoView(extraTitle);
+      },
+    };
+  }
+  // home: add the extra rows after the home row's block
+  // (not again inside the panel made for them: it holds the same block)
+  if (
+    props["flow-children"] === "column" &&
+    Array.isArray(props.children) &&
+    props.children.some(isHomeRowBlock) &&
+    !props.children.some((c: any) => String(c?.key ?? "").startsWith("time-left-"))
+  )
+    return { ...props, children: withExtraRows(props.children, jsx, type) };
   // home: Recent Games row and its background
   if (
     Array.isArray(props.games) &&
