@@ -539,28 +539,6 @@ function tileGame(tile: Element): { block: Element | null; appid: number } {
   if (!block || !games) return { block: null, appid: 0 };
   return { block, appid: games[[...block.querySelectorAll('[role="link"]')].indexOf(tile)] ?? 0 };
 }
-// A on a tile starts the game instead of opening its page. Games that are
-// not installed, and tiles that are not games, still open their page.
-const launchDocs = new WeakSet<Document>();
-function launchOnActivate(doc: Document) {
-  if (launchDocs.has(doc)) return;
-  launchDocs.add(doc);
-  const launch = (e: Event) => {
-    const tile = (e.target as Element | null)?.closest?.('[data-time-left-row] [role="link"]');
-    const appid = tile ? tileGame(tile).appid : 0;
-    const a = appid > 0 ? appStore.GetAppOverviewByAppID(appid) : null;
-    // a.installed is also true when another Remote Play machine has it;
-    // client "0" is this one.
-    const local = a?.per_client_data?.find((c: any) => c.clientid === "0");
-    if (!(local ? local.installed : a?.installed)) return;
-    e.stopPropagation();
-    e.preventDefault();
-    (window as any).SteamClient.Apps.RunGame(String(a.gameid ?? appid), "", -1, 100);
-  };
-  // Capture on the document runs before Steam's handlers on the tile.
-  doc.addEventListener("vgp_onok", launch, true);
-  doc.addEventListener("click", launch, true);
-}
 function followFocus() {
   // The plugin runs in SharedJSContext; the gamepad UI and its panel live in
   // the Big Picture window's document, reachable here through SteamUIStore.
@@ -963,7 +941,6 @@ function hideSteamFrontContent() {
   const doc: Document | undefined =
     (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
   if (!doc?.querySelector("[data-time-left-details]")) return;
-  launchOnActivate(doc);
   if (!doc.querySelector("style[data-tl-hide-front]")) {
     const style = doc.createElement("style");
     style.setAttribute("data-tl-hide-front", "");
