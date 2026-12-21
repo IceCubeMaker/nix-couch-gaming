@@ -60,10 +60,10 @@ def _normalize_ra_name(name):
     value = unicodedata.normalize("NFKD", value)
     value = "".join(char for char in value if not unicodedata.combining(char))
     value = re.sub(r"[^a-z0-9 ]", " ", value)
-    value = " ".join(value.split())
-    if value.startswith("the "):
-        value = value[4:]
-    return value
+    # No-Intro names put the article last ("Legend of Zelda, The - The
+    # Minish Cap"), RetroAchievements first ("The Legend of Zelda: The
+    # Minish Cap"): drop articles wherever they are.
+    return " ".join(word for word in value.split() if word not in ("the", "a", "an"))
 
 
 def _case_get(mapping, key):
