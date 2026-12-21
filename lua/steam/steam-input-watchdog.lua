@@ -101,6 +101,15 @@ local function steamPid()
 	return pid
 end
 
+-- A game Steam launched runs under its reaper ("SteamLaunch AppId=N"). Steam
+-- drops the virtual pad for a game with Steam Input off (Cassette Beasts),
+-- which read as a dead Steam Input and restarted Big Picture -- killing the
+-- game -- a minute after it started (2026-12-21). Never restart mid-game.
+local function gameRunning()
+	local pgrep = os.getenv("PGREP") or "pgrep"
+	return os.execute(pgrep .. " -f 'SteamLaunch AppId=' >/dev/null 2>&1") == true
+end
+
 local function restart()
 	local systemctl = os.getenv("SYSTEMCTL") or "systemctl"
 	local pkill = os.getenv("PKILL") or "pkill"
@@ -128,6 +137,9 @@ while true do
 	local pid = steamPid()
 	local n, sig = scanDevices()
 	if n < 0 or not pid then
+		dead, armedPid = 0, nil
+	elseif gameRunning() then
+		-- its pad may be gone on purpose; count afresh once the game ends
 		dead, armedPid = 0, nil
 	elseif n > 0 then
 		dead, futile, armedPid, gaveUp = 0, 0, pid, false

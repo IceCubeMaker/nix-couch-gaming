@@ -24,6 +24,7 @@
       environment = {
         SYSTEMCTL = "${pkgs.systemd}/bin/systemctl";
         PKILL = "${pkgs.procps}/bin/pkill";
+        PGREP = "${pkgs.procps}/bin/pgrep";
         SLEEP = "${pkgs.coreutils}/bin/sleep";
         STEAM_UNIT = "steam-bigpicture-autostart.service";
       };
