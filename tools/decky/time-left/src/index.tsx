@@ -405,11 +405,13 @@ function wrapJsx(original: any) {
 
 // Decky can hand out a new SP_JSX object after the plugin loaded, so this
 // runs every few seconds, not just once.
+// jsxs() too: Steam creates elements with several children with it (the home
+// row's heading + row container, where the Endless Games row goes).
 function hookSteam() {
   try {
     const jsxRuntime = (window as any).SP_JSX;
-    if (!jsxRuntime?.jsx || jsxRuntime.jsx[WRAPPER]) return;
-    jsxRuntime.jsx = wrapJsx(jsxRuntime.jsx);
+    for (const name of ["jsx", "jsxs"])
+      if (jsxRuntime?.[name] && !jsxRuntime[name][WRAPPER]) jsxRuntime[name] = wrapJsx(jsxRuntime[name]);
   } catch (e) {
     console.error("Time Left: could not hook Steam's jsx()", e);
   }
