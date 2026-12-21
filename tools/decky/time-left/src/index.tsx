@@ -926,6 +926,7 @@ function Ambient() {
 const SLIDE_SECONDS = 6;
 // The Time Left rows are the front menu: hide Steam's own tabs/news strip
 // underneath them whenever our home panel is mounted.
+const markedScrollBoxes = new WeakSet<Element>();
 function hideSteamFrontContent() {
   const doc: Document | undefined =
     (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
@@ -933,13 +934,27 @@ function hideSteamFrontContent() {
   if (!doc.querySelector("style[data-tl-hide-front]")) {
     const style = doc.createElement("style");
     style.setAttribute("data-tl-hide-front", "");
-    style.textContent = ".tl-hide-front-content { display: none !important; }";
+    style.textContent =
+      ".tl-hide-front-content { display: none !important; }" +
+      ".tl-no-scroll-front { overflow: hidden !important; }";
     doc.head.appendChild(style);
   }
   // Hide every container of Steam's lower home content: the tab bar and
   // the news strip are separate nodes, and React can split them further.
   // Also hide its top bar (search, notifications, profile), never our panel.
   const width = doc.documentElement.clientWidth;
+  let box: HTMLElement | null = doc.querySelector("[data-time-left-details]")?.parentElement ?? null;
+  const view = doc.defaultView ?? window;
+  const styleOf = (el: Element) => view.getComputedStyle(el);
+  while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(styleOf(box).overflowY)))
+    box = box.parentElement;
+  if (box) {
+    box.classList.add("tl-no-scroll-front");
+    if (!markedScrollBoxes.has(box)) {
+      markedScrollBoxes.add(box);
+      box.scrollTop = 0;
+    }
+  }
   for (const el of doc.querySelectorAll("div")) {
     const text = el.textContent || "";
     if (text.includes("@keyframes") || el.querySelector("[data-time-left-details]")) continue;
@@ -949,25 +964,6 @@ function hideSteamFrontContent() {
     const top = rect.top <= 2 && rect.height >= 24 && rect.height <= 90 && rect.width >= width * 0.8;
     if (lower || top) el.classList.add("tl-hide-front-content");
   }
-}
-
-// Don't let the home page scroll past our last row: the content below is
-// Steam's, hidden from view, and reaching its bottom breaks the layout.
-function clampFrontScroll() {
-  const doc: Document | undefined =
-    (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
-  if (!doc?.querySelector("[data-time-left-details]")) return;
-  const rows = [...doc.querySelectorAll("[data-time-left-row]")];
-  const last = rows[rows.length - 1];
-  if (!last) return;
-  let box: HTMLElement | null = last.parentElement;
-  const view = doc.defaultView ?? window;
-  const style = (el: Element) => view.getComputedStyle(el);
-  while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
-    box = box.parentElement;
-  if (!box) return;
-  const past = last.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
-  if (past < 0) box.scrollTop = Math.max(0, box.scrollTop + past);
 }
 
 function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
@@ -1513,11 +1509,10 @@ export default definePlugin(() => {
   // 2s poll left a visible window with the default menu on every start.
   const rehook = setInterval(hookSteam, 100);
   const focusPoll = setInterval(followFocus, 120);
-  const frontPoll = setInterval(() => { hideSteamFrontContent(); clampFrontScroll(); }, 150);
+  const frontPoll = setInterval(hideSteamFrontContent, 150);
   hookSteam();
   followFocus();
   hideSteamFrontContent();
-  clampFrontScroll();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let ready = false;
