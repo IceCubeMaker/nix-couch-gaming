@@ -948,6 +948,25 @@ function hideSteamFrontContent() {
   }
 }
 
+// Don't let the home page scroll past our last row: the content below is
+// Steam's, hidden from view, and reaching its bottom breaks the layout.
+function clampFrontScroll() {
+  const doc: Document | undefined =
+    (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
+  if (!doc?.querySelector("[data-time-left-details]")) return;
+  const rows = [...doc.querySelectorAll("[data-time-left-row]")];
+  const last = rows[rows.length - 1];
+  if (!last) return;
+  let box: HTMLElement | null = last.parentElement;
+  const view = doc.defaultView ?? window;
+  const style = (el: Element) => view.getComputedStyle(el);
+  while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
+    box = box.parentElement;
+  if (!box) return;
+  const past = last.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+  if (past < 0) box.scrollTop = Math.max(0, box.scrollTop + past);
+}
+
 function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
@@ -1491,10 +1510,11 @@ export default definePlugin(() => {
   // 2s poll left a visible window with the default menu on every start.
   const rehook = setInterval(hookSteam, 100);
   const focusPoll = setInterval(followFocus, 120);
-  const frontPoll = setInterval(hideSteamFrontContent, 150);
+  const frontPoll = setInterval(() => { hideSteamFrontContent(); clampFrontScroll(); }, 150);
   hookSteam();
   followFocus();
   hideSteamFrontContent();
+  clampFrontScroll();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let ready = false;
