@@ -938,13 +938,16 @@ function hideSteamFrontContent() {
   }
   // Hide every container of Steam's lower home content: the tab bar and
   // the news strip are separate nodes, and React can split them further.
+  // Also hide its top bar (search, notifications, profile), never our panel.
+  const width = doc.documentElement.clientWidth;
   for (const el of doc.querySelectorAll("div")) {
     const text = el.textContent || "";
     if (text.includes("@keyframes") || el.querySelector("[data-time-left-details]")) continue;
-    if ((text.includes("What's New") && text.includes("Friends")) ||
-        (text.includes("Yesterday") && text.includes("News"))) {
-      el.classList.add("tl-hide-front-content");
-    }
+    const lower = (text.includes("What's New") && text.includes("Friends")) ||
+      (text.includes("Yesterday") && text.includes("News"));
+    const rect = el.getBoundingClientRect();
+    const top = rect.top <= 2 && rect.height >= 24 && rect.height <= 90 && rect.width >= width * 0.8;
+    if (lower || top) el.classList.add("tl-hide-front-content");
   }
 }
 
