@@ -24,6 +24,8 @@ _CACHE_30_DAYS = 30 * 24 * 60 * 60
 _CACHE_7_DAYS = 7 * 24 * 60 * 60
 _CACHE_6_HOURS = 6 * 60 * 60
 _RETRY_SECONDS = 60 * 60
+_WINDOW = 14 * 24 * 60 * 60
+_SAMPLE_EVERY = 60 * 60
 
 _RA_CONSOLES = {
     "NES": 7,
@@ -174,6 +176,7 @@ class Plugin:
         self.hltb_path = os.path.join(self.settings_dir, "hltb.json")
         self.ra_path = os.path.join(self.settings_dir, "ra.json")
         self.finished_path = os.path.join(self.settings_dir, "finished.json")
+        self.history_path = os.path.join(self.settings_dir, "playtime-history.json")
 
         self.hltb_cache = {}
         self.ra_cache = {"consoles": {}, "games": {}}
@@ -267,6 +270,36 @@ class Plugin:
                 if isinstance(appid, (int, str)) and str(appid).lstrip("-").isdigit()
             }
         )
+
+        history = self._read_json(self.history_path, {})
+        self.history = history if isinstance(history, dict) else {}
+
+    def _week_minutes(self, appid, minutes, now):
+        """Minutes played in the last 14 days, from total-playtime samples.
+
+        Keeps a sample at most hourly (and whenever the total changed) and
+        drops ones older than 14 days, except the newest of those: it is the
+        baseline. Before that much history exists, counts from the oldest.
+        """
+        if minutes is None:
+            return 0
+        samples = [
+            sample
+            for sample in self.history.get(str(appid), [])
+            if isinstance(sample, list) and len(sample) == 2
+        ]
+        if not samples or (
+            samples[-1][1] != minutes or now - samples[-1][0] >= _SAMPLE_EVERY
+        ):
+            samples.append([now, minutes])
+            self._history_dirty = True
+        old = [sample for sample in samples if now - sample[0] > _WINDOW]
+        if len(old) > 1:
+            samples = samples[len(old) - 1 :]
+            self._history_dirty = True
+        self.history[str(appid)] = samples
+        baseline = old[-1] if old else samples[0]
+        return max(0, minutes - baseline[1])
 
     def _save_hltb(self):
         self._write_json(self.hltb_path, self.hltb_cache)
@@ -573,6 +606,14 @@ class Plugin:
             }
             for game in games
         ]
+        # Steam's own totals for Steam games; non-Steam tiles use ours.
+        steam_minutes = {
+            int(game["appid"]): game.get("minutes")
+            for game in games
+            if isinstance(game.get("minutes"), (int, float))
+        }
+        now = time.time()
+        self._history_dirty = False
         roms = self._get_rom_shortcuts()
         ra_started = sorted(self._ra_started_appids())
         results = {}
@@ -598,11 +639,16 @@ class Plugin:
                         "earned": int(record.get("earned", 0)),
                         "total": int(record.get("total", 0)),
                     }
+            playtime = self._get_playtime(appid) if game["shortcut"] else None
+            total = playtime if game["shortcut"] else steam_minutes.get(appid)
             results[str(appid)] = {
                 "hltb": hltb_value,
-                "playtime": self._get_playtime(appid) if game["shortcut"] else None,
+                "playtime": playtime,
                 "ra": ra_value,
+                "week": self._week_minutes(appid, total, now),
             }
+        if self._history_dirty:
+            self._write_json(self.history_path, self.history)
 
         if self.background_task is None or self.background_task.done():
             self.background_task = asyncio.create_task(self._work_queue())

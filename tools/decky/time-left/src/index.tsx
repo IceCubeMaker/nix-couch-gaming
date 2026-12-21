@@ -19,6 +19,7 @@ interface Estimate {
   hltb: number | null;
   playtime: number | null;
   ra: { earned: number; total: number } | null;
+  week?: number; // minutes played in the last 14 days (non-Steam tiles)
 }
 interface Estimates {
   games: Record<string, Estimate>;
@@ -32,9 +33,13 @@ interface Ranked {
   name: string;
   hoursLeft?: number;
   progress?: number;
+  weekHours?: number;
 }
 
-const getEstimates = callable<[games: { appid: number; name: string; shortcut: boolean }[]], Estimates>(
+const getEstimates = callable<
+  [games: { appid: number; name: string; shortcut: boolean; minutes?: number }[]],
+  Estimates
+>(
   "get_estimates",
 );
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
@@ -43,6 +48,12 @@ declare const appStore: any;
 declare const SP_REACT: any;
 
 const PROGRESS_WEIGHT = 1; // sorted as hours left x share of the game left (0 = hours left only)
+// Momentum: hours played in the last 14 days divide the sort value by
+// 1 + hours / MOMENTUM_HOURS (2 h halves it), counting at most MOMENTUM_CAP h
+// so one long binge can't put a huge game ahead of everything. Steam games
+// use Steam's own two-week minutes, non-Steam tiles the backend's history.
+const MOMENTUM_HOURS = 2;
+const MOMENTUM_CAP = 12;
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
 const ENABLED_KEY = "time-left:enabled";
 // The last ranking, so Steam's first render after a start already uses it
@@ -105,13 +116,23 @@ function rank(): Ranked[] {
     if (progress !== undefined && progress >= 1) continue; // done (or played past the estimate)
     const installed = isShortcut(a) || !!a.installed;
     if (hltb > 0 && progress !== undefined)
-      withEstimate.push({ appid: a.appid, name: a.display_name, hoursLeft: hltb * (1 - progress), progress, installed });
+      withEstimate.push({
+        appid: a.appid,
+        name: a.display_name,
+        hoursLeft: hltb * (1 - progress),
+        progress,
+        weekHours: (isShortcut(a) ? e?.week ?? 0 : a.minutes_playtime_last_two_weeks ?? 0) / 60,
+        installed,
+      });
     else without.push({ appid: a.appid, name: a.display_name, progress, installed, last: lastPlayed(a) });
   }
   // installed first: a game that isn't downloaded can't be played right now
   // Fewest hours left first, weighed by how much of the game is left: 10 h
   // left with 80% done sorts like 2 h (the caption still says 10 h).
-  const score = (r: Ranked) => r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0));
+  // Played in the last two weeks divides it further (momentum).
+  const score = (r: Ranked) =>
+    (r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0))) /
+    (1 + Math.min(r.weekHours ?? 0, MOMENTUM_CAP) / MOMENTUM_HOURS);
   withEstimate.sort((x, y) => +y.installed - +x.installed || score(x) - score(y));
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
   return [...withEstimate, ...without];
@@ -133,11 +154,13 @@ function showShortcutPlaytime() {
 // false while Steam hasn't filled its app list yet
 async function refresh(): Promise<boolean> {
   if (appStore.allApps.length === 0) return false;
-  const games = playedGames().map((a: any) => ({
+  const ask = (a: any) => ({
     appid: a.appid,
     name: a.display_name,
     shortcut: isShortcut(a),
-  }));
+    minutes: isShortcut(a) ? undefined : a.minutes_playtime_forever,
+  });
+  const games = playedGames().map(ask);
   // Non-Steam tiles count as played only once the backend has their playtime,
   // so ask about every non-Steam tile Steam saw launched at least once.
   state.estimates = await getEstimates(games);
@@ -145,9 +168,7 @@ async function refresh(): Promise<boolean> {
   // again at once with them in, rather than at the next refresh.
   const asked = new Set(games.map((g) => g.appid));
   if ((state.estimates.ra_started ?? []).some((id) => !asked.has(id)))
-    state.estimates = await getEstimates(
-      playedGames().map((a: any) => ({ appid: a.appid, name: a.display_name, shortcut: isShortcut(a) })),
-    );
+    state.estimates = await getEstimates(playedGames().map(ask));
   showShortcutPlaytime();
   state.ranked = rank();
   if (state.ranked.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(state.ranked));
