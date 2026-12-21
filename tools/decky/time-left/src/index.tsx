@@ -42,11 +42,23 @@ declare const SP_REACT: any;
 
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
 const ENABLED_KEY = "time-left:enabled";
+// The last ranking, so Steam's first render after a start already uses it
+// (Steam fills its app list a while after plugins load).
+const RANKED_KEY = "time-left:ranked";
+
+function savedRanking(): Ranked[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RANKED_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
 
 const state = {
   enabled: localStorage.getItem(ENABLED_KEY) !== "false",
   estimates: null as Estimates | null,
-  ranked: [] as Ranked[],
+  ranked: savedRanking(),
   version: 0,
   listeners: new Set<() => void>(),
 };
@@ -94,7 +106,9 @@ function rank(): Ranked[] {
   return [...withEstimate, ...without];
 }
 
-async function refresh() {
+// false while Steam hasn't filled its app list yet
+async function refresh(): Promise<boolean> {
+  if (appStore.allApps.length === 0) return false;
   const games = playedGames().map((a: any) => ({
     appid: a.appid,
     name: a.display_name,
@@ -104,7 +118,9 @@ async function refresh() {
   // so ask about every non-Steam tile Steam saw launched at least once.
   state.estimates = await getEstimates(games);
   state.ranked = rank();
+  if (state.ranked.length > 0) localStorage.setItem(RANKED_KEY, JSON.stringify(state.ranked));
   changed();
+  return true;
 }
 
 const hours = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${h.toFixed(1)} h`);
@@ -316,13 +332,15 @@ export default definePlugin(() => {
   hookSteam();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
+    let ready = false;
     try {
-      await refresh();
+      ready = await refresh();
     } catch (e) {
       console.error("Time Left: refresh failed", e);
     }
-    // quick while lookups run, then pick up new playtime now and then
-    timer = setTimeout(loop, (state.estimates?.pending ?? 1) > 0 ? 20_000 : 300_000);
+    // soon while Steam is starting, quick while lookups run, then pick up
+    // new playtime now and then
+    timer = setTimeout(loop, !ready ? 3_000 : (state.estimates?.pending ?? 1) > 0 ? 20_000 : 300_000);
   };
   loop();
   return {
