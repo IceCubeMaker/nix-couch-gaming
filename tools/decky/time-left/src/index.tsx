@@ -546,12 +546,14 @@ function followFocus() {
   // Keep the focused row just below the panel. Steam only scrolls once a
   // tile is entirely off screen, and not past the panel. Use this document:
   // SteamUIStore is not reachable from the Big Picture page's script world.
+  // The scroll lock hides overflow, but the locked box still scrolls from code.
   requestAnimationFrame(() => {
     const view = doc!.defaultView ?? window;
     const panel = doc!.querySelector("[data-time-left-details]");
     let box: HTMLElement | null = block.parentElement;
     const style = (el: Element) => view.getComputedStyle(el);
-    while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
+    while (box && !box.classList.contains("tl-no-scroll-front") &&
+      !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
       box = box.parentElement;
     if (!panel || !box) return;
     const offset = block.getBoundingClientRect().top - panel.getBoundingClientRect().bottom;
@@ -964,6 +966,22 @@ function hideSteamFrontContent() {
     const top = rect.top <= 2 && rect.height >= 24 && rect.height <= 90 && rect.width >= width * 0.8;
     if (lower || top) el.classList.add("tl-hide-front-content");
   }
+  // display:none does not take Steam's tabs out of gamepad navigation: Down
+  // past our last row would focus them, invisibly. Turn off their nav nodes.
+  // Steam can reset a node's properties on render, so check every tick.
+  for (const hidden of doc.querySelectorAll(".tl-hide-front-content"))
+    for (const el of [hidden, ...hidden.querySelectorAll(".Panel, .Focusable")]) {
+      const node = navNode(el);
+      if (!node?.m_Properties || node.m_Properties.focusable === false || !hidden.contains(node.m_element)) continue;
+      node.m_Properties = { ...node.m_Properties, focusable: false, childFocusDisabled: true, fnCanTakeFocus: () => false };
+    }
+}
+// Steam's gamepad navigation node of an element, from its React fiber.
+function navNode(el: Element): any {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactFiber"));
+  let fiber = key ? (el as any)[key] : null;
+  for (let i = 0; i < 4 && fiber; i++, fiber = fiber.return) if (fiber.memoizedProps?.node) return fiber.memoizedProps.node;
+  return null;
 }
 
 function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
