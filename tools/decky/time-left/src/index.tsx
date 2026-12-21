@@ -183,7 +183,8 @@ const hours = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` :
 //
 // Steam builds the parts changed here inside its own components, so they are
 // changed where React elements get created: Steam's jsx() (window.SP_JSX).
-//   - home page, Recent Games row: the `games` list it is created with
+//   - home page, Recent Games row: the `games` list it is created with, and
+//     its heading ("Recommended Games")
 //   - home page, caption under the selected game: a "… left" line added
 //   - library: a Time Left tab, its grid kept in this order (Steam would sort it)
 
@@ -240,8 +241,17 @@ function timeLeftTab(template: any, jsx: any) {
   };
 }
 
-const patch: Patch = (_type, props, jsx) => {
+// The home row's heading, in Steam's language ("Recent Games").
+let recentTitle: string | undefined;
+const RECOMMENDED_TITLE = "Recommended Games";
+
+const patch: Patch = (type, props, jsx) => {
   if (!state.enabled || state.ranked.length === 0) return props;
+  // home: the row's heading (Steam puts "Current Game" there while one runs)
+  if (type === "div" && typeof props.children === "string") {
+    recentTitle ??= (window as any).LocalizationManager?.LocalizeString?.("#Showcase_RecentGames");
+    return props.children === recentTitle ? { ...props, children: RECOMMENDED_TITLE } : props;
+  }
   // home: Recent Games row and its background
   if (
     Array.isArray(props.games) &&

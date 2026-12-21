@@ -275,18 +275,10 @@ class Plugin:
         history = self._read_json(self.history_path, {})
         self.history = history if isinstance(history, dict) else {}
 
-    def _momentum_minutes(self, appid, minutes, now, two_weeks=None):
-        """Minutes played in the last 14 days, recent ones counting more.
-
-        From total-playtime samples: each rise between two samples counts at
-        0.5 ** (age / 4 days), so yesterday's play weighs ~0.8 and last
-        week's ~0.3. Keeps a sample at most hourly (and whenever the total
-        changed) and drops ones older than 14 days, except the newest of
-        those: it is the baseline. Steam's own two-week minutes (Steam games)
-        cover what the history doesn't have yet, counted as a week old.
-        """
+    def _record_playtime(self, appid, minutes, now):
+        """Add a total-playtime sample: at most hourly, or when it changed."""
         if minutes is None:
-            return 0
+            return
         samples = [
             sample
             for sample in self.history.get(str(appid), [])
@@ -297,19 +289,42 @@ class Plugin:
         ):
             samples.append([now, minutes])
             self._history_dirty = True
-        old = [sample for sample in samples if now - sample[0] > _WINDOW]
+        self.history[str(appid)] = samples
+
+    def _last_played_at(self, now):
+        """When any game's playtime last went up: momentum's "today"."""
+        latest = 0
+        for samples in self.history.values():
+            for previous, current in zip(samples, samples[1:]):
+                if current[1] > previous[1]:
+                    latest = max(latest, current[0])
+        return latest or now
+
+    def _momentum_minutes(self, appid, today, two_weeks=None):
+        """Minutes played in the 14 days up to `today`, recent ones counting more.
+
+        `today` is the last time anything was played, so a break from gaming
+        doesn't wear momentum down. Each rise between two samples counts at
+        0.5 ** (age / 4 days): the last day played weighs ~0.8 a day later,
+        a week before it ~0.3. Samples older than the 14 days go, except the
+        newest of those (the baseline). Steam's own two-week minutes (Steam
+        games) cover what the history doesn't have yet, counted as a week old.
+        """
+        samples = self.history.get(str(appid), [])
+        old = [sample for sample in samples if today - sample[0] > _WINDOW]
         if len(old) > 1:
             samples = samples[len(old) - 1 :]
+            self.history[str(appid)] = samples
             self._history_dirty = True
-        self.history[str(appid)] = samples
         weighted = 0.0
         seen = 0
         for previous, current in zip(samples, samples[1:]):
-            if now - current[0] > _WINDOW:
+            if today - current[0] > _WINDOW:
                 continue
             gained = max(0, current[1] - previous[1])
             seen += gained
-            weighted += gained * 0.5 ** ((now - current[0]) / _HALF_LIFE)
+            age = max(0, today - current[0])
+            weighted += gained * 0.5 ** (age / _HALF_LIFE)
         if two_weeks:
             weighted += max(0, two_weeks - seen) * 0.5 ** ((_WINDOW / 2) / _HALF_LIFE)
         return round(weighted)
@@ -659,14 +674,17 @@ class Plugin:
                     }
             playtime = self._get_playtime(appid) if game["shortcut"] else None
             total = playtime if game["shortcut"] else steam_minutes.get(appid)
+            self._record_playtime(appid, total, now)
             results[str(appid)] = {
                 "hltb": hltb_value,
                 "playtime": playtime,
                 "ra": ra_value,
-                "momentum": self._momentum_minutes(
-                    appid, total, now, steam_two_weeks.get(appid)
-                ),
             }
+        today = self._last_played_at(now)
+        for appid_key, result in results.items():
+            result["momentum"] = self._momentum_minutes(
+                appid_key, today, steam_two_weeks.get(int(appid_key))
+            )
         if self._history_dirty:
             self._write_json(self.history_path, self.history)
 
