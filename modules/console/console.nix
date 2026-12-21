@@ -72,6 +72,19 @@ in
       description = "Hide the mouse pointer from login on (Big Picture, emulators, every game); it shows again while the mouse moves and hides after a second still. X11 window managers only (unclutter-xfixes).";
     };
 
+    sharedGridArt = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        One set of library art (SteamGridDB picks, ROM tile art) for every
+        Steam account on this machine: before Big Picture starts, each
+        account's userdata/<id>/config/grid becomes a link to
+        ~/.local/share/steam-shared-grid (scripts/steam/steam-grid-share.py;
+        the first run merges the existing folders, newest file per slot,
+        and keeps each as grid.before-share).
+      '';
+    };
+
     steamOSMode = mkOption {
       type = types.bool;
       default = false;
@@ -203,6 +216,8 @@ in
         # wakes. Wait for a connected screen first.
         ExecStartPre =
           lib.optional (!onMango) waitForScreen
+          # before the shortcut sync, so it writes its art into the shared folder
+          ++ lib.optional cfg.sharedGridArt "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-grid-share.py}"
           ++ [ "-${shortcutSync} --if-changed" ]
           ++ lib.optional cfg.steamOSMode "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-oobe-done.py}"
           ++
