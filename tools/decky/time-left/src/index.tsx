@@ -717,12 +717,17 @@ function heroFor(appid: number): string | undefined {
 // up under the panel are hidden without a visible edge.
 // A slow drift of the ambient picture. Both copies (page and panel) run the
 // same animation from one shared start time, so they stay in step.
-const DRIFT_SECONDS = 40;
+const DRIFT_SECONDS = 22;
 const DRIFT_START = ((shared as any).driftStart ??= Date.now());
 const DRIFT_CSS = `@keyframes timeLeftDrift {
-  0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(-4%, 3%) scale(1.08); }
-  100% { transform: translate(3%, -2%) scale(1.04); }
+  0% { transform: translate(-2%, -1%) scale(1.03) rotate(0deg); }
+  50% { transform: translate(4%, -3%) scale(1.12) rotate(1deg); }
+  100% { transform: translate(-3%, 4%) scale(1.06) rotate(-1deg); }
+}
+@keyframes timeLeftDriftAlt {
+  0% { transform: translate(3%, 2%) scale(1.08) rotate(-1deg); }
+  50% { transform: translate(-5%, -2%) scale(1.17) rotate(1deg); }
+  100% { transform: translate(4%, -4%) scale(1.04) rotate(0deg); }
 }
 @keyframes timeLeftFade {
   from { opacity: 0; transform: translateY(8px) scale(0.985); }
@@ -831,6 +836,35 @@ function AmbientLayers() {
           />
         ))}
       </div>
+      {/* A second, offset layer drifts the other way so the colours move,
+          rather than sitting as one static blurred picture. */}
+      <div
+        style={{
+          position: "absolute",
+          inset: "-8%",
+          opacity: 0.45,
+          animation: `timeLeftDriftAlt ${Math.round(DRIFT_SECONDS * 1.4)}s ease-in-out infinite alternate`,
+          animationDelay: `-${((Date.now() - DRIFT_START) / 1000) % (2 * DRIFT_SECONDS * 1.4)}s`,
+        }}
+      >
+        {layers.map((layer) => (
+          <img
+            key={layer.key}
+            src={layer.src}
+            style={{
+              position: "absolute",
+              top: "-12%",
+              left: "-12%",
+              width: "124%",
+              height: "124%",
+              objectFit: "cover",
+              filter: "blur(110px) saturate(2) brightness(0.6)",
+              opacity: visibleKey === layer.key ? 1 : 0,
+              transition: "opacity 1.1s ease-in-out",
+            }}
+          />
+        ))}
+      </div>
       <div
         style={{
           position: "absolute",
@@ -890,6 +924,29 @@ function Ambient() {
 
 // The panel's picture: the game's screenshots one after another, crossfading.
 const SLIDE_SECONDS = 6;
+// The Time Left rows are the front menu: hide Steam's own tabs/news strip
+// underneath them whenever our home panel is mounted.
+function hideSteamFrontContent() {
+  const doc: Document | undefined =
+    (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document ?? document;
+  if (!doc?.querySelector("[data-time-left-details]")) return;
+  if (!doc.querySelector("style[data-tl-hide-front]")) {
+    const style = doc.createElement("style");
+    style.setAttribute("data-tl-hide-front", "");
+    style.textContent = ".tl-hide-front-content { display: none !important; }";
+    doc.head.appendChild(style);
+  }
+  let best: Element | undefined;
+  for (const el of doc.querySelectorAll("div")) {
+    const text = el.textContent || "";
+    if (text.includes("What's New") && text.includes("Friends") &&
+        !text.includes("@keyframes") && !el.querySelector("[data-time-left-details]")) {
+      if (!best || text.length < (best.textContent || "").length) best = el;
+    }
+  }
+  best?.classList.add("tl-hide-front-content");
+}
+
 function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
   const [index, setIndex] = useState(0);
   useEffect(() => {
@@ -1433,8 +1490,10 @@ export default definePlugin(() => {
   // 2s poll left a visible window with the default menu on every start.
   const rehook = setInterval(hookSteam, 100);
   const focusPoll = setInterval(followFocus, 120);
+  const frontPoll = setInterval(hideSteamFrontContent, 300);
   hookSteam();
   followFocus();
+  hideSteamFrontContent();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let ready = false;
@@ -1457,6 +1516,7 @@ export default definePlugin(() => {
       clearTimeout(timer);
       clearInterval(rehook);
       clearInterval(focusPoll);
+      clearInterval(frontPoll);
       // the wrapper stays and passes everything through
       if (shared.patch === patch) shared.patch = null;
     },
