@@ -497,11 +497,17 @@ const unlockCache = new Map<number, Unlock[]>();
 // their argument is not a reliable app id. Every row we build carries its
 // name and its games in display order, so the tile's position gives the id.
 let followedTile: Element | null = null;
+let focusTimer: ReturnType<typeof setTimeout> | undefined;
 function setFocus(appid: number) {
-  if (appid > 0 && appid !== focus.appid) {
+  if (appid <= 0) return;
+  // Wait for the focus to settle: scrolling through a row must not run a
+  // crossfade for every tile the user passes.
+  if (focusTimer) clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => {
+    if (appid === focus.appid) return;
     focus.appid = appid;
     focus.listeners.forEach((f) => f());
-  }
+  }, 220);
 }
 function followFocus() {
   // The plugin runs in SharedJSContext; the gamepad UI and its panel live in
