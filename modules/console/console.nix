@@ -188,6 +188,10 @@ in
       partOf = [ sessionTarget ];
       after = [ sessionTarget ] ++ lib.optional onMango "steam-window-guard.service";
       wants = lib.optional onMango "steam-window-guard.service";
+      # A rebuild must never restart Steam: that ends the running game (it cut
+      # OoT's shader preparation off, 2026-12-21). The new unit applies at the
+      # next login or Steam restart.
+      restartIfChanged = false;
       serviceConfig = {
         # ROMs -> Steam shortcuts + art. It only writes while Steam is closed;
         # the pre-launch pass covers new ROMs (skipped when no ROM/art folder
