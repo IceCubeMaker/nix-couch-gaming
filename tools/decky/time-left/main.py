@@ -1,5 +1,6 @@
 import asyncio
 import http.cookiejar
+import html
 import json
 import os
 import re
@@ -216,6 +217,7 @@ class Plugin:
         self.history_path = os.path.join(self.settings_dir, "playtime-history.json")
         self.endless_path = os.path.join(self.settings_dir, "endless.json")
         self.tags_path = os.path.join(self.settings_dir, "steam-tags.json")
+        self.details_path = os.path.join(self.settings_dir, "store-details.json")
         self.tags_retry = 0.0
 
         self.hltb_cache = {}
@@ -312,6 +314,8 @@ class Plugin:
             }
         )
 
+        details = self._read_json(self.details_path, {})
+        self.details = details if isinstance(details, dict) else {}
         endless = self._read_json(self.endless_path, {})
         self.endless = endless if isinstance(endless, dict) else {}
         tags = self._read_json(self.tags_path, {})
@@ -779,6 +783,50 @@ class Plugin:
         if not isinstance(names, dict):
             return []
         return sorted(int(tagid) for tagid, name in names.items() if name in _ENDLESS_TAGS)
+
+    async def get_details(self, appid: int) -> dict:
+        """Store page bits for the home page's details panel (Steam games).
+
+        Short description, up to four screenshots, genres, developer and
+        release date from the Steam store, kept a week. {} for non-Steam
+        tiles or when the store has nothing.
+        """
+        appid = int(appid)
+        if appid >= 2**31:
+            return {}
+        record = self.details.get(str(appid))
+        if isinstance(record, dict) and time.time() - float(record.get("fetched", 0)) < _CACHE_7_DAYS:
+            return record
+        try:
+            record = await asyncio.to_thread(self._fetch_details, appid)
+        except Exception:
+            return record if isinstance(record, dict) else {}
+        self.details[str(appid)] = record
+        self._write_json(self.details_path, self.details)
+        return record
+
+    def _fetch_details(self, appid):
+        url = "https://store.steampowered.com/api/appdetails?" + urllib.parse.urlencode(
+            {"appids": appid, "l": "english"}
+        )
+        request = urllib.request.Request(url, headers={"User-Agent": "Decky-Time-Left/1.0"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = json.loads(response.read().decode("utf-8")).get(str(appid), {})
+        info = data.get("data") if data.get("success") else None
+        if not isinstance(info, dict):
+            return {"fetched": time.time()}
+        return {
+            "fetched": time.time(),
+            "description": html.unescape(re.sub(r"<[^>]+>", "", info.get("short_description", ""))).strip(),
+            "screenshots": [
+                shot.get("path_thumbnail")
+                for shot in (info.get("screenshots") or [])[:4]
+                if shot.get("path_thumbnail")
+            ],
+            "genres": [genre.get("description") for genre in info.get("genres") or [] if genre.get("description")][:3],
+            "developer": (info.get("developers") or [""])[0],
+            "released": (info.get("release_date") or {}).get("date", ""),
+        }
 
     def _fetch_tags(self):
         request = urllib.request.Request(_TAGS_URL, headers={"User-Agent": "Decky-Time-Left/1.0"})

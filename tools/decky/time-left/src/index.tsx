@@ -62,6 +62,14 @@ const getEstimates = callable<
   "get_estimates",
 );
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
+const getDetails = callable<[appid: number], StoreDetails>("get_details");
+interface StoreDetails {
+  description?: string;
+  screenshots?: string[];
+  genres?: string[];
+  developer?: string;
+  released?: string;
+}
 const setEndless = callable<[appid: number, endless: boolean | null], Record<string, boolean>>("set_endless");
 
 declare const appStore: any;
@@ -285,7 +293,8 @@ const hours = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` :
 // changed where React elements get created: Steam's jsx() (window.SP_JSX).
 //   - home page, Recent Games row: the `games` list it is created with, and
 //     its heading ("Recommended Games")
-//   - home page, caption under the selected game: a "… left" line added
+//   - home page: a details panel above the rows, the background art swapped
+//     for the focused game's colours, and more rows (keyboard, endless, VR)
 //   - library: a Time Left tab, its grid kept in this order (Steam would sort it)
 
 // Shared by every copy of this plugin loaded into the same Steam session (Decky
@@ -319,14 +328,12 @@ function rowGames(games: number[]): number[] {
       .filter((r) => r.controller !== false && !r.vr)
       .map((r) => r.appid)
       .filter((id) => id !== keep[0]);
+    // the details panel starts with the row's first game
+    if (focused === undefined) focused = (shared as any).focused = keep[0] || ids[0];
     return [...keep, ...ids].slice(0, ROW_SIZE);
   });
 }
 
-const timeLeftText = (appid: number) => {
-  const r = state.ranked.find((x) => x.appid === appid);
-  return r?.hoursLeft !== undefined ? `About ${hours(r.hoursLeft)} left` : null;
-};
 
 let tabCollection: { version: number; collection: any } | null = null;
 function timeLeftTab(template: any, jsx: any) {
@@ -369,21 +376,320 @@ function extraRowGames() {
   return extraRows.rows;
 }
 const extraRowTitle = (games: any) => extraRows?.rows.find((row) => row.games === games)?.title;
-// Steam scrolls the home page only once a focused tile is entirely off
-// screen, so a lower row sat cut off at the bottom with its caption hidden.
-// Scroll so the focused row's heading is near the top instead.
-function scrollRowIntoView(title: string) {
+// --- home page details panel -----------------------------------------------
+//
+// The top half of the home page shows the game selected in any row: name,
+// stats, store description and screenshots, over Steam's own big artwork of
+// it. The rows fill the bottom half and scroll under the panel.
+
+const DETAILS_HEIGHT = "46vh";
+// kept across plugin reloads, like the jsx() wrapper
+let focused: number | undefined = (shared as any).focused;
+const focusListeners = new Set<() => void>();
+const detailsCache = new Map<number, StoreDetails>();
+
+// The focused row's block is scrolled to just below the panel (Steam only
+// scrolls once a tile is entirely off screen, and not past the panel).
+function focusGame(appid: number, row: string) {
+  if (typeof appid === "number" && appid > 0 && appid !== focused) {
+    focused = (shared as any).focused = appid;
+    focusListeners.forEach((f) => f());
+  }
   requestAnimationFrame(() => {
     const doc = (window as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document;
-    const heading = doc && [...doc.querySelectorAll("div")].find((d: any) => d.children.length === 0 && d.textContent === title);
-    let box = heading?.parentElement;
+    const block = doc?.querySelector(`[data-time-left-row="${row}"]`);
+    const panel = doc?.querySelector("[data-time-left-details]");
+    let box = block?.parentElement;
     const style = (el: any) => el.ownerDocument.defaultView.getComputedStyle(el);
     while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(style(box).overflowY)))
       box = box.parentElement;
-    if (!heading || !box) return;
-    const offset = heading.getBoundingClientRect().top - box.getBoundingClientRect().top - 40;
+    if (!block || !panel || !box) return;
+    const offset = block.getBoundingClientRect().top - panel.getBoundingClientRect().bottom;
     if (Math.abs(offset) > 8) box.scrollTo({ top: box.scrollTop + offset, behavior: "smooth" });
   });
+}
+
+// One wrapper per Steam callback and row, so React sees stable props.
+const focusWrappers = new WeakMap<Function, Map<string, Function>>();
+function onFocusFor(original: Function | undefined, row: string) {
+  const key = original ?? focusGame;
+  let byRow = focusWrappers.get(key);
+  if (!byRow) focusWrappers.set(key, (byRow = new Map()));
+  let wrapper = byRow.get(row);
+  if (!wrapper) {
+    wrapper = (...args: any[]) => {
+      original?.(...args);
+      focusGame(args[0], row);
+    };
+    byRow.set(row, wrapper);
+  }
+  return wrapper;
+}
+
+// No-Intro's "Legend of Zelda, The - The Minish Cap" -> "The Legend of
+// Zelda: The Minish Cap" (ROM tiles keep their file names).
+const prettyName = (name: string) =>
+  name
+    .replace(/\s*[([][^)\]]*[)\]]/g, "")
+    .replace(/^(.*?), (The|A|An)\b/, "$2 $1")
+    .replace(/ - /g, ": ")
+    .trim();
+
+function statsLine(appid: number): string[] {
+  const a = appStore.GetAppOverviewByAppID(appid);
+  const e = state.estimates?.games[appid];
+  const r = state.ranked.find((x) => x.appid === appid);
+  const parts: string[] = [];
+  if (r?.hoursLeft !== undefined) parts.push(`About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`);
+  else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
+  const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
+  if (played > 0) parts.push(`${hours(played / 60)} played`);
+  const lately = isShortcut(a) ? 0 : a?.minutes_playtime_last_two_weeks ?? 0;
+  if (lately > 0) parts.push(`${hours(lately / 60)} in the last 2 weeks`);
+  if (e?.hltb) parts.push(`${hours(e.hltb)} to beat`);
+  const review = (isShortcut(a) ? undefined : a?.review_percentage_without_bombs) || e?.review;
+  if (review) parts.push(`${review}% reviews`);
+  const ach = isShortcut(a)
+    ? e?.ra && e.ra.total > 0 && { nAchieved: e.ra.earned, nTotal: e.ra.total }
+    : (window as any).appDetailsStore?.GetAppDetails?.(appid)?.achievements;
+  if (ach?.nTotal) parts.push(`${ach.nAchieved}/${ach.nTotal} achievements`);
+  return parts;
+}
+
+// The page background: the focused game's art blurred into its colours, in
+// place of Steam's own background art (crossfading between games).
+function artFor(appid: number): string | undefined {
+  const a = appStore.GetAppOverviewByAppID(appid);
+  if (!a) return undefined;
+  const pick = (f: string) => {
+    try {
+      const v = (appStore as any)[f]?.(a);
+      return Array.isArray(v) ? v[0] : v;
+    } catch {
+      return undefined;
+    }
+  };
+  return (
+    pick("GetCustomHeroImageURLs") ||
+    pick("GetCustomVerticalCapsuleURLs") ||
+    pick("GetCachedVerticalCapsuleURL") ||
+    pick("GetVerticalCapsuleURLForApp")
+  );
+}
+
+// A wide picture of the game: its hero art (SteamGridDB's for non-Steam
+// tiles), else the store's.
+function heroFor(appid: number): string | undefined {
+  const a = appStore.GetAppOverviewByAppID(appid);
+  if (!a) return undefined;
+  const custom = (() => {
+    try {
+      return appStore.GetCustomHeroImageURLs(a)?.[0] || appStore.GetCustomLandcapeImageURLs(a)?.[0];
+    } catch {
+      return undefined;
+    }
+  })();
+  return custom || (isShortcut(a) ? undefined : `/assets/${appid}/library_hero.jpg`);
+}
+
+// The focused game's art, blurred into its colours, one screen in size.
+// Used twice with identical geometry: as the page background (pinned to the
+// screen) and as the details panel's own background, so the rows scrolling
+// up under the panel are hidden without a visible edge.
+function AmbientLayers() {
+  const [layers, setLayers] = useState<{ src: string; key: number }[]>([]);
+  useEffect(() => {
+    let n = 0;
+    const show = () => {
+      const src = focused ? artFor(focused) : undefined;
+      if (src) setLayers((old) => (old[old.length - 1]?.src === src ? old : [...old.slice(-1), { src, key: ++n }]));
+    };
+    show();
+    focusListeners.add(show);
+    return () => {
+      focusListeners.delete(show);
+    };
+  }, []);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: "100vw",
+        height: "100vh",
+        overflow: "hidden",
+        pointerEvents: "none",
+        background: "#0e141b",
+      }}
+    >
+      {layers.map((layer, i) => (
+        <img
+          key={layer.key}
+          src={layer.src}
+          style={{
+            position: "absolute",
+            top: "-15%",
+            left: "-15%",
+            width: "130%",
+            height: "130%",
+            objectFit: "cover",
+            filter: "blur(80px) saturate(1.6) brightness(0.55)",
+            opacity: i === layers.length - 1 ? 1 : 0,
+            transition: "opacity 0.6s",
+          }}
+        />
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          background: "radial-gradient(ellipse at 30% 20%, rgba(14,20,27,0) 0%, rgba(14,20,27,0.55) 70%)",
+        }}
+      />
+    </div>
+  );
+}
+
+// Page background, in place of Steam's background art: pinned to the screen
+// (sticky, taking no space) behind the rows.
+function Ambient() {
+  return (
+    <div style={{ position: "sticky", top: 0, height: "100vh", marginBottom: "-100vh", zIndex: 0, pointerEvents: "none" }}>
+      <AmbientLayers />
+    </div>
+  );
+}
+
+function Details() {
+  const [appid, setAppid] = useState(focused);
+  const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
+  useEffect(() => {
+    const f = () => setAppid(focused);
+    focusListeners.add(f);
+    return () => {
+      focusListeners.delete(f);
+    };
+  }, []);
+  useEffect(() => {
+    setInfo(appid ? detailsCache.get(appid) : undefined);
+    if (!appid || detailsCache.has(appid)) return;
+    let gone = false;
+    // wait a moment: scrolling through a row shouldn't fetch every game
+    const timer = setTimeout(async () => {
+      const details = await getDetails(appid).catch(() => ({}));
+      detailsCache.set(appid, details);
+      if (!gone) setInfo(details);
+    }, 300);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [appid]);
+  const a = appid ? appStore.GetAppOverviewByAppID(appid) : undefined;
+  const r = appid ? state.ranked.find((x) => x.appid === appid) : undefined;
+  const extra = [info?.genres?.join(", "), info?.developer, info?.released].filter(Boolean).join("  ·  ");
+  const picture = info?.screenshots?.[0] || (appid ? heroFor(appid) : undefined);
+  const pills = appid ? statsLine(appid).filter((p) => !p.startsWith("About ")) : [];
+  return (
+    <div
+      data-time-left-details=""
+      style={{
+        position: "sticky",
+        top: 0,
+        zIndex: 5,
+        height: DETAILS_HEIGHT,
+        boxSizing: "border-box",
+        padding: "4.2em 2.8vw 1.2em",
+        display: "flex",
+        gap: "2.5vw",
+        alignItems: "center",
+        color: "#fff",
+        overflow: "hidden",
+      }}
+    >
+      <AmbientLayers />
+      {a && (
+        <>
+          <div style={{ position: "relative", flex: 1, minWidth: 0, textShadow: "0 2px 12px rgba(0,0,0,0.6)" }}>
+            <div style={{ fontSize: "2.3em", fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.01em" }}>
+              {prettyName(a.display_name)}
+            </div>
+            {r?.hoursLeft !== undefined && (
+              <div style={{ display: "flex", alignItems: "center", gap: "0.8em", marginTop: "0.7em" }}>
+                <div style={{ width: "14em", height: 6, borderRadius: 3, background: "rgba(255,255,255,0.18)", overflow: "hidden" }}>
+                  <div
+                    style={{
+                      width: `${Math.round((r.progress ?? 0) * 100)}%`,
+                      height: "100%",
+                      borderRadius: 3,
+                      background: "linear-gradient(90deg, #1a9fff, #6ee7ff)",
+                    }}
+                  />
+                </div>
+                <div style={{ fontSize: "0.95em", fontWeight: 600 }}>
+                  About {hours(r.hoursLeft)} left · {Math.round((r.progress ?? 0) * 100)}%
+                </div>
+              </div>
+            )}
+            {!!pills.length && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4em", marginTop: "0.7em" }}>
+                {pills.map((text) => (
+                  <div
+                    key={text}
+                    style={{
+                      fontSize: "0.78em",
+                      padding: "0.25em 0.7em",
+                      borderRadius: 999,
+                      background: "rgba(255,255,255,0.12)",
+                      textShadow: "none",
+                      color: "#dfe3e6",
+                    }}
+                  >
+                    {text}
+                  </div>
+                ))}
+              </div>
+            )}
+            {info?.description && (
+              <div
+                style={{
+                  marginTop: "0.8em",
+                  fontSize: "0.95em",
+                  lineHeight: 1.45,
+                  color: "#d5dade",
+                  maxWidth: "46em",
+                  display: "-webkit-box",
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: "vertical",
+                  overflow: "hidden",
+                }}
+              >
+                {info.description}
+              </div>
+            )}
+            {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
+          </div>
+          {picture && (
+            <img
+              key={picture}
+              src={picture}
+              style={{
+                position: "relative",
+                height: "100%",
+                maxWidth: "40vw",
+                aspectRatio: "16 / 9",
+                objectFit: "cover",
+                borderRadius: 10,
+                boxShadow: "0 12px 40px rgba(0,0,0,0.55)",
+                flexShrink: 0,
+              }}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 const isOurRow = (el: any) =>
@@ -404,7 +710,7 @@ const isHomeRowBlock = (el: any) =>
 function withExtraRows(children: any[], jsx: any, panel: any) {
   const rows = extraRowGames();
   const block = children.find(isHomeRowBlock);
-  if (!rows.length || !block) return children;
+  if (!block) return children;
   const row = block.props.children.find(isOurRow);
   const heading = block.props.children.find((c: any) => c && c !== row && c.props);
   if (!heading) return children;
@@ -413,6 +719,7 @@ function withExtraRows(children: any[], jsx: any, panel: any) {
   const added = rows.map(({ title: text, games }) =>
       jsx("div", {
         key: `time-left-${text}`,
+        "data-time-left-row": text,
         className: block.props.className,
         style: { height: "auto", minHeight: 0, paddingBottom: "4em" },
         children: [
@@ -425,8 +732,18 @@ function withExtraRows(children: any[], jsx: any, panel: any) {
       }),
   );
   return children.map((child) =>
-    child === block
-      ? jsx(panel, { key: "time-left-rows", "flow-children": "column", children: [block, ...added] })
+    child?.props?.refOnItemFocus
+      ? jsx(Ambient, { key: "time-left-ambient" })
+      : child === block
+      ? jsx(panel, {
+          key: "time-left-rows",
+          "flow-children": "column",
+          children: [
+            jsx(Details, { key: "time-left-details" }),
+            SP_REACT.cloneElement(block, { "data-time-left-row": "main" }),
+            ...added,
+          ],
+        })
       : child,
   );
 }
@@ -481,18 +798,8 @@ const patch: Patch = (type, props, jsx) => {
   // scrolled into view when a tile in it gets focus, like Steam's own lower
   // home rows (Play Next); the top row doesn't need it.
   const extraTitle = Array.isArray(props.games) && "name" in props ? extraRowTitle(props.games) : undefined;
-  if (extraTitle) {
-    const onItemFocus = props.onItemFocus;
-    return {
-      ...props,
-      name: extraTitle,
-      "aria-label": extraTitle,
-      onItemFocus: (...args: any[]) => {
-        onItemFocus?.(...args);
-        scrollRowIntoView(extraTitle);
-      },
-    };
-  }
+  if (extraTitle)
+    return { ...props, name: extraTitle, "aria-label": extraTitle, onItemFocus: onFocusFor(props.onItemFocus, extraTitle) };
   // home: add the extra rows after the home row's block
   // (not again inside the panel made for them: it holds the same block)
   if (
@@ -508,15 +815,11 @@ const patch: Patch = (type, props, jsx) => {
     !shared.ours.has(props.games) &&
     ("showFeaturedItem" in props || "refOnItemFocus" in props)
   )
-    return { ...props, games: rowGames(props.games) };
-  // home: caption under the selected game ("Playtime: …")
-  const app = props.subMessage?.props?.app;
-  if (props.message !== undefined && app?.appid) {
-    const text = timeLeftText(app.appid);
-    return text
-      ? { ...props, subMessage: jsx(SP_REACT.Fragment, { children: [props.subMessage, jsx("div", { children: text })] }) }
-      : props;
-  }
+    return {
+      ...props,
+      games: rowGames(props.games),
+      ...("onItemFocus" in props ? { onItemFocus: onFocusFor(props.onItemFocus, "main") } : {}),
+    };
   // library: add the tab (once; the inner tab bar gets the same list)
   if (Array.isArray(props.tabs) && "eSortBy" in props && !props.tabs.some((t: any) => t.id === TAB_ID)) {
     const template = props.tabs.find((t: any) => t.content?.props?.collection);
