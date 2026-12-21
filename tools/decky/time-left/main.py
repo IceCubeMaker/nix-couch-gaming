@@ -26,6 +26,7 @@ _CACHE_6_HOURS = 6 * 60 * 60
 _RETRY_SECONDS = 60 * 60
 _WINDOW = 14 * 24 * 60 * 60
 _SAMPLE_EVERY = 60 * 60
+_HALF_LIFE = 4 * 24 * 60 * 60  # momentum: playtime counts half after 4 days
 
 _RA_CONSOLES = {
     "NES": 7,
@@ -274,12 +275,15 @@ class Plugin:
         history = self._read_json(self.history_path, {})
         self.history = history if isinstance(history, dict) else {}
 
-    def _week_minutes(self, appid, minutes, now):
-        """Minutes played in the last 14 days, from total-playtime samples.
+    def _momentum_minutes(self, appid, minutes, now, two_weeks=None):
+        """Minutes played in the last 14 days, recent ones counting more.
 
-        Keeps a sample at most hourly (and whenever the total changed) and
-        drops ones older than 14 days, except the newest of those: it is the
-        baseline. Before that much history exists, counts from the oldest.
+        From total-playtime samples: each rise between two samples counts at
+        0.5 ** (age / 4 days), so yesterday's play weighs ~0.8 and last
+        week's ~0.3. Keeps a sample at most hourly (and whenever the total
+        changed) and drops ones older than 14 days, except the newest of
+        those: it is the baseline. Steam's own two-week minutes (Steam games)
+        cover what the history doesn't have yet, counted as a week old.
         """
         if minutes is None:
             return 0
@@ -298,8 +302,17 @@ class Plugin:
             samples = samples[len(old) - 1 :]
             self._history_dirty = True
         self.history[str(appid)] = samples
-        baseline = old[-1] if old else samples[0]
-        return max(0, minutes - baseline[1])
+        weighted = 0.0
+        seen = 0
+        for previous, current in zip(samples, samples[1:]):
+            if now - current[0] > _WINDOW:
+                continue
+            gained = max(0, current[1] - previous[1])
+            seen += gained
+            weighted += gained * 0.5 ** ((now - current[0]) / _HALF_LIFE)
+        if two_weeks:
+            weighted += max(0, two_weeks - seen) * 0.5 ** ((_WINDOW / 2) / _HALF_LIFE)
+        return round(weighted)
 
     def _save_hltb(self):
         self._write_json(self.hltb_path, self.hltb_cache)
@@ -612,6 +625,11 @@ class Plugin:
             for game in games
             if isinstance(game.get("minutes"), (int, float))
         }
+        steam_two_weeks = {
+            int(game["appid"]): game.get("two_weeks")
+            for game in games
+            if isinstance(game.get("two_weeks"), (int, float))
+        }
         now = time.time()
         self._history_dirty = False
         roms = self._get_rom_shortcuts()
@@ -645,7 +663,9 @@ class Plugin:
                 "hltb": hltb_value,
                 "playtime": playtime,
                 "ra": ra_value,
-                "week": self._week_minutes(appid, total, now),
+                "momentum": self._momentum_minutes(
+                    appid, total, now, steam_two_weeks.get(appid)
+                ),
             }
         if self._history_dirty:
             self._write_json(self.history_path, self.history)

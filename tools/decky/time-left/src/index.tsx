@@ -19,7 +19,7 @@ interface Estimate {
   hltb: number | null;
   playtime: number | null;
   ra: { earned: number; total: number } | null;
-  week?: number; // minutes played in the last 14 days (non-Steam tiles)
+  momentum?: number; // minutes played in the last 14 days, recent ones weighing more
 }
 interface Estimates {
   games: Record<string, Estimate>;
@@ -37,7 +37,7 @@ interface Ranked {
 }
 
 const getEstimates = callable<
-  [games: { appid: number; name: string; shortcut: boolean; minutes?: number }[]],
+  [games: { appid: number; name: string; shortcut: boolean; minutes?: number; two_weeks?: number }[]],
   Estimates
 >(
   "get_estimates",
@@ -48,10 +48,10 @@ declare const appStore: any;
 declare const SP_REACT: any;
 
 const PROGRESS_WEIGHT = 1; // sorted as hours left x share of the game left (0 = hours left only)
-// Momentum: hours played in the last 14 days divide the sort value by
+// Momentum: hours played in the last 14 days, each counting less the older it
+// is (half after 4 days; the backend weighs them), divide the sort value by
 // 1 + hours / MOMENTUM_HOURS (2 h halves it), counting at most MOMENTUM_CAP h
-// so one long binge can't put a huge game ahead of everything. Steam games
-// use Steam's own two-week minutes, non-Steam tiles the backend's history.
+// so one long binge can't put a huge game ahead of everything.
 const MOMENTUM_HOURS = 2;
 const MOMENTUM_CAP = 12;
 const ROW_SIZE = 20; // Steam's own row stops at 20 too
@@ -121,7 +121,7 @@ function rank(): Ranked[] {
         name: a.display_name,
         hoursLeft: hltb * (1 - progress),
         progress,
-        weekHours: (isShortcut(a) ? e?.week ?? 0 : a.minutes_playtime_last_two_weeks ?? 0) / 60,
+        weekHours: (e?.momentum ?? 0) / 60,
         installed,
       });
     else without.push({ appid: a.appid, name: a.display_name, progress, installed, last: lastPlayed(a) });
@@ -159,6 +159,7 @@ async function refresh(): Promise<boolean> {
     name: a.display_name,
     shortcut: isShortcut(a),
     minutes: isShortcut(a) ? undefined : a.minutes_playtime_forever,
+    two_weeks: isShortcut(a) ? undefined : a.minutes_playtime_last_two_weeks,
   });
   const games = playedGames().map(ask);
   // Non-Steam tiles count as played only once the backend has their playtime,
