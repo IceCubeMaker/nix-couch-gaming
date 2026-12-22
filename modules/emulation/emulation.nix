@@ -338,6 +338,31 @@ in
           )
         );
 
+    # Per-core RetroArch settings (gaming.emulation.retroarch.coreSettings)
+    # into config/<core>/<core>.cfg, the core override RetroArch loads over
+    # retroarch.cfg. Only the named keys change.
+    gaming.home.activation.retroarchCoreSettings =
+      lib.mkIf (needsRetroarch && cfg.retroarch.coreSettings != { })
+        (
+          lib.concatStrings (
+            lib.mapAttrsToList (
+              core: opts:
+              let
+                f = "$HOME/.config/retroarch/config/${core}/${core}.cfg";
+              in
+              ''
+                mkdir -p "$(dirname "${f}")"; touch "${f}"
+              ''
+              + lib.concatStrings (
+                lib.mapAttrsToList (key: value: ''
+                  ${pkgs.gnused}/bin/sed -i '/^${key} = /d' "${f}"
+                  echo '${key} = "${value}"' >> "${f}"
+                '') opts
+              )
+            ) cfg.retroarch.coreSettings
+          )
+        );
+
     # Standalone emulators, plus RetroArch once if any selected entry is a core.
     # `flatten-roms` is always present (part of the general emulation setup).
     environment.systemPackages = [

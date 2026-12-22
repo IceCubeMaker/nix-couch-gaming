@@ -83,6 +83,15 @@ in
       description = "Core options per core (the core's name as RetroArch shows it), written into that core's override file on every rebuild.";
     };
 
+    coreSettings = mkOption {
+      type = types.attrsOf (types.attrsOf types.str);
+      default = { };
+      example = {
+        melonDS.video_driver = "glcore";
+      };
+      description = "RetroArch settings for one core only (its config/<core>/<core>.cfg override), e.g. a different video driver for a core whose best renderer needs OpenGL. Written on every rebuild.";
+    };
+
     settings = {
       videoDriver = mkSetting {
         kind = "enum";
