@@ -159,6 +159,9 @@ let
     # so input read then is fresher; backs off on its own when a core is heavy.
     video_frame_delay_auto = raStr cfg.retroarch.settings.frameDelayAuto;
     run_ahead_frames = raStr 1;
+    # Apply a game's own cheat file (cheats/<core>/<game>.cht) at load: that is
+    # how the DS widescreen variants (ds-widescreen.nix) get their hack.
+    apply_cheats_after_load = raStr true;
     # Open the file browser at the shared ROM root, so every system's folder is
     # one step away -- same intent as the GameCube/Wii paths gaming/emulation/dolphin.nix
     # folds into Dolphin's game list.
@@ -241,6 +244,7 @@ in
     ./ryujinx.nix
     ./switch2.nix
     ./split-screen.nix
+    ./ds-widescreen.nix
     ./cemu.nix
     ./cemu-graphicpacks.nix
     ./retroachievements.nix

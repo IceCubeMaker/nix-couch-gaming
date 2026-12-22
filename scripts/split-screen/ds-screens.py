@@ -147,7 +147,7 @@ SIZES = {
     "3ds": {"top": (400, 240), "bottom": (320, 240)},
     "ds": {"top": (256, 192), "bottom": (256, 192)},
 }
-ROLES = ("map", "extended", "touch", "both")
+ROLES = ("map", "extended", "touch", "both", "single")
 MINOR_WEIGHT = 0.35  # how much a map screen's area counts
 MINOR_MIN = 0.3  # a minor screen is at least this fraction of the main's scale
 NATIVE_MIN = (
@@ -372,7 +372,9 @@ def _gather(sys_, role, n, W, H):
 
 
 def layout(sys_, role, n, W=1920, H=1080):
-    role = role if role in ROLES else "map"
+    # "single" only changes the one-player emulator view (top screen alone);
+    # tiled for several players it is a map game like any other.
+    role = role if role in ROLES and role != "single" else "map"
     if n == 2:
         return _rounded(_pairs(sys_, role, n, W, H, only_stack=True)[1])
     cands = [_pairs(sys_, role, n, W, H)]
@@ -468,6 +470,8 @@ RETROARCH_LAYOUT = {
     },
     "extended": {"melonds_screen_layout": "Top/Bottom"},
     "both": {"melonds_screen_layout": "Left/Right"},
+    # The top screen alone, e.g. a widescreen variant (modules/emulation/ds-widescreen.nix).
+    "single": {"melonds_screen_layout": "Top Only"},
 }
 
 

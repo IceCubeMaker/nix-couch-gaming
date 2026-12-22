@@ -10,6 +10,8 @@
 #               extended  both screens form one tall playfield
 #               touch     bottom screen is where you play
 #               both      two separate, equally important screens
+#               single    played on the top screen alone; the bottom is not
+#                         shown (one-screen variants like the widescreen ones)
 #   tagged    known (checked) or guess (sorted by name only; fix freely)
 #   saves     guests in split screen:
 #               own   each guest keeps a save under their Steam name
@@ -520,3 +522,5 @@ nds	Zoo Hospital	touch	known	copy
 nds	Zoo Keeper	touch	known	copy
 nds	Zoo Tycoon - Doubutsuen wo Tukurou!	touch	known	copy
 nds	Zoo Tycoon DS	touch	known	copy
+nds	Mario Kart DS - Widescreen	single	known	copy
+nds	Final Fantasy III - Widescreen	single	known	copy
