@@ -183,6 +183,17 @@ return {
           dest = "~/.local/share/2ship/mods",
           note = "2Ship scans mods/ at launch. SoH/2Ship updates can add a bin/ subfolder; if the pack lands in alt/, press Escape in-game and enable 'Use Alternate Assets'.",
         },
+        {
+          id = "reloaded-rt64",
+          name = "MM Reloaded for Zelda 64: Recompiled (.rtz)",
+          kind = "github-release",
+          target = "port-mods",
+          format = "7z",
+          source = "GhostlyDark/MM-Reloaded",
+          asset = "rt64%.zip%.001$",
+          dest = "~/.config/Zelda64Recompiled/mods",
+          note = "Zelda 64: Recompiled loads .rtz texture packs from its mods folder; toggle it in the game's Mods menu.",
+        },
       },
     },
 

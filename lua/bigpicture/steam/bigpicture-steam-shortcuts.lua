@@ -61,32 +61,25 @@ local function steamIsRunning()
 	return code == "0"
 end
 
+-- Every Steam profile on this PC (one per account that has signed in here).
 -- Non-numeric userdata entries ("0", anon/deauthorized placeholders) and
--- steam's own bookkeeping folders are never a real profile.
-local function findUserdataDir()
+-- steam's own bookkeeping folders are never a real profile. All of them get
+-- the tiles: syncing only the newest one left the other accounts' libraries
+-- stale whenever that one was touched last.
+local function findUserdataDirs()
 	local base = HOME .. "/.local/share/Steam/userdata"
 	local h = io.popen("ls -1 " .. shellQuote(base) .. " 2>/dev/null")
 	if not h then
-		return nil
+		return {}
 	end
-	local best, bestMtime = nil, -1
+	local dirs = {}
 	for id in h:lines() do
 		if id:match("^%d+$") and id ~= "0" then
-			local statH = io.popen("stat -c %Y " .. shellQuote(base .. "/" .. id) .. " 2>/dev/null")
-			local mtime = tonumber(statH and statH:read("*l") or "0") or 0
-			if statH then
-				statH:close()
-			end
-			if mtime > bestMtime then
-				best, bestMtime = id, mtime
-			end
+			dirs[#dirs + 1] = base .. "/" .. id
 		end
 	end
 	h:close()
-	if not best then
-		return nil
-	end
-	return base .. "/" .. best
+	return dirs
 end
 
 -- key:dir:label,key2:dir2:label2 -> { {key=,dir=,label=}, ... }
@@ -317,18 +310,7 @@ end
 -- quits and the timer always do the full sync.
 local IF_CHANGED = arg[1] == "--if-changed"
 
-local function main()
-	if steamIsRunning() then
-		log("Steam is running — skipping (shortcuts.vdf would be overwritten on its next exit anyway)")
-		return
-	end
-
-	local userdataDir = findUserdataDir()
-	if not userdataDir then
-		log("no Steam userdata profile found under ~/.local/share/Steam/userdata — has Steam been run once yet?")
-		return
-	end
-
+local function syncProfile(userdataDir)
 	local configDir = userdataDir .. "/config"
 	local gridDir = configDir .. "/grid"
 	os.execute("mkdir -p " .. shellQuote(gridDir))
@@ -501,6 +483,22 @@ local function main()
 	log(
 		("wrote %d ROM and %d app shortcut(s), kept %d existing entry(ies) -> %s"):format(#built, #apps, #kept, vdfPath)
 	)
+end
+
+local function main()
+	if steamIsRunning() then
+		log("Steam is running — skipping (shortcuts.vdf would be overwritten on its next exit anyway)")
+		return
+	end
+
+	local dirs = findUserdataDirs()
+	if #dirs == 0 then
+		log("no Steam userdata profile found under ~/.local/share/Steam/userdata — has Steam been run once yet?")
+		return
+	end
+	for _, dir in ipairs(dirs) do
+		syncProfile(dir)
+	end
 end
 
 main()
