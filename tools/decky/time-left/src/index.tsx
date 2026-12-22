@@ -130,6 +130,21 @@ async function loadDetails(appid: number): Promise<StoreDetails> {
   return details;
 }
 
+// One line per achievement: friends who earned the same one join its "who"
+// (the newest unlock's date), instead of repeating it per person.
+function mergeUnlocks(list: Unlock[]): Unlock[] {
+  const out: Unlock[] = [];
+  for (const u of list) {
+    const same = out.find((x) => x.name === u.name && x.icon === u.icon);
+    if (!same) out.push({ ...u });
+    else {
+      if (!same.who.split(", ").includes(u.who)) same.who = `${same.who}, ${u.who}`;
+      same.when = Math.max(same.when, u.when);
+    }
+  }
+  return out;
+}
+
 function ago(when: number): string {
   const days = Math.floor((Date.now() / 1000 - when) / 86400);
   if (days < 1) return "today";
@@ -587,6 +602,8 @@ function statsLine(appid: number): string[] {
   else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
   const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
   if (played > 0) parts.push(`${hours(played / 60)} played`);
+  const last = a?.rt_last_time_played ?? 0;
+  if (last > 0) parts.push(`Last played ${ago(last)}`);
   const lately = isShortcut(a) ? 0 : a?.minutes_playtime_last_two_weeks ?? 0;
   if (lately > 0) parts.push(`${hours(lately / 60)} in the last 2 weeks`);
   if (e?.hltb) parts.push(`${hours(e.hltb)} to beat`);
@@ -1316,7 +1333,7 @@ function Details() {
               <div style={{ fontSize: "0.7em", letterSpacing: "0.08em", textTransform: "uppercase", color: "#9aa4ad" }}>
                 Recent achievements
               </div>
-              {unlocks.slice(0, 5).map((u) => (
+              {mergeUnlocks(unlocks).slice(0, 5).map((u) => (
                 <div key={u.who + u.name + u.when} style={{ display: "flex", alignItems: "center", gap: "0.6em", minWidth: 0 }}>
                   <img
                     src={u.icon}
