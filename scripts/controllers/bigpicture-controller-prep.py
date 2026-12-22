@@ -341,8 +341,9 @@ WIIMOTE_PAD_MAPPING = {
     # client's touchscreen (it moves the cursor there) aims the remote. The
     # launcher parks the cursor in the middle, where it adds nothing. Scaled
     # so the hand lands where the screen is touched (measured in Skyward
-    # Sword: the cursor moved the hand 1.36x across, 1.04x down).
-    "IR/Up": "`Right Y+` + `XInput2/0/Virtual core pointer:Cursor Y-` * 0.96",
+    # Sword: the cursor moved the hand 1.36x across, 1.04x down; it also sat
+    # ~52 px low at 720p, hence the +0.14 up, which also centres the stick).
+    "IR/Up": "`Right Y+` + `XInput2/0/Virtual core pointer:Cursor Y-` * 0.96 + 0.14",
     "IR/Down": "`Right Y-` + `XInput2/0/Virtual core pointer:Cursor Y+` * 0.96",
     "IR/Left": "`Right X-` + `XInput2/0/Virtual core pointer:Cursor X-` * 0.74",
     "IR/Right": "`Right X+` + `XInput2/0/Virtual core pointer:Cursor X+` * 0.74",
