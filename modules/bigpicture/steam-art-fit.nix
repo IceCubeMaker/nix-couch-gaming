@@ -34,8 +34,11 @@ let
     export ROM_ROOT=${lib.escapeShellArg romRoot}
     export BIGPICTURE_PLATFORMS=${lib.escapeShellArg platformSpec}
     export MAGICK=${pkgs.imagemagick}/bin/magick
+    # bash: the script feeds jobs to `xargs ... sh -c`, and xargs finds sh
+    # through PATH; the user unit's PATH has no shell, so every image failed.
     export PATH=${
       lib.makeBinPath [
+        pkgs.bash
         pkgs.coreutils
         pkgs.findutils
       ]
