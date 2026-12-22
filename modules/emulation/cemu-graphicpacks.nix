@@ -92,6 +92,30 @@ let
     "High (1.25x)"
     "Ultra (1.5x)"
   ];
+  # The Enhancements pack's colour grading presets (once a separate "Clarity"
+  # pack, a ReShade-style look built into the game's own shaders).
+  clarityPresets = [
+    "Serfrost's Preset (Recommended)"
+    "Serfrost's Preset (Dim Display)"
+    "Serfrost's Preset (Bright Display)"
+    "Bruz's Preset"
+    "CellHunter's Preset"
+    "Jamie's Preset"
+    "t3nka Neutral+"
+    "The Complaining Gamer's Preset"
+    "ViskClarity Preset"
+    "Contrasty Preset"
+    "Filmic Preset"
+    "Silentverge's Survival of the Wild Preset (Warmer)"
+    "Silentverge's Survival of the Wild Preset (Colder)"
+    "Godot's Mexican Preset"
+    "Hexaae's Clear Preset"
+    "MaranBr Preset (Little More Intense)"
+    "YeMaoWuXin's Preset (Bright colors)"
+    "YeMaoWuXin's Preset (Vivid and clear)"
+    "Cobalt's Preset (Saturated & Bright)"
+  ];
+
   drawDistanceCategories = [
     "NPC, Enemies And Other Entities"
     "Terrain, Buildings, Bushes And Other Objects"
@@ -143,6 +167,7 @@ let
     "shadowDrawDistance"
     "fpsLimit"
     "drawDistance"
+    "clarity"
     "otherResolution"
   ];
 
@@ -171,6 +196,20 @@ let
       [ noPacks ]
     else
       [ (packLine "BreathOfTheWild/Mods/DrawDistance") ] ++ map (c: presetLine c v) drawDistanceCategories
+  );
+
+  # The Enhancements pack also carries the texture filtering, so turning it on
+  # sets that to the pack's best (16x costs nothing on a desktop GPU).
+  botwClarity = menuLines "clarity" (
+    v:
+    if v == "off" then
+      [ noPacks ]
+    else
+      [
+        (packLine "BreathOfTheWild/Enhancements")
+        (presetLine "Clarity" v)
+        (presetLine "Anisotropic Filtering" "Extreme (16x)")
+      ]
   );
 
   # Driver-specific rendering bugs, not preferences: the NVIDIA pair fixes
@@ -246,7 +285,7 @@ let
 
   spec = pkgs.writeText "cemu-graphicpacks.spec" (
     lib.concatStringsSep "\n" (
-      botwGraphics ++ botwFps ++ botwDrawDistance ++ botwWorkarounds ++ otherPacks
+      botwGraphics ++ botwFps ++ botwDrawDistance ++ botwClarity ++ botwWorkarounds ++ otherPacks
     )
     + "\n"
   );
@@ -347,6 +386,15 @@ in
       order = 5;
     };
 
+    clarity = mk {
+      type = types.enum ([ "off" ] ++ clarityPresets);
+      choices = [ "off" ] ++ clarityPresets;
+      default = "off";
+      label = "Breath of the Wild: colour preset (Clarity)";
+      description = "Colour grading, contrast and sharpening from the Enhancements pack: the community's ReShade-style looks, run inside the game's own shaders. Serfrost's Recommended is the usual pick. Also sets texture filtering to 16x.";
+      order = 7;
+    };
+
     fpsLimit = mk {
       type = types.enum ([ "off" ] ++ fpsLimits);
       choices = [ "off" ] ++ fpsLimits;
@@ -372,7 +420,7 @@ in
       default = "native";
       label = "Other games: resolution";
       description = "Render resolution for the Wii U games with a resolution pack besides Breath of the Wild: Bayonetta 2, Mario Kart 8, The Wind Waker HD, Pikmin 3, Pokkén Tournament and Paper Mario: Color Splash. Most run at 720p natively; 4K is easy for a mid-range GPU in these.";
-      order = 7;
+      order = 8;
     };
   };
 
