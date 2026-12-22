@@ -131,7 +131,9 @@ let
     # which screens are connected.
     Dolphin =
       pkg:
-      ''exec ${pkg}/bin/dolphin-emu-nogui -p x11 -e "$ROM" -C Dolphin.Display.Fullscreen=True -C Dolphin.Display.RenderWindowXPos=0 -C Dolphin.Display.RenderWindowYPos=0 $(${pkgs.xrandr}/bin/xrandr --current 2>/dev/null | ${pkgs.gawk}/bin/awk '/^Screen [0-9]+:/ { for (i = 1; i < NF; i++) if ($i == "current") { w = $(i+1); h = $(i+3); sub(",", "", h); print "-C Dolphin.Display.RenderWindowWidth=" w " -C Dolphin.Display.RenderWindowHeight=" h; exit } }')'';
+      # Cursor to the middle first: it is part of the Wii pointer (touch
+      # aiming), and in the middle it adds nothing to the stick.
+      ''${pkgs.xdotool}/bin/xdotool mousemove --polar 0 0 2>/dev/null || true; exec ${pkg}/bin/dolphin-emu-nogui -p x11 -e "$ROM" -C Dolphin.Display.Fullscreen=True -C Dolphin.Display.RenderWindowXPos=0 -C Dolphin.Display.RenderWindowYPos=0 $(${pkgs.xrandr}/bin/xrandr --current 2>/dev/null | ${pkgs.gawk}/bin/awk '/^Screen [0-9]+:/ { for (i = 1; i < NF; i++) if ($i == "current") { w = $(i+1); h = $(i+3); sub(",", "", h); print "-C Dolphin.Display.RenderWindowWidth=" w " -C Dolphin.Display.RenderWindowHeight=" h; exit } }')'';
     Cemu = pkg: ''exec ${pkg}/bin/cemu -f -g "$ROM"'';
     # The AZAHAR_* switches (patches in gaming/emulation/platforms.nix) give
     # Steam's in-game overlay a window it can draw over and take the pad in.
