@@ -339,11 +339,13 @@ WIIMOTE_PAD_MAPPING = {
     "D-Pad/Right": "`Pad E`",
     # Pointer: the right stick plus the mouse cursor, so a tap on a Moonlight
     # client's touchscreen (it moves the cursor there) aims the remote. The
-    # launcher parks the cursor in the middle, where it adds nothing.
-    "IR/Up": "`Right Y+` + `XInput2/0/Virtual core pointer:Cursor Y-`",
-    "IR/Down": "`Right Y-` + `XInput2/0/Virtual core pointer:Cursor Y+`",
-    "IR/Left": "`Right X-` + `XInput2/0/Virtual core pointer:Cursor X-`",
-    "IR/Right": "`Right X+` + `XInput2/0/Virtual core pointer:Cursor X+`",
+    # launcher parks the cursor in the middle, where it adds nothing. Scaled
+    # so the hand lands where the screen is touched (measured in Skyward
+    # Sword: the cursor moved the hand 1.36x across, 1.04x down).
+    "IR/Up": "`Right Y+` + `XInput2/0/Virtual core pointer:Cursor Y-` * 0.96",
+    "IR/Down": "`Right Y-` + `XInput2/0/Virtual core pointer:Cursor Y+` * 0.96",
+    "IR/Left": "`Right X-` + `XInput2/0/Virtual core pointer:Cursor X-` * 0.74",
+    "IR/Right": "`Right X+` + `XInput2/0/Virtual core pointer:Cursor X+` * 0.74",
     "Shake/X": "`Shoulder R`",
     "Shake/Y": "`Shoulder R`",
     "Shake/Z": "`Shoulder R`",
