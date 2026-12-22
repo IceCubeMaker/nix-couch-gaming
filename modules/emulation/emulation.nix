@@ -314,8 +314,11 @@ in
         '';
 
     # Core options (gaming.emulation.retroarch.coreOptions) into each core's
-    # override file, config/<core>/<core>.opt, which beats the global one.
-    # Only the named keys change; the rest of the file stays as the core wrote it.
+    # override file, config/<core>/<core>.opt, which beats the global one,
+    # and into any per-game <game>.opt beside it (those beat the core file;
+    # ds-screens writes one per DS game, copied from the core file at the
+    # time, so an old copy kept melonDS at 1x). Only the named keys change;
+    # the rest of each file stays as it was.
     gaming.home.activation.retroarchCoreOptions =
       lib.mkIf (needsRetroarch && cfg.retroarch.coreOptions != { })
         (
@@ -323,17 +326,21 @@ in
             lib.mapAttrsToList (
               core: opts:
               let
-                f = "$HOME/.config/retroarch/config/${core}/${core}.opt";
+                d = "$HOME/.config/retroarch/config/${core}";
               in
               ''
-                mkdir -p "$(dirname "${f}")"; touch "${f}"
+                mkdir -p "${d}"; touch "${d}/${core}.opt"
+                for f in "${d}"/*.opt; do
               ''
               + lib.concatStrings (
                 lib.mapAttrsToList (key: value: ''
-                  ${pkgs.gnused}/bin/sed -i '/^${key} = /d' "${f}"
-                  echo '${key} = "${value}"' >> "${f}"
+                  ${pkgs.gnused}/bin/sed -i '/^${key} = /d' "$f"
+                  echo '${key} = "${value}"' >> "$f"
                 '') opts
               )
+              + ''
+                done
+              ''
             ) cfg.retroarch.coreOptions
           )
         );
