@@ -6,8 +6,9 @@
 # screen alone at 16:9, so it fits only games played on the top screen
 # (the bottom one a map or status display).
 #
-# Each variant is "<ROMs>/NDS/<name>.nds", a link to the game's own ROM, so
-# Steam gets a tile for it. RetroArch keys everything by that name:
+# Each variant is "<ROMs>/NDS/<name>.nds", a hard link to the game's own ROM
+# (the tile scan skips symlinks; same folder, so no extra space), so Steam
+# gets a tile for it. RetroArch keys everything by that name:
 #   cheats/melonDS/<name>.cht   the hack, 16:10 turned into 16:9, applied at load
 #   config/melonDS/<name>.cfg   a 16:9 picture
 #   saves/melonDS/<name>.sav    a link to the game's own save (one progress)
@@ -96,7 +97,7 @@ in
         lib.mapAttrsToList (name: g: ''
           rom=${lib.escapeShellArg "${romDir}/${g.rom}"}
           if [ -e "$rom" ]; then
-            ln -sfn "$rom" ${lib.escapeShellArg "${romDir}/${name}.nds"}
+            ln -f "$rom" ${lib.escapeShellArg "${romDir}/${name}.nds"}
             mkdir -p ${ra}/cheats/melonDS ${ra}/config/melonDS ${ra}/saves/melonDS
             install -m644 ${cheatFile name g} ${lib.escapeShellArg "${ra}/cheats/melonDS/${name}.cht"}
             printf 'aspect_ratio_index = "1"\n' > ${lib.escapeShellArg "${ra}/config/melonDS/${name}.cfg"}
