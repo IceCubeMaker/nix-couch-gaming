@@ -177,6 +177,7 @@ let
     shaderCompilation = v: [ (ini "GFX.ini" "Settings::ShaderCompilationMode" (pick shaderModes v)) ];
     precompileShaders = v: [ (ini "GFX.ini" "Settings::WaitForShadersBeforeStarting" (b v)) ];
     widescreenHack = v: [ (ini "GFX.ini" "Settings::wideScreenHack" (b v)) ];
+    crop = v: [ (ini "GFX.ini" "Settings::Crop" (b v)) ];
   };
   # Menu values for settings whose type doesn't list them.
   menuValues = {
@@ -418,6 +419,15 @@ in
       label = "Widescreen hack";
       description = "Render 4:3 games in 16:9 by widening the camera. Fills a modern screen, but some games show their HUD stretched or objects popping in at the edges.";
       order = 14;
+    };
+
+    crop = mk {
+      kind = "bool";
+      type = types.bool;
+      default = false;
+      label = "Crop overscan";
+      description = "Cut off the black overscan border many games draw around the picture, so it fills more of the screen.";
+      order = 15;
     };
   };
 
