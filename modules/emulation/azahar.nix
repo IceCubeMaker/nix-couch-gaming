@@ -82,6 +82,7 @@ let
     textureFilter = v: [ (ini "Renderer::texture_filter" (pick textureFilters v)) ];
     asyncShaders = v: [ (ini "Renderer::async_shader_compilation" (b v)) ];
     diskShaderCache = v: [ (ini "Renderer::use_disk_shader_cache" (b v)) ];
+    customTextures = v: [ (ini "Utility::custom_textures" (b v)) ];
   };
   # Menu values for settings whose type doesn't list them.
   menuValues = {
@@ -243,6 +244,15 @@ in
       label = "GameMode";
       description = "Ask the system for a performance boost while the game runs.";
       order = 14;
+    };
+
+    customTextures = mk {
+      kind = "bool";
+      type = types.bool;
+      default = false;
+      label = "HD texture packs";
+      description = "Load texture packs from load/textures/<title ID>/ in Azahar's data folder (~/.local/share/azahar-emu), loaded in the background.";
+      order = 15;
     };
   };
 
