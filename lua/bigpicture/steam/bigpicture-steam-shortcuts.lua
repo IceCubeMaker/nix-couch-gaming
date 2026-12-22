@@ -237,7 +237,10 @@ local function quoteArg(s)
 	return '"' .. tostring(s):gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
 end
 
-local function buildEntry(exe, launchOptions, title, label, icon)
+-- lastPlay: the LastPlayTime Steam recorded on the previous entry with this
+-- appid, so a rebuild keeps "last played" (Time Left and Steam's recent-games
+-- order read it); 0 for a new tile.
+local function buildEntry(exe, launchOptions, title, label, icon, lastPlay)
 	local appid = vdf.appid(exe, title)
 	return {
 		appid = appid,
@@ -257,7 +260,7 @@ local function buildEntry(exe, launchOptions, title, label, icon)
 			{ "Devkit", 0 },
 			{ "DevkitGameID", "" },
 			{ "DevkitOverrideAppID", 0 },
-			{ "LastPlayTime", 0 },
+			{ "LastPlayTime", lastPlay or 0 },
 			{ "FlatpakAppID", "" },
 			{ "tags", { { "0", MANAGED_TAG }, { "1", label } } },
 		},
@@ -341,10 +344,15 @@ local function syncProfile(userdataDir)
 		log("could not parse existing shortcuts.vdf (" .. tostring(oldEntries) .. ") — leaving it untouched")
 		return
 	end
-	local kept = {}
+	local kept, lastPlayed = {}, {}
 	for _, kv in ipairs(oldEntries) do
 		if not entryHasTag(kv[2], MANAGED_TAG) then
 			kept[#kept + 1] = kv
+		else
+			local id, t = vdf.field(kv[2], "appid"), vdf.field(kv[2], "LastPlayTime")
+			if type(id) == "number" and type(t) == "number" and t > 0 then
+				lastPlayed[id] = t
+			end
 		end
 	end
 
@@ -414,7 +422,7 @@ local function syncProfile(userdataDir)
 		else
 			exe, args, label = RETROARCH, rom.platform.key .. " " .. quoteArg(rom.path), rom.platform.label
 		end
-		local e = buildEntry(exe, args, rom.title, label)
+		local e = buildEntry(exe, args, rom.title, label, nil, lastPlayed[vdf.appid(exe, rom.title)])
 		final[#final + 1] = { "", e.entry } -- index placeholder, fixed up below
 		rom.gridId = vdf.gridId(e.appid)
 		rom.name = e.title
@@ -425,7 +433,7 @@ local function syncProfile(userdataDir)
 		-- the icon is the copy in the grid folder, not the store path
 		local gridId = vdf.gridId(vdf.appid(app.exe, app.title))
 		local icon = app.art ~= "" and art.install(app.art, gridId, gridDir) or nil
-		local e = buildEntry(app.exe, app.args, app.title, app.label, icon)
+		local e = buildEntry(app.exe, app.args, app.title, app.label, icon, lastPlayed[vdf.appid(app.exe, app.title)])
 		final[#final + 1] = { "", e.entry }
 		if app.art == "" then
 			art.fetch(app.title, gridId, gridDir, API_KEY)
