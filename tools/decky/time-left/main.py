@@ -463,7 +463,9 @@ class Plugin:
         self._userdata_cache = newest_path
         return newest_path
 
-    def _get_playtime(self, appid):
+    def _localconfig_apps(self):
+        """Steam's per-app section of localconfig.vdf (parsed again only when
+        the file changes), or None."""
         userdata = self._find_userdata()
         if not userdata:
             return None
@@ -484,7 +486,35 @@ class Plugin:
         section = _case_get(parsed, "UserLocalConfigStore")
         for key in ("Software", "Valve", "Steam", "apps"):
             section = _case_get(section, key)
-        if not isinstance(section, dict):
+        return section if isinstance(section, dict) else None
+
+    def _played_shortcut_appids(self):
+        """Non-Steam tiles Steam's localconfig.vdf shows as played. Their
+        LastPlayTime in shortcuts.vdf can be 0 (the shortcut sync used to reset
+        it on every run), and the frontend only asked about tiles with one, so
+        played tiles like Rocket League never reached the ranking."""
+        section = self._localconfig_apps() or {}
+        appids = []
+        for key, app in section.items():
+            try:
+                signed = int(key)
+            except ValueError:
+                continue
+            # Non-Steam tiles have the top bit set: negative keys here.
+            if signed >= 0 or not isinstance(app, dict):
+                continue
+            try:
+                minutes = int(float(_case_get(app, "Playtime") or 0))
+                last = int(float(_case_get(app, "LastPlayed") or 0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if minutes > 0 or last > 0:
+                appids.append(signed + 2**32)
+        return sorted(appids)
+
+    def _get_playtime(self, appid):
+        section = self._localconfig_apps()
+        if section is None:
             return None
         numeric_appid = int(appid)
         signed_appid = (
@@ -775,6 +805,7 @@ class Plugin:
             "pending": self._pending_count(self.latest_games, time.time()),
             "ra_enabled": self.ra_enabled,
             "ra_started": ra_started,
+            "played_shortcuts": self._played_shortcut_appids(),
             "endless": dict(self.endless),
             "endless_tags": self._endless_tag_ids(),
             "finished": list(self.finished),

@@ -37,6 +37,7 @@ interface Estimates {
   pending: number;
   ra_enabled: boolean;
   ra_started?: number[];
+  played_shortcuts?: number[]; // non-Steam tiles localconfig.vdf shows as played
   endless?: Record<string, boolean>; // marked by hand: endless (true) or story (false)
   endless_tags?: number[]; // Steam tag ids that make a game endless
   finished: number[];
@@ -254,9 +255,11 @@ const lastPlayed = (a: any) => a.rt_last_time_locally_played || a.rt_last_time_p
 function playedGames(): any[] {
   const est = state.estimates?.games ?? {};
   const raStarted = new Set(state.estimates?.ra_started ?? []);
+  const playedTiles = new Set(state.estimates?.played_shortcuts ?? []);
   return appStore.allApps.filter((a: any) => {
     if (HIDDEN_HOME_APPS.has(a.appid)) return false;
-    if (isShortcut(a)) return (est[a.appid]?.playtime ?? 0) > 0 || lastPlayed(a) > 0 || raStarted.has(a.appid);
+    if (isShortcut(a))
+      return (est[a.appid]?.playtime ?? 0) > 0 || lastPlayed(a) > 0 || raStarted.has(a.appid) || playedTiles.has(a.appid);
     return a.app_type === 1 && a.minutes_playtime_forever > 0;
   });
 }
@@ -411,7 +414,7 @@ async function refresh(): Promise<boolean> {
   // The reply names the ROM tiles RetroAchievements shows as started; ask
   // again at once with them in, rather than at the next refresh.
   const asked = new Set(games.map((g) => g.appid));
-  if ((state.estimates.ra_started ?? []).some((id) => !asked.has(id)))
+  if ([...(state.estimates.ra_started ?? []), ...(state.estimates.played_shortcuts ?? [])].some((id) => !asked.has(id)))
     state.estimates = await getEstimates(playedGames().map(ask));
   showShortcutPlaytime();
   const { story, endless } = rank();
