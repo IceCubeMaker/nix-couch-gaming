@@ -513,7 +513,9 @@ const extraRowTitle = (games: any) => extraRows?.rows.find((row) => row.games ==
 // stats, store description and screenshots, over Steam's own big artwork of
 // it. The rows fill the bottom half and scroll under the panel.
 
-const DETAILS_HEIGHT = "46vh";
+// Shorter on a short screen (a 720p Switch stream): the focused row's title
+// and playtime under the covers otherwise slid under the footer.
+const DETAILS_HEIGHT = "min(46vh, calc(100vh - 350px))";
 // The focused game and who listens for it: shared on window, so a plugin
 // copy Decky reloaded and Steam's still-mounted rows of the last one agree.
 const focus: { appid?: number; listeners: Set<() => void> } = ((shared as any).focus ??= {
@@ -1202,7 +1204,10 @@ function Details() {
   const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
   const extra = [info?.genres?.join(", "), info?.developer, info?.released].filter(Boolean).join("  ·  ");
   const pictures = info?.screenshots?.length ? info.screenshots : shown && heroFor(shown) ? [heroFor(shown)!] : [];
-  const pills = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
+  const stats = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
+  // With the achievements column shown, its heading carries the count.
+  const achCount = stats.find((p) => p.endsWith(" achievements"))?.replace(" achievements", "");
+  const pills = unlocks.length ? stats.filter((p) => !p.endsWith(" achievements")) : stats;
   const ref = useRef<HTMLDivElement>(null);
   usePinFocusedRow(ref);
   // Hide Steam's top bar and tabs before the first paint, not on the next
@@ -1280,7 +1285,17 @@ function Details() {
               </div>
             )}
             {!!pills.length && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4em", marginTop: "0.7em" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "nowrap",
+                  gap: "0.4em",
+                  marginTop: "0.7em",
+                  overflow: "hidden",
+                  maskImage: "linear-gradient(to right, black calc(100% - 2em), transparent)",
+                  WebkitMaskImage: "linear-gradient(to right, black calc(100% - 2em), transparent)",
+                }}
+              >
                 {pills.map((text, i) => (
                   <div
                     key={text}
@@ -1291,6 +1306,8 @@ function Details() {
                       background: "rgba(255,255,255,0.12)",
                       textShadow: "none",
                       color: "#dfe3e6",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
                       animation: "timeLeftFade 0.34s ease-out",
                       animationDelay: `${i * 35}ms`,
                       animationFillMode: "backwards",
@@ -1331,7 +1348,7 @@ function Details() {
               }}
             >
               <div style={{ fontSize: "0.7em", letterSpacing: "0.08em", textTransform: "uppercase", color: "#9aa4ad" }}>
-                Recent achievements
+                Recent achievements{achCount ? ` · ${achCount}` : ""}
               </div>
               {mergeUnlocks(unlocks).slice(0, 5).map((u) => (
                 <div key={u.who + u.name + u.when} style={{ display: "flex", alignItems: "center", gap: "0.6em", minWidth: 0 }}>
