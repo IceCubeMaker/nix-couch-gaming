@@ -1221,6 +1221,40 @@ function Details() {
   const pills = unlocks.length ? stats.filter((p) => !p.endsWith(" achievements")) : stats;
   const ref = useRef<HTMLDivElement>(null);
   usePinFocusedRow(ref);
+  // Fit: on a short page (the Switch stream, Big Picture at 125% of 720p)
+  // the panel gets less height than its text column, which is centered and
+  // clipped at both ends (the title lost its top). Everything in the panel
+  // is sized in em, so step the panel's font down 5% at a time while its
+  // tallest column overflows, to 70% at most. Text re-wraps at each size, so
+  // a ratio would bounce; stepping only down settles. A new game or a new
+  // panel height starts again from 100%.
+  const [fit, setFit] = useState(1);
+  const [panelHeight, setPanelHeight] = useState(0);
+  const fitKey = useRef("");
+  useLayoutEffect(() => {
+    // the same height again is no state change, so this cannot loop
+    const panel = ref.current;
+    const view = panel?.ownerDocument.defaultView as any;
+    if (!panel || !view?.ResizeObserver) return;
+    const observer = new view.ResizeObserver(() => setPanelHeight(panel.clientHeight));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    const view = panel?.ownerDocument.defaultView as any;
+    if (!panel || !view) return;
+    const key = `${shown}|${!!info}|${unlocks.length}|${panelHeight}`;
+    if (key !== fitKey.current) {
+      fitKey.current = key;
+      if (fit !== 1) return setFit(1); // measure again from 100%
+    }
+    const cs = view.getComputedStyle(panel);
+    const room = panel.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const columns = [...panel.children].filter((c) => view.getComputedStyle(c).position !== "absolute");
+    const need = Math.max(0, ...columns.map((c) => (c as HTMLElement).scrollHeight));
+    if (need > room + 1 && fit > 0.7) setFit(Math.max(0.7, Math.round((fit - 0.05) * 100) / 100));
+  }, [fit, shown, info, unlocks.length, panelHeight]);
   // Hide Steam's top bar and tabs before the first paint, not on the next
   // poll: coming back to the home page flashed them for a moment.
   useLayoutEffect(() => hideSteamFrontContent(), []);
@@ -1233,6 +1267,7 @@ function Details() {
         top: 0,
         zIndex: 5,
         height: DETAILS_HEIGHT,
+        fontSize: `${Math.round(fit * 100)}%`,
         boxSizing: "border-box",
         padding: "1.5em 2.8vw 1.2em",
         display: "flex",
