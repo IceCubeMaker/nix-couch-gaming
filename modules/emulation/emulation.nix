@@ -134,7 +134,9 @@ let
     video_threaded = raStr cfg.retroarch.settings.videoThreaded;
     audio_driver = raStr cfg.retroarch.settings.audioDriver;
     audio_volume = raStr cfg.retroarch.settings.audioVolume;
-    audio_mute = raStr cfg.retroarch.settings.audioMute;
+    # RetroArch's key is audio_mute_enable; "audio_mute" was ignored, so a
+    # mute toggled in game stuck (saved on exit) and games had no sound.
+    audio_mute_enable = raStr cfg.retroarch.settings.audioMute;
     menu_driver = raStr cfg.retroarch.settings.menuDriver;
     menu_scale_factor = raStr cfg.retroarch.settings.menuScaleFactor;
     menu_show_core_updater = raStr cfg.retroarch.settings.menuShowCoreUpdater;
