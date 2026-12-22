@@ -64,6 +64,43 @@ return {
           dest = "~/.local/share/sm64coopdx/mods",
           note = "Enable the mod from sm64coopdx's in-game mod menu after launching.",
         },
+        {
+          id = "reloaded-pc",
+          name = "SM64 Reloaded for sm64ex (UHD texture pack)",
+          kind = "github-release",
+          target = "port-mods",
+          format = "raw",
+          source = "GhostlyDark/SM64-Reloaded-PC",
+          variants = {
+            hd = "pc%-hd%.zip$",
+            ["4k"] = "pc%-4k%.zip$",
+          },
+          dest = "~/.local/share/sm64ex/res",
+          note = "Needs sm64ex built with EXTERNAL_DATA=1; it mounts every zip in res/ at launch.",
+        },
+      },
+    },
+
+    mariokart64 = {
+      name = "Mario Kart 64",
+      platform = "N64",
+      romName = "MARIOKART64",
+      romExts = { "z64", "n64", "v64" },
+      mods = {
+        {
+          id = "reloaded-sk",
+          name = "MK64 Reloaded for SpaghettiKart (.o2r)",
+          kind = "github-release",
+          target = "port-mods",
+          format = "raw",
+          source = "GhostlyDark/MK64-Reloaded",
+          variants = {
+            hd = "sk%-hd%.o2r$",
+            ["4k"] = "sk%-4k%.o2r$",
+          },
+          dest = "~/.local/share/spaghettikart/mods",
+          note = "SpaghettiKart loads mods/ at launch.",
+        },
       },
     },
 
@@ -95,6 +132,20 @@ return {
           source = "IanSkelskey/oot-community-retexture",
           asset = "oot%-community%-retexture%-v%d+%.7z$",
           note = "Large pack (~900MB). Under GLideN64, set 'Texture Hires File Storage' to False to use the PNG source directly.",
+        },
+        {
+          id = "reloaded-soh",
+          name = "OoT Reloaded for Ship of Harkinian (.o2r)",
+          kind = "github-release",
+          target = "port-mods",
+          format = "7z",
+          source = "GhostlyDark/OoT-Reloaded-SoH",
+          variants = {
+            hd = "soh%-o2r%-hd%.7z$",
+            ["4k"] = "soh%-o2r%-4k%.7z%.001$",
+          },
+          dest = "~/.local/share/soh/mods",
+          note = "Ship of Harkinian loads mods/ at launch; 'Alternate assets' (on by default, Tab in game) toggles the pack.",
         },
       },
     },
@@ -176,6 +227,24 @@ return {
     -- GameCube, through Dolphin. `gameId` is the disc id Dolphin names the
     -- texture folder after; it is only the fallback, since both packs below
     -- already carry the right folder at the top of their archive.
+    mariokartwii = {
+      name = "Mario Kart Wii",
+      platform = "Wii",
+      gameId = "RMCE01",
+      mods = {
+        {
+          id = "reloaded",
+          name = "MKWii Reloaded (HD texture pack)",
+          kind = "github-release",
+          target = "dolphin-textures",
+          format = "7z",
+          source = "GhostlyDark/MKWii-Reloaded",
+          asset = "dds%.7z$",
+          note = "Needs 'Load custom textures' on in Dolphin -- gaming.emulation.dolphin.settings.hiresTextures does that.",
+        },
+      },
+    },
+
     kirbyairride = {
       name = "Kirby Air Ride",
       platform = "GameCube",

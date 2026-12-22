@@ -33,6 +33,7 @@ let
   # games table in lua/emulation/game-mods-catalog.lua.
   gameKeys = [
     "mario64"
+    "mariokart64"
     "oot"
     "majora"
     "smw"
@@ -40,6 +41,7 @@ let
     "earthbound"
     "zelda2"
     "kirbyairride"
+    "mariokartwii"
     "twilightprincess"
     "doubledash"
     "ttyd"
