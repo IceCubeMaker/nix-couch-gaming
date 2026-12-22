@@ -1089,6 +1089,48 @@ function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact
   );
 }
 
+// Steam scrolls a focused row only until its bottom touches the screen, so
+// the footer hid its title and the gap above stayed empty (2026-12-22):
+// after Steam's scroll, put the focused row where the first row sits under
+// the panel. The rows' offset from the first row doesn't change with the
+// scroll, so that difference is the scroll position.
+const GLIDE_MS = 250;
+function usePinFocusedRow(ref: { current: HTMLElement | null }) {
+  useEffect(() => {
+    const doc = ref.current?.ownerDocument;
+    if (!doc) return;
+    let frame = 0;
+    const onFocus = (e: Event) => {
+      const block = (e.target as HTMLElement | null)?.closest?.("[data-time-left-row]");
+      const main = doc.querySelector('[data-time-left-row="main"]');
+      const cover = (el: Element) => el.children[1] ?? el;
+      if (!block || !main) return;
+      let box = main.parentElement;
+      while (box && !(box.scrollHeight > box.clientHeight + 5 && box.contains(ref.current))) box = box.parentElement;
+      if (!box) return;
+      const scroller = box;
+      const started = performance.now();
+      const from = scroller.scrollTop;
+      cancelAnimationFrame(frame);
+      // Glide there (ease-out), then hold it while Steam's own scroll
+      // animation runs out, since that would pull the row back down.
+      const pin = () => {
+        const target = block === main ? 0
+          : cover(block).getBoundingClientRect().top - cover(main).getBoundingClientRect().top;
+        const t = Math.min(1, (performance.now() - started) / GLIDE_MS);
+        scroller.scrollTop = from + (target - from) * (1 - (1 - t) ** 3);
+        if (performance.now() - started < 600) frame = requestAnimationFrame(pin);
+      };
+      frame = requestAnimationFrame(pin);
+    };
+    doc.addEventListener("focusin", onFocus, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      doc.removeEventListener("focusin", onFocus, true);
+    };
+  }, []);
+}
+
 function Details() {
   const [appid, setAppid] = useState(focus.appid);
   const [shown, setShown] = useState(focus.appid);
@@ -1145,7 +1187,7 @@ function Details() {
   const pictures = info?.screenshots?.length ? info.screenshots : shown && heroFor(shown) ? [heroFor(shown)!] : [];
   const pills = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
   const ref = useRef<HTMLDivElement>(null);
-  const offset = useTopOffset(ref);
+  usePinFocusedRow(ref);
   // Hide Steam's top bar and tabs before the first paint, not on the next
   // poll: coming back to the home page flashed them for a moment.
   useLayoutEffect(() => hideSteamFrontContent(), []);
@@ -1156,11 +1198,10 @@ function Details() {
       style={{
         position: "sticky",
         top: 0,
-        marginTop: -offset,
         zIndex: 5,
         height: DETAILS_HEIGHT,
         boxSizing: "border-box",
-        padding: "4.2em 2.8vw 1.2em",
+        padding: "1.5em 2.8vw 1.2em",
         display: "flex",
         gap: "2.5vw",
         alignItems: "center",
@@ -1173,6 +1214,9 @@ function Details() {
           scrolls; on this page a soft fade keeps its icons readable instead.
           (Steam's class name; only while the panel is shown.) */}
       <style>{`.fWRX0yh9hj0-::before { background: linear-gradient(to bottom, rgba(0,0,0,0.35), rgba(0,0,0,0)) !important; }`}</style>
+      {/* Steam's top bar is hidden here, but its page keeps 54px reserved for
+          it until the first scroll: start the panel at the top instead. */}
+      <style>{`:has(> div > [data-time-left-details]) { padding-top: 0 !important; }`}</style>
       {a && (
         <>
           <div
