@@ -19,6 +19,9 @@
 # Cemu finds them through ~/.local/share/Cemu/graphicPacks and identifies
 # each by the path of its rules.txt relative to that data directory -- which
 # is what lua/emulation/cemu-graphicpacks.lua writes into settings.xml.
+# That folder must be a real copy: Cemu computes the relative path with
+# fs::relative, which resolves symlinks, so a link into the store turned every
+# key into ../../nix/store/... and no pack ever matched its settings entry.
 #
 # Hardware-specific choices are detected, never declared in a setup: the
 # NVIDIA-only anti-aliasing preset and the two NVIDIA driver workarounds are
@@ -425,11 +428,8 @@ in
   };
 
   config = lib.mkIf running {
-    # The packs are read-only in the store, which is fine -- Cemu only reads
-    # them. L+ replaces the link when the pinned release changes.
     systemd.tmpfiles.rules = [
       "d ${dataDir} 0755 ${user} users -"
-      "L+ ${dataDir}/graphicPacks - - - - ${packs}"
     ];
 
     gaming.emulation.menus.cemu-graphics = {
@@ -441,7 +441,17 @@ in
       ) menuNames;
     };
 
+    # A real copy of the packs (see the top of this file), replaced only when
+    # the pinned release changes; .source records which one it is.
     gaming.home.activation.cemuGraphicPacks = ''
+      gp=${lib.escapeShellArg "${dataDir}/graphicPacks"}
+      if [ -L "$gp" ] || [ "$(cat "$gp/.source" 2>/dev/null)" != ${packs} ]; then
+        rm -rf "$gp.new"
+        ${pkgs.coreutils}/bin/cp -rL --no-preserve=mode,ownership ${packs} "$gp.new"
+        echo ${packs} > "$gp.new/.source"
+        rm -rf "$gp"
+        mv "$gp.new" "$gp"
+      fi
       ${pkgs.lua5_3}/bin/lua ${../../lua/emulation/cemu-graphicpacks.lua} ${spec} \
         ${lib.escapeShellArg "/home/${user}/.config/Cemu/settings.xml"}
     '';
