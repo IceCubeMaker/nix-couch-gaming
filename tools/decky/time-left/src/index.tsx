@@ -145,6 +145,17 @@ function mergeUnlocks(list: Unlock[]): Unlock[] {
   return out;
 }
 
+// Release dates come as "1996-03-09" (ROM databases) or "26 Mar, 2020"
+// (Steam's store): show both the way the rest of the panel writes dates.
+function prettyDate(text?: string): string | undefined {
+  if (!text) return text;
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T12:00:00` : text;
+  const d = new Date(iso);
+  return isNaN(d.getTime())
+    ? text
+    : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 function ago(when: number): string {
   const days = Math.floor((Date.now() / 1000 - when) / 86400);
   if (days < 1) return "today";
@@ -1202,7 +1213,7 @@ function Details() {
   }, [shown]);
   const a = shown ? appStore.GetAppOverviewByAppID(shown) : undefined;
   const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
-  const extra = [info?.genres?.join(", "), info?.developer, info?.released].filter(Boolean).join("  ·  ");
+  const extra = [info?.genres?.join(", "), info?.developer, prettyDate(info?.released)].filter(Boolean).join("  ·  ");
   const pictures = info?.screenshots?.length ? info.screenshots : shown && heroFor(shown) ? [heroFor(shown)!] : [];
   const stats = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
   // With the achievements column shown, its heading carries the count.
