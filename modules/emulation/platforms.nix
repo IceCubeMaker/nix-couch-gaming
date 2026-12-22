@@ -191,6 +191,7 @@ rec {
       dir = "WiiU";
       extensions = [
         ".rpx"
+        ".wua"
         ".wud"
         ".wux"
       ];
