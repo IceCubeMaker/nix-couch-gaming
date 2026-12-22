@@ -53,6 +53,11 @@ def backdrop_window(app, kit, frames):
     area = Gtk.DrawingArea()
 
     def draw(_, cr):
+        # Black, not the theme's background: these are the bars around a game
+        # picture (letterbox), which every emulator draws black too; the
+        # dark-blue panel framed the 3DS screens on the TV (2026-12-22).
+        cr.set_source_rgb(0, 0, 0)
+        cr.paint()
         for f in frames:
             cr.set_source_rgb(*kit.rgb(f.get("role", "accent")))
             cr.rectangle(f["x"], f["y"], f["w"], f["h"])
