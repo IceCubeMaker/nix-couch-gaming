@@ -121,24 +121,63 @@ let
       lstick = stick 0 1;
       rstick = stick 3 4;
     };
-  # QSettings reads unquoted commas as a list, so every value is quoted.
-  setControls =
-    ini:
-    lib.concatStrings (
-      lib.concatMap
-        (
+  # The launcher's settings for qt-config.ini as one INI snippet, merged in
+  # a single crudini call (one process per key took ~7 s per launch).
+  # QSettings reads unquoted commas as a list, so every pad value is quoted.
+  qtConfigSnippet =
+    name:
+    pkgs.writeText "${name}-qt-config.ini" (
+      "[Controls]\n"
+      + lib.concatStrings (
+        lib.concatMap (
           port:
           lib.mapAttrsToList (key: value: ''
-            crudini --set "${ini}" Controls 'player_${toString port}_${key}' '"${value}"'
-            crudini --set "${ini}" Controls 'player_${toString port}_${key}\default' false
+            player_${toString port}_${key} = "${value}"
+            player_${toString port}_${key}\default = false
           '') (padControls port)
-        )
-        [
-          0
-          1
-          2
-          3
-        ]
+        ) [ 0 1 2 3 ]
+      )
+      # Exclusive fullscreen (1) stays black on NVIDIA X11; borderless (0) works.
+      + ''
+        [Renderer]
+        fullscreen_mode = 0
+        fullscreen_mode\default = false
+      ''
+      # Nightly builds otherwise open an "Update Available" window at every
+      # start, which a controller can't dismiss; Nix pins the version anyway.
+      + ''
+        [UI]
+        check_for_updates = false
+        check_for_updates\default = false
+      ''
+    );
+
+  # Per-game settings ("Section/key" = value) as an INI snippet. Eden ignores
+  # a value whose "\default" flag is true (it writes that on exit), so each
+  # key except the "\use_global" switches also gets "<key>\default = false".
+  gameSettingsSnippet =
+    name: gameSettings:
+    let
+      split = key: {
+        section = lib.head (lib.splitString "/" key);
+        key = lib.last (lib.splitString "/" key);
+      };
+      bySection = lib.groupBy (e: e.section) (
+        lib.mapAttrsToList (k: value: split k // { inherit value; }) gameSettings
+      );
+    in
+    pkgs.writeText "${name}-game.ini" (
+      lib.concatStrings (
+        lib.mapAttrsToList (
+          section: entries:
+          "[${section}]\n"
+          + lib.concatMapStrings (
+            e:
+            "${e.key} = ${e.value}\n"
+            + lib.optionalString (!lib.hasSuffix "\\use_global" e.key) "${e.key}\\default = false\n"
+          ) entries
+        ) bySection
+      )
     );
 
   # Finds the user's own dump by title ID, so the Steam tile survives a rename
@@ -200,41 +239,14 @@ let
           ln -s "$ryu/bis/system/Contents/registered" "$reg"
         fi
 
+        # One crudini pass per file; crudini rewrites the file only when a
+        # value actually changes.
         ini="$conf/qt-config.ini"
         touch "$ini"
-        ${setControls "$ini"}
-        # Exclusive fullscreen (1) stays black on NVIDIA X11; borderless (0) works.
-        crudini --set "$ini" Renderer fullscreen_mode 0
-        crudini --set "$ini" Renderer 'fullscreen_mode\default' false
-        # Nightly builds otherwise open an "Update Available" window at every
-        # start, which a controller can't dismiss; Nix pins the version anyway.
-        crudini --set "$ini" UI check_for_updates false
-        crudini --set "$ini" UI 'check_for_updates\default' false
-        ${lib.concatStrings (
-          lib.mapAttrsToList (
-            key: value:
-            ''
-              crudini --set "$conf/custom/${titleId}.ini" ${
-                lib.escapeShellArgs [
-                  (lib.head (lib.splitString "/" key))
-                  (lib.last (lib.splitString "/" key))
-                  value
-                ]
-              }
-            ''
-            + lib.optionalString (!lib.hasSuffix "\\use_global" key) ''
-              # Eden ignores a value whose "\default" flag is true (it writes that on exit)
-              crudini --set "$conf/custom/${titleId}.ini" ${
-                lib.escapeShellArgs [
-                  (lib.head (lib.splitString "/" key))
-                  "${lib.last (lib.splitString "/" key)}\\default"
-                  "false"
-                ]
-              }
-            ''
-          ) gameSettings
-        )}
-
+        crudini --merge "$ini" < ${qtConfigSnippet name}
+        ${lib.optionalString (gameSettings != { }) ''
+          crudini --merge "$conf/custom/${titleId}.ini" < ${gameSettingsSnippet name gameSettings}
+        ''}
         # Steam injects gameoverlayrenderer.so through LD_PRELOAD. It cannot attach
         # to these Qt windows (same limit the Azahar patch works around) and its own
         # renderer has been asserting, which took Fritchii's heap down with it. Drop
