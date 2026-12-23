@@ -207,7 +207,7 @@ for line in f:lines() do
 end
 f:close()
 
-local changed = false
+local done = {} -- ids written by this run
 for _, id in ipairs(order) do
   local m = menu[id]
   local value = overrides[id]
@@ -215,20 +215,34 @@ for _, id in ipairs(order) do
   if value and (force or applied[id] ~= value) then
     local ok = true
     for _, c in ipairs(m.byValue[value]) do ok = apply(c) and ok end
-    if ok then
-      applied[id] = value
-      changed = true
-    end
+    if ok then done[id] = value end
   end
 end
 
-if changed then
+if next(done) then
   os.execute("mkdir -p " .. shquote(state))
-  local h = assert(io.open(state .. "/applied.tsv.tmp", "w"))
+  -- Re-read and merge only this run's ids, so an applier that ran for
+  -- another emulator in the meantime keeps its entries; a temp name of our
+  -- own, so two runs never rename each other's file.
+  local now = read_tsv("applied.tsv")
+  for k, v in pairs(done) do now[k] = v end
+  local q = io.popen("mktemp " .. shquote(state .. "/applied.tsv.XXXXXX"))
+  local tmp = q and q:read("*l")
+  if q then q:close() end
+  if not tmp or tmp == "" then
+    io.stderr:write("emulation-settings: cannot create a temp file in " .. state .. "\n")
+    os.exit(1)
+  end
+  local h = assert(io.open(tmp, "w"))
   local ids = {}
-  for k in pairs(applied) do ids[#ids + 1] = k end
+  for k in pairs(now) do ids[#ids + 1] = k end
   table.sort(ids)
-  for _, k in ipairs(ids) do h:write(k, "\t", applied[k], "\n") end
+  for _, k in ipairs(ids) do h:write(k, "\t", now[k], "\n") end
   h:close()
-  os.rename(state .. "/applied.tsv.tmp", state .. "/applied.tsv")
+  local ok, err = os.rename(tmp, state .. "/applied.tsv")
+  if not ok then
+    os.remove(tmp)
+    io.stderr:write("emulation-settings: " .. tostring(err) .. "\n")
+    os.exit(1)
+  end
 end
