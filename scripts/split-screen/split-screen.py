@@ -723,12 +723,39 @@ def wait_instance(proc, i, present, timeout=15):
     return False
 
 
+def wait_settled(path, quiet=0.6, timeout=5):
+    """Wait until path's size and mtime stop changing for `quiet` seconds (a
+    save still being written), at most `timeout` seconds."""
+    def stamp():
+        try:
+            st = path.stat()
+            return st.st_size, st.st_mtime_ns
+        except OSError:
+            return None
+    deadline = time.time() + timeout
+    last, since = stamp(), time.time()
+    while time.time() < deadline:
+        time.sleep(0.15)
+        now = stamp()
+        if now != last:
+            last, since = now, time.time()
+        elif time.time() - since >= quiet:
+            return True
+    return False
+
+
 def run_nds(rom, n, prep):
     """DS session that follows the pads: a guest joining gets another melonDS
     instance in the running process (SIGUSR1) and everyone's screens move to
     the new layout; one leaving closes the last player's instance (SIGUSR2).
     The game itself never restarts (padwatch used to relaunch the whole
-    session on every join or leave)."""
+    session on every join or leave).
+
+    Limit: instances are only added or closed at the end. When a guest who
+    is not the last one leaves, the last instance closes anyway; instance N
+    keeps Steam pad N, so a guest whose pad moves up a slot carries on in the
+    leaver's screen and session save, and "own" saves are copied back per
+    instance (to the guest it was started for), not per guest."""
     cfg_path = HOME / ".config/melonDS/melonDS.toml"
     cfg = tomllib.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     saves = STATE / "nds"
@@ -839,6 +866,8 @@ def run_nds(rom, n, prep):
                     log(f"melonDS instance {i + 1} did not close")
                 dst, own = guest_files.pop(i, (None, None))
                 if own and dst and dst.exists():
+                    # copied once melonDS has closed the instance and flushed its save
+                    wait_settled(dst)
                     own.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(dst, own)
             rects_new, apart_new = screen_layout("nds", rom, n_new)
