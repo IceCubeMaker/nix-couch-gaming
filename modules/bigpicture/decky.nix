@@ -87,7 +87,7 @@ in
     timeLeft.defaultMenuAccounts = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      example = [ "malleontoast" ];
+      example = [ "couchplayer" ];
       description = ''
         Steam login names (not display names) that keep Steam's own home page
         instead of the Time Left menu. Everything else of Time Left stays off

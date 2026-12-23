@@ -181,7 +181,7 @@ except ImportError:
 
 def name_parts(word):
     """Capitalised parts and digit runs, run-together lowercase words split by
-    wordninja ("Mariobros" -> Mario, bros; "darksoulsfan" -> dark, souls, fan)."""
+    wordninja ("Pizzaman" -> Pizza, man; "darksoulsfan" -> dark, souls, fan)."""
     parts = []
     for part in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^A-Za-z\d]+", word) or [word]:
         if wordninja and len(part) > 4 and part.isascii() and part.isalpha():
@@ -195,8 +195,8 @@ def name_parts(word):
 
 def fit(name, max_len):
     """Shorten to whole words, inside a word to whole parts (name_parts):
-    "Flash Guest" -> "Flash", "IceCubeMaker" -> "IceCube", "Mariobros1234" ->
-    "Mariobros" for the DS's 10; cut only when even the first part is too long."""
+    "Couch Guest" -> "Couch", "RedFoxRunner" -> "RedFox", "Pizzaman1234" ->
+    "Pizzaman" for the DS's 10; cut only when even the first part is too long."""
     name = " ".join(name.split())
     if len(name) <= max_len:
         return name
