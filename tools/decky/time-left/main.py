@@ -26,6 +26,7 @@ _CACHE_30_DAYS = 30 * 24 * 60 * 60
 # story steps), github.com/IceCubeMaker/steam-achievement-labels, and Steam's
 # public global unlock percentages; both kept a day per game.
 _LABELS_URL = "https://raw.githubusercontent.com/IceCubeMaker/steam-achievement-labels/main/data/{}.json"
+_STORY_URL = "https://raw.githubusercontent.com/IceCubeMaker/steam-achievement-labels/main/story/{}.json"
 _GLOBAL_PERCENT_URL = (
     "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid={}"
 )
@@ -1063,7 +1064,17 @@ class Plugin:
                         percent[item["name"]] = float(item["percent"])
         except Exception:
             pass
-        entry.update(has_story=bool(data.get("has_story", True)), finish=finish, story=story, percent=percent)
+        # "Story so far" recaps per story step (story/ in the same dataset,
+        # written to stop at their step): achievement id -> text
+        recaps = {}
+        if story:
+            try:
+                with urllib.request.urlopen(_STORY_URL.format(appid), timeout=20) as response:
+                    steps = json.load(response).get("steps", {})
+                recaps = {aid: str(v.get("text", "")) for aid, v in steps.items() if isinstance(v, dict) and v.get("text")}
+            except Exception:
+                pass  # 404: no recaps for this game (yet)
+        entry.update(has_story=bool(data.get("has_story", True)), finish=finish, story=story, percent=percent, recaps=recaps)
         return entry
 
     async def _label_queue(self):

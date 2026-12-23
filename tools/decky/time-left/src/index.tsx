@@ -53,7 +53,16 @@ interface Estimates {
   set_aside?: Record<string, number>; // not finished, not for now: unix time set aside
   extended?: Record<string, number>; // "Still playing" past the estimate: minutes then
   // github.com/IceCubeMaker/steam-achievement-labels, per Steam game
-  labels?: Record<string, { has_story: boolean; finish: Record<string, number>; story: string[]; percent: Record<string, number> }>;
+  labels?: Record<
+    string,
+    {
+      has_story: boolean;
+      finish: Record<string, number>;
+      story: string[];
+      percent: Record<string, number>;
+      recaps?: Record<string, string>; // story step id -> "story so far" up to that step
+    }
+  >;
   label_auto?: number[]; // games already finished from a label once
   context?: { handheld: boolean; pads: number }; // Switch/3DS stream, physical controllers
 }
@@ -85,6 +94,7 @@ interface Ranked {
   endingEarned?: boolean; // a lower-confidence "beat the game" achievement earned: finished?
   missableSoon?: number; // RetroAchievements: missable achievements before the step after next
   lastStep?: string; // the latest story step reached, for "welcome back" after a break
+  recap?: string; // "story so far" up to the latest story step (achievement labels dataset)
 }
 
 const getEstimates = callable<
@@ -457,16 +467,15 @@ function labelInfo(appid: number, est: Estimates) {
   const ordered = [...lab.story].sort((x, y) => pct(y) - pct(x)); // roughly the order players reach them
   const done = ordered.filter((id) => ach.got.has(id)).length;
   const next = ordered.find((id) => !ach.got.has(id));
+  const lastId = ordered.filter((id) => ach.got.has(id)).pop(); // latest story step earned
   const rates = finishIds.map(pct).filter((p) => p > 0);
   return {
     storyDone: done,
     storyTotal: ordered.length,
     storyProgress: ordered.length ? done / ordered.length : undefined,
     nextStep: next ? ach.names[next] ?? next : undefined,
-    lastStep: (() => {
-      const id = ordered.filter((x) => ach.got.has(x)).pop();
-      return id ? ach.names[id] ?? id : undefined;
-    })(),
+    lastStep: lastId ? ach.names[lastId] ?? lastId : undefined,
+    recap: lastId ? lab.recaps?.[lastId] : undefined,
     stepsLeft: ordered.length - done + (earnedFinish.length ? 0 : finishIds.length ? 1 : 0),
     finishRate: rates.length ? Math.max(...rates) : undefined,
     chain: lab.story.length && Object.keys(lab.percent).length ? ordered.map(pct) : [],
@@ -488,6 +497,7 @@ function raInfo(e?: Estimate) {
     storyProgress: s.done / s.total,
     nextStep: s.next,
     lastStep: s.last,
+    recap: undefined as string | undefined, // recaps cover Steam games only (for now)
     stepsLeft: s.steps_left,
     finishRate: s.finish_rate ?? undefined,
     chain: s.chain ?? [],
@@ -574,6 +584,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         endingEarned: lab?.endingEarned,
         missableSoon: lab?.missableSoon,
         lastStep: lab?.lastStep,
+        recap: lab?.recap,
       });
     else
       without.push({
@@ -923,7 +934,7 @@ function statsLine(appid: number): string[] {
   if (r && paused(r) && !r.overdue && !r.endingEarned)
     parts.push(
       (r.lastStep ? `Welcome back · last time: ${r.lastStep}` : `Welcome back · last played ${ago(r.last!)}`) +
-        " · story recap in Time Left's menu",
+        (r.recap ? "" : " · story recap in Time Left's menu"),
     );
   // From the story achievements (labels / RetroAchievements): the story so
   // far (starting it counts as the first step, so nothing reads 0/6), the
@@ -1705,7 +1716,7 @@ function Details() {
                 ))}
               </div>
             )}
-            {info?.description && (
+            {(r?.recap || info?.description) && (
               <div
                 style={{
                   marginTop: "0.8em",
@@ -1715,7 +1726,11 @@ function Details() {
                   maxWidth: "46em",
                 }}
               >
-                <ScrollingText key={shown} text={info.description} />
+                {/* where you are in the story beats the store blurb, once you've started */}
+                {r?.recap && (
+                  <div style={{ fontSize: "0.75em", fontWeight: 600, color: "#7fd1ff", marginBottom: "0.2em" }}>Story so far</div>
+                )}
+                <ScrollingText key={shown} text={r?.recap || info!.description!} />
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
