@@ -124,6 +124,9 @@ in
           # Needed where Steam's own Guide handling never reaches the game (mango);
           # on X11 Steam opens the overlay itself and the extra key closes it again.
           default = true;
+          # gamepad-nav drops every in-game event except the in-game chords'
+          # buttons, so the Guide tap only reaches it along with gameChords.
+          description = "A short Guide tap in a game also sends Shift+Tab, Steam's overlay key (for desktops where Steam's own Guide handling never reaches the game). Only takes effect together with `chords.enable` and `chords.gameChords`: without the in-game chords gamepad-nav ignores the pad in games.";
         };
 
       gameChords = mkEnableOption "in-game overlay and quit chords (Guide+Back, Guide+RB)" // {
