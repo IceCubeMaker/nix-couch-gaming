@@ -124,19 +124,29 @@ function neighbours(appid: number): number[] {
 }
 
 const detailsLoads = new Map<number, Promise<StoreDetails>>();
+// when a game's details last failed to load: the panel waits for no retry
+const detailsFailed = new Map<number, number>();
 function loadDetails(appid: number): Promise<StoreDetails> {
   const hit = detailsCache.get(appid);
   if (hit) return Promise.resolve(hit);
   let load = detailsLoads.get(appid);
   if (!load) {
     const name = appStore.GetAppOverviewByAppID(appid)?.display_name ?? "";
+    // a failed fetch (offline at boot, store 429/5xx) is not kept: the
+    // panel shows the game without it and asks again on the next visit
     load = getDetails(appid, name)
-      .catch(() => ({}))
       .then((details) => {
-        detailsCache.set(appid, details);
+        if (details && !(details as any).error) detailsCache.set(appid, details);
+        else detailsFailed.set(appid, Date.now());
+        return details && !(details as any).error ? details : {};
+      })
+      .catch(() => {
+        detailsFailed.set(appid, Date.now());
+        return {};
+      })
+      .finally(() => {
         detailsLoads.delete(appid);
         assetsChanged();
-        return details;
       });
     detailsLoads.set(appid, load);
   }
@@ -1536,8 +1546,15 @@ const characterKey = (appid: number) => {
 const characterCache = new Map<number, Character & { at: number }>();
 const characterLoads = new Set<number>();
 const CHARACTER_RETRY_MS = 5 * 60 * 1000;
+const CHARACTER_KEEP = 20;
 function loadCharacter(appid: number) {
   const hit = characterCache.get(appid);
+  if (hit) {
+    // used again: newest in the cache's order, so the shown game and its
+    // neighbours are never the ones dropped
+    characterCache.delete(appid);
+    characterCache.set(appid, hit);
+  }
   if (characterLoads.has(appid) || (hit && (hit.url || Date.now() - hit.at < CHARACTER_RETRY_MS))) return;
   characterLoads.add(appid);
   getCharacter(appid, characterKey(appid))
@@ -1545,6 +1562,16 @@ function loadCharacter(appid: number) {
       const url = c?.url ?? "";
       // decoded before it is shown: its size places it (and the logo)
       if (url) await loadImage(url);
+      // at most CHARACTER_KEEP pictures (data URLs, can be MBs each):
+      // a Map keeps insertion order, so the first entry is the oldest
+      while (characterCache.size >= CHARACTER_KEEP) {
+        const [oldest, old] = characterCache.entries().next().value!;
+        characterCache.delete(oldest);
+        if (old.url) {
+          imageSizes.delete(old.url);
+          imageLoads.delete(old.url);
+        }
+      }
       characterCache.set(appid, {
         url: url && imageSizes.get(url) ? url : "",
         flip: !!c?.flip,
@@ -1568,7 +1595,7 @@ function loadAssets(appid: number): Promise<unknown> {
 }
 const assetsReady = (appid: number) => {
   const logo = logoFor(appid);
-  return detailsCache.has(appid) && characterCache.has(appid) && accentCache.has(appid) && (!logo || imageSizes.has(logo));
+  return (detailsCache.has(appid) || detailsFailed.has(appid)) && characterCache.has(appid) && accentCache.has(appid) && (!logo || imageSizes.has(logo));
 };
 
 // Your newest screenshot of this game, only if taken within 3 days of your
@@ -2229,6 +2256,18 @@ function withExtraRows(children: any[], jsx: any, panel: any) {
   );
 }
 
+// A menu action: the backend call, then a refresh even when it failed (a
+// partly applied change must still show), errors logged, never unhandled.
+async function settle(call: Promise<unknown>) {
+  try {
+    await call;
+  } catch (e) {
+    console.error("Time Left: action failed", e);
+  } finally {
+    await refresh().catch((e) => console.error("Time Left: refresh failed", e));
+  }
+}
+
 // Steam's game menu (Options button on a tile): its items include elements
 // carrying the selected apps (rgApps). Our items go at the end, made with
 // Steam's own menu item and separator types taken from the same menu.
@@ -2242,10 +2281,7 @@ function withGameMenuItems(children: any[], jsx: any) {
   const id = app.appid;
   const est = state.estimates;
   if (!est || !(app.app_type === 1 || isShortcut(app))) return children;
-  const after = async (call: Promise<unknown>) => {
-    await call;
-    await refresh();
-  };
+  const after = (call: Promise<unknown>) => settle(call);
   const finished = est.finished.includes(id);
   const aside = est.set_aside?.[id] !== undefined;
   const endless = isEndless(app, est.games[id]);
@@ -2365,23 +2401,16 @@ function Content() {
   }, []);
 
   const est = state.estimates;
-  const mark = async (appid: number, finished: boolean) => {
-    await setFinished(appid, finished);
-    if (!finished) await setExtended(appid, null); // back on the list: drop an old stretch
-    await refresh();
-  };
-  const markEndless = async (appid: number, endless: boolean) => {
-    await setEndless(appid, endless);
-    await refresh();
-  };
-  const aside = async (appid: number, on: boolean) => {
-    await setAside(appid, on);
-    await refresh();
-  };
-  const stillPlaying = async (r: Ranked) => {
-    await setExtended(r.appid, r.minutes ?? 0);
-    await refresh();
-  };
+  const mark = (appid: number, finished: boolean) =>
+    settle(
+      (async () => {
+        await setFinished(appid, finished);
+        if (!finished) await setExtended(appid, null); // back on the list: drop an old stretch
+      })(),
+    );
+  const markEndless = (appid: number, endless: boolean) => settle(setEndless(appid, endless));
+  const aside = (appid: number, on: boolean) => settle(setAside(appid, on));
+  const stillPlaying = (r: Ranked) => settle(setExtended(r.appid, r.minutes ?? 0));
   const options = (r: Ranked, endless: boolean) =>
     showContextMenu(
       <Menu label={r.name}>
@@ -2567,7 +2596,11 @@ export default definePlugin(() => {
   followFocus();
   hideSteamFrontContent();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // set on unload: a refresh still awaiting must not re-arm the timer, or
+  // the unloaded copy keeps polling forever next to the reloaded one
+  let stopped = false;
   const loop = async () => {
+    if (stopped) return;
     let ready = false;
     try {
       ready = await refresh();
@@ -2577,6 +2610,7 @@ export default definePlugin(() => {
     // soon while Steam is starting or the app list is still filling, quick
     // while lookups run, then pick up new playtime now and then
     const lookups = (state.estimates?.pending ?? 1) + (state.estimates?.labels_pending ?? 0);
+    if (stopped) return;
     timer = setTimeout(loop, !ready ? 3_000 : heldBack ? 5_000 : lookups > 0 ? 20_000 : 300_000);
   };
   loop();
@@ -2586,6 +2620,7 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <FaHourglassHalf />,
     onDismount() {
+      stopped = true;
       clearTimeout(timer);
       clearInterval(rehook);
       clearInterval(focusPoll);

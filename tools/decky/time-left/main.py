@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import http.client
 import http.cookiejar
 import html
 import json
@@ -747,17 +748,25 @@ class Plugin:
         return started
 
     def _pending_count(self, games, now):
+        # A lookup that failed waits for its retry time: not pending until
+        # then, or a lasting failure (HowLongToBeat down, its API changed)
+        # kept the frontend on its quick 20 s refresh and "Looking up N
+        # games" for good.
         pending = {
             int(game["appid"])
             for game in games
             if not self._hltb_cached(game["appid"], now)
+            and self.hltb_retries.get(int(game["appid"]), 0) <= now
         }
         if self.ra_enabled:
             roms = self._get_rom_shortcuts()
             for game in games:
                 rom = roms.get(int(game["appid"]))
                 if rom and _RA_CONSOLES.get(rom["platform"]):
-                    if not self._ra_progress_cached(game["appid"], now):
+                    if (
+                        not self._ra_progress_cached(game["appid"], now)
+                        and self.ra_retries.get(int(game["appid"]), 0) <= now
+                    ):
                         pending.add(int(game["appid"]))
         return len(pending)
 
@@ -905,8 +914,11 @@ class Plugin:
                 record = await asyncio.to_thread(self._fetch_details, appid)
             else:
                 record = await asyncio.to_thread(self._fetch_tile_details, appid, str(name))
-        except Exception:
-            return record if isinstance(record, dict) else {}
+        except Exception as error:
+            decky.logger.info(f"details for {appid}: {error!r}")
+            # an old copy beats nothing; otherwise say it failed, so the
+            # frontend asks again later instead of keeping "no details"
+            return record if isinstance(record, dict) else {"error": str(error) or type(error).__name__}
         self.details[str(appid)] = record
         self._write_json(self.details_path, self.details)
         return record
@@ -1030,7 +1042,7 @@ class Plugin:
         page = page or (pages[0] if pages else None)
         if not page:
             return ""
-        url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(page.replace(" ", "_"))
+        url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(page.replace(" ", "_"), safe="")
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
             summary = json.loads(response.read().decode("utf-8"))
         if summary.get("type") == "disambiguation":
@@ -1275,15 +1287,22 @@ class Plugin:
                 if not kind.startswith("image/") or len(data) > 16 * 1024 * 1024:
                     return {"url": ""}
                 for old in os.listdir(cache):
-                    if old.startswith(f"{appid}-"):
+                    if old.startswith(f"{appid}-") and old != os.path.basename(path):
                         os.remove(os.path.join(cache, old))
-                with open(path, "wb") as f:
+                # written whole, then moved in place: a power-off mid-write
+                # must not leave a truncated picture that is served forever
+                with tempfile.NamedTemporaryFile("wb", dir=cache, delete=False) as f:
                     f.write(kind.encode() + b"\n" + data)
-            except (OSError, urllib.error.URLError, ValueError) as error:
+                os.replace(f.name, path)
+            except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as error:
                 decky.logger.info(f"character art for {appid}: {error}")
                 return {"url": ""}
-        with open(path, "rb") as f:
-            kind, _, data = f.read().partition(b"\n")
+        try:
+            with open(path, "rb") as f:
+                kind, _, data = f.read().partition(b"\n")
+        except OSError as error:
+            decky.logger.info(f"character art for {appid}: {error}")
+            return {"url": ""}
         return {"url": f"data:{kind.decode()};base64," + base64.b64encode(data).decode(), "entry": entry}
 
     def _character_index(self, folder):
@@ -1293,6 +1312,10 @@ class Plugin:
             fresh = time.time() - os.path.getmtime(path) < 86400
         except OSError:
             fresh = False
+        # no copy yet and the last fetch failed (offline): wait before the
+        # next attempt instead of a 20 s try on every panel request
+        if not fresh and time.time() < getattr(self, "_index_retry", 0):
+            fresh = True
         if not fresh:
             try:
                 with urllib.request.urlopen(_CHARACTERS_URL, timeout=20) as response:
@@ -1300,12 +1323,12 @@ class Plugin:
                 if isinstance(index, dict):
                     os.makedirs(folder, exist_ok=True)
                     self._write_json(path, index)
-            except (OSError, urllib.error.URLError, ValueError) as error:
+            except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as error:
                 decky.logger.info(f"character index: {error}")
                 try:
                     os.utime(path)  # keep the old copy; retry tomorrow
                 except OSError:
-                    pass
+                    self._index_retry = time.time() + _RETRY_SECONDS
         try:
             with open(path) as f:
                 return json.load(f)
