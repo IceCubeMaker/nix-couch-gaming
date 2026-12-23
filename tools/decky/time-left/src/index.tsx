@@ -778,7 +778,11 @@ const extraRowTitle = (games: any) => extraRows?.rows.find((row) => row.games ==
 
 // Shorter on a short screen (a 720p Switch stream): the focused row's title
 // and playtime under the covers otherwise slid under the footer.
-const DETAILS_HEIGHT = "min(46vh, calc(100vh - 350px))";
+// The home row below is drawn at ROW_ZOOM and pulled up by ROW_PULL, so the
+// panel (and its character art) gets the space the smaller covers free.
+const DETAILS_HEIGHT = "min(56vh, calc(100vh - 290px))";
+const ROW_ZOOM = 0.8;
+const ROW_PULL = "-7vh";
 // The focused game and who listens for it: shared on window, so a plugin
 // copy Decky reloaded and Steam's still-mounted rows of the last one agree.
 const focus: { appid?: number; listeners: Set<() => void> } = ((shared as any).focus ??= {
@@ -1879,7 +1883,7 @@ function withExtraRows(children: any[], jsx: any, panel: any) {
         key: `time-left-${text}`,
         "data-time-left-row": text,
         className: block.props.className,
-        style: { height: "auto", minHeight: 0, paddingBottom: "4em" },
+        style: { height: "auto", minHeight: 0, paddingBottom: "4em", zoom: ROW_ZOOM },
         children: [
           cloneElement(heading, { key: "heading" }, [
             title?.props ? cloneElement(title, { key: "title" }, text) : text,
@@ -1898,7 +1902,10 @@ function withExtraRows(children: any[], jsx: any, panel: any) {
           "flow-children": "column",
           children: [
             jsx(Details, { key: "time-left-details" }),
-            SP_REACT.cloneElement(block, { "data-time-left-row": "main" }),
+            SP_REACT.cloneElement(block, {
+              "data-time-left-row": "main",
+              style: { ...block.props.style, zoom: ROW_ZOOM, marginTop: ROW_PULL },
+            }),
             ...added,
           ],
         })
