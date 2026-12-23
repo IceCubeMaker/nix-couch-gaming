@@ -6,6 +6,9 @@
   pnpm_10,
   fetchPnpmDeps,
   pnpmConfigHook,
+  # Steam appids whose buttons map by position on Nintendo controllers
+  # (gaming.decky.positionalButtonApps)
+  positionalApps ? [ ],
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -37,6 +40,7 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preInstall
     mkdir -p "$out/Couch Settings"
     cp -r dist plugin.json package.json main.py "$out/Couch Settings/"
+    echo ${lib.escapeShellArg (builtins.toJSON { positional_apps = positionalApps; })} > "$out/Couch Settings/config.json"
     runHook postInstall
   '';
 })

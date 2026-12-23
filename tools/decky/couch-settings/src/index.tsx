@@ -102,9 +102,59 @@ function Content() {
   );
 }
 
-export default definePlugin(() => ({
-  name: "Couch Settings",
-  titleView: <div className={staticClasses.Title}>Couch Settings</div>,
-  content: <Content />,
-  icon: <FaGamepad />,
-}));
+// Games whose button layout follows Xbox positions (gaming.decky.positionalButtonApps):
+// while one runs, Steam's "Use Nintendo Button Layout" is off on Nintendo
+// controllers, so the right button does what the game shows on the right.
+// The controllers switched off are remembered (also across a Decky reload)
+// and switched back when the game closes. Steam's controller list can lag
+// behind the change, so the remembered list is what counts, not a re-read.
+const getConfig = callable<[], { positional_apps?: number[] }>("get_config");
+const RESTORE_KEY = "couch-settings:nintendo-layout-restore";
+function remembered(): number[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RESTORE_KEY) ?? "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+function remember(ids: number[]) {
+  try {
+    if (ids.length) localStorage.setItem(RESTORE_KEY, JSON.stringify(ids));
+    else localStorage.removeItem(RESTORE_KEY);
+  } catch {}
+}
+function positionalButtons(on: boolean) {
+  if (on) {
+    const ids: number[] = ((window as any).ControllerStore?.GetControllers?.() ?? [])
+      .filter((c: any) => c.bNintendoLayout)
+      .map((c: any) => c.nControllerIndex);
+    ids.forEach((i) => SteamClient.Settings.SetUseNintendoButtonLayout(i, false));
+    remember([...new Set([...remembered(), ...ids])]);
+  } else {
+    remembered().forEach((i) => SteamClient.Settings.SetUseNintendoButtonLayout(i, true));
+    remember([]);
+  }
+}
+
+export default definePlugin(() => {
+  let lifetime: { unregister: () => void } | undefined;
+  getConfig().then((cfg) => {
+    const apps = new Set(cfg.positional_apps ?? []);
+    const running = ((window as any).SteamUIStore?.RunningApps ?? []).some((a: any) => apps.has(a.appid));
+    positionalButtons(running);
+    if (!apps.size) return;
+    lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: any) => {
+      if (apps.has(n.unAppID)) positionalButtons(n.bRunning);
+    });
+  });
+  return {
+    name: "Couch Settings",
+    titleView: <div className={staticClasses.Title}>Couch Settings</div>,
+    content: <Content />,
+    icon: <FaGamepad />,
+    onDismount() {
+      lifetime?.unregister();
+    },
+  };
+});

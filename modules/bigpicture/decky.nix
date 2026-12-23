@@ -34,7 +34,9 @@ let
   stateDir = "${home}/homebrew"; # where Decky lives on SteamOS too
 
   decky = pkgs.callPackage ../../packages/decky-loader/package.nix { };
-  couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix { };
+  couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix {
+    positionalApps = cfg.positionalButtonApps;
+  };
   voiceChat = pkgs.callPackage ../../tools/decky/voice-chat/package.nix { };
   bluetooth = pkgs.callPackage ../../tools/decky/bluetooth/package.nix { };
   timeLeft = pkgs.callPackage ../../tools/decky/time-left/package.nix {
@@ -87,16 +89,29 @@ in
       '';
     };
 
+    positionalButtonApps = mkOption {
+      type = types.listOf types.int;
+      default = [ ];
+      example = [ 2679460 ];
+      description = ''
+        Steam appids of games whose on-screen button layout follows Xbox
+        positions (A at the bottom, B on the right). While one runs, Couch
+        Settings turns off Steam's "Use Nintendo Button Layout" on Nintendo
+        controllers, so the right button does what the game shows on the
+        right; it turns back on when the game closes.
+      '';
+    };
+
     builtPlugins = mkOption {
       type = types.listOf types.package;
       default =
-        lib.optional (config.gaming.emulation.menus != { }) couchSettings
+        lib.optional (config.gaming.emulation.menus != { } || cfg.positionalButtonApps != [ ]) couchSettings
         ++ lib.optional config.gaming.voiceChat.enable voiceChat
         ++ [
           bluetooth
           timeLeft
         ];
-      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings), Voice Chat (with gaming.voiceChat), Bluetooth, and Time Left";
+      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings or positionalButtonApps is set), Voice Chat (with gaming.voiceChat), Bluetooth, and Time Left";
       description = ''
         Plugins built by Nix: packages whose top-level folders are Decky
         plugin folders. Copied in fresh at every start, so they always match

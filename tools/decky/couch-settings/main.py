@@ -41,6 +41,15 @@ class Plugin:
         code, _, err = await run("reset", setting_id)
         return err.strip() if code else ""
 
+    async def get_config(self):
+        """Settings from the Nix module (config.json next to this file)."""
+        try:
+            path = os.path.join(os.fspath(decky.DECKY_PLUGIN_DIR), "config.json")
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"positional_apps": []}
+
     async def _main(self):
         decky.logger.info("Couch Settings loaded")
 
