@@ -57,27 +57,57 @@ M.expand, M.exists, M.is_dir, M.mkdir_p = expand, exists, is_dir, mkdir_p
 local CURL = "curl --connect-timeout 15 --speed-time 60 --speed-limit 1024"
   .. " --proto =https --proto-redir =https"
 
+local function read_file(p)
+  local f = io.open(p, "rb")
+  if not f then return "" end
+  local data = f:read("*a") or ""
+  f:close()
+  return data
+end
+
+-- GET `url` into a temp file. `config` is extra curl config (e.g. an auth
+-- header) handed over on stdin, so secrets never appear on a command line.
+-- Returns body_path, http_code (number) or nil, error.
+local function fetch(url, config)
+  local body, codef, errf = os.tmpname(), os.tmpname(), os.tmpname()
+  local p = io.popen(CURL .. " --config - -sSL -A game-mods -o " .. shq(body)
+    .. " -w '%{http_code}' " .. shq(url) .. " >" .. shq(codef) .. " 2>" .. shq(errf), "w")
+  if not p then return nil, "could not start curl" end
+  p:write(config or "")
+  local good = p:close()
+  local code = tonumber(read_file(codef):match("%d+") or "")
+  local err = read_file(errf):gsub("%s+$", "")
+  os.remove(codef); os.remove(errf)
+  if not good then
+    os.remove(body)
+    return nil, err ~= "" and err or "curl failed"
+  end
+  return body, code or 0
+end
+
 -- [{ name = <asset file name>, url = <download url> }] for the latest release.
 -- An API token in GITHUB_TOKEN / GH_TOKEN lifts the anonymous rate limit.
 local function github_assets(repo)
   local token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
-  local auth = (token and token ~= "")
-    and (" -H " .. shq("Authorization: Bearer " .. token)) or ""
+  local config = (token and token ~= "")
+    and ('header = "Authorization: Bearer ' .. token:gsub('[\\"]', "\\%0") .. '"\n') or ""
   local api = "https://api.github.com/repos/" .. repo .. "/releases/latest"
-  local tmp = os.tmpname()
-  if not ok(CURL .. " -sSL" .. auth .. " -o " .. shq(tmp) .. " " .. shq(api)) then
-    return nil, "could not reach GitHub for " .. repo
+  local tmp, code = fetch(api, config)
+  if not tmp then
+    return nil, "could not reach GitHub for " .. repo .. " (" .. code .. ")"
   end
-  local msg = run("jq -r '.message? // empty' " .. shq(tmp))
-  local out = run("jq -r '.assets[]? | [.name, .browser_download_url] | @tsv' " .. shq(tmp))
+  local msg = run("jq -r '.message? // empty' " .. shq(tmp)):gsub("%s+$", "")
+  local out, parsed = run("jq -r '.assets[]? | [.name, .browser_download_url] | @tsv' " .. shq(tmp))
   os.remove(tmp)
-  if out == "" then
-    if msg:match("[Rr]ate limit") then
+  if code ~= 200 then
+    if msg:match("[Rr]ate limit") or code == 429 then
       return nil, "GitHub rate limit reached (set GITHUB_TOKEN to raise it)"
     end
-    local tail = msg ~= "" and (": " .. (msg:gsub("%s+$", ""))) or ""
-    return nil, "no release assets for " .. repo .. tail
+    local tail = msg ~= "" and (": " .. msg) or ""
+    return nil, "GitHub answered HTTP " .. code .. " for " .. repo .. tail
   end
+  if not parsed then return nil, "unexpected GitHub response for " .. repo end
+  if out == "" then return nil, "no release assets for " .. repo end
   local assets = {}
   for line in out:gmatch("[^\n]+") do
     local name, url = line:match("([^\t]+)\t(.+)")
@@ -91,9 +121,17 @@ end
 -- public apiv11 needs no key.
 local function gamebanana_assets(id)
   local api = "https://gamebanana.com/apiv11/Mod/" .. tostring(id) .. "?_csvProperties=_aFiles"
-  local out, good = run(CURL .. " -fsSL -A game-mods " .. shq(api) ..
-    " | jq -r '._aFiles[]? | [._sFile, ._sDownloadUrl] | @tsv'")
-  if not good then return nil, "GameBanana lookup failed for mod " .. tostring(id) end
+  local tmp, code = fetch(api)
+  if not tmp then
+    return nil, "could not reach GameBanana for mod " .. tostring(id) .. " (" .. code .. ")"
+  end
+  if code ~= 200 then
+    os.remove(tmp)
+    return nil, "GameBanana answered HTTP " .. code .. " for mod " .. tostring(id)
+  end
+  local out, good = run("jq -r '._aFiles[]? | [._sFile, ._sDownloadUrl] | @tsv' " .. shq(tmp))
+  os.remove(tmp)
+  if not good then return nil, "unexpected GameBanana response for mod " .. tostring(id) end
   local assets = {}
   for line in out:gmatch("[^\n]+") do
     local name, url = line:match("^([^\t]+)\t(%S+)$")
