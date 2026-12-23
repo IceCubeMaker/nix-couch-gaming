@@ -6,10 +6,18 @@ Settings and their values come from `couch-settings list`; a change is
 import asyncio
 import json
 import os
+import signal
 
 import decky
 
 COUCH_SETTINGS = "/run/current-system/sw/bin/couch-settings"
+
+
+def kill_tree(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 async def run(*args, timeout=60):
@@ -20,13 +28,14 @@ async def run(*args, timeout=60):
         proc = await asyncio.create_subprocess_exec(
             COUCH_SETTINGS, *args, env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,  # a timeout kills its children too
         )
     except FileNotFoundError:
         return 127, "", "couch-settings is not installed (no emulator has menu settings)"
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
+        kill_tree(proc)
         await proc.wait()
         return 124, "", f"couch-settings {args[0]} did not finish within {timeout} s"
     return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")

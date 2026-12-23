@@ -7,10 +7,18 @@ login passes the password to `couch-voice login` on stdin.
 import asyncio
 import json
 import os
+import signal
 
 import decky
 
 COUCH_VOICE = "/run/current-system/sw/bin/couch-voice"
+
+
+def kill_tree(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 async def run(*args, stdin=None, timeout=30):
@@ -24,6 +32,7 @@ async def run(*args, stdin=None, timeout=30):
             COUCH_VOICE, *args, env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,  # a timeout kills its children too
         )
     except FileNotFoundError:
         return 127, "", "Voice chat is not set up on this system (gaming.voiceChat)."
@@ -31,7 +40,7 @@ async def run(*args, stdin=None, timeout=30):
         out, err = await asyncio.wait_for(
             proc.communicate(stdin.encode() if stdin else None), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
+        kill_tree(proc)
         await proc.wait()
         return 124, "", f"couch-voice {args[0]} did not answer within {timeout} s"
     return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace").strip()

@@ -5,7 +5,9 @@ who owns the session, so bluetoothctl can reach the user-session DBus.
 Every call has a timeout: without bluetoothd, bluetoothctl waits forever.
 """
 import asyncio
+import os
 import re
+import signal
 
 import decky
 
@@ -14,6 +16,13 @@ NOT_SET_UP = "Bluetooth is not set up on this system (hardware.bluetooth.enable)
 
 class Unavailable(Exception):
     pass
+
+
+def kill_tree(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 async def bt(*args, timeout=10):
@@ -25,13 +34,14 @@ async def bt(*args, timeout=10):
             stderr=asyncio.subprocess.DEVNULL,
             env={"HOME": decky.DECKY_USER_HOME,
                  "PATH": "/run/current-system/sw/bin"},
+            start_new_session=True,  # a timeout kills its children too
         )
     except FileNotFoundError:
         raise Unavailable(NOT_SET_UP)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
+        kill_tree(proc)
         await proc.wait()
         raise Unavailable("Bluetooth is not answering (is bluetoothd running?)")
     return proc.returncode, out.decode(errors="replace")
