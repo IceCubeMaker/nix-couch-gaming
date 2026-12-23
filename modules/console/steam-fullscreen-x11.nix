@@ -21,15 +21,27 @@ let
         pkgs.xprop
         pkgs.wmctrl
         pkgs.gnugrep
+        pkgs.gnused
+        pkgs.xrandr
         pkgs.coreutils
       ]
+    }
+    # Covers its screen when its size is the whole X screen's or one active
+    # monitor's: side-by-side monitors make the X screen wider than the one
+    # monitor openbox fullscreens to, which re-toggled every 2 s otherwise.
+    covers() {
+      set -- $(xdotool getdisplaygeometry)
+      [ "$WIDTH" = "$1" ] && [ "$HEIGHT" = "$2" ] && return 0
+      # "0: +*HDMI-0 1920/509x1080/286+0+0  HDMI-0" -> "1920 1080"
+      xrandr --listactivemonitors 2>/dev/null \
+        | sed -n 's|^ *[0-9]*: [^ ]* \([0-9]*\)/[0-9]*x\([0-9]*\)/[0-9]*+.*|\1 \2|p' \
+        | grep -qx "$WIDTH $HEIGHT"
     }
     while sleep 2; do
       w=$(xdotool getactivewindow 2>/dev/null) || continue
       [ "$(xdotool getwindowname "$w" 2>/dev/null)" = "Steam Big Picture Mode" ] || continue
       eval "$(xdotool getwindowgeometry --shell "$w" 2>/dev/null)" || continue
-      set -- $(xdotool getdisplaygeometry)
-      [ "$WIDTH" = "$1" ] && [ "$HEIGHT" = "$2" ] && continue
+      covers && continue
       # Fullscreen already set but at the old size: openbox only re-fits on
       # a state change, so drop it first.
       if xprop -id "$w" _NET_WM_STATE | grep -q _NET_WM_STATE_FULLSCREEN; then
