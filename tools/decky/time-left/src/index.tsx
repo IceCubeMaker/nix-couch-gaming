@@ -1596,7 +1596,8 @@ function Details() {
             {r?.nextGoal && (
               <div style={{ marginTop: "0.6em", display: "flex", alignItems: "baseline", gap: "0.75em", maxWidth: "50em" }}>
                 <span style={{ fontSize: "1em", fontWeight: 800, letterSpacing: "0.1em", color: accent, flexShrink: 0 }}>NEXT</span>
-                <span style={{ fontSize: "1.875em", lineHeight: 1.27, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+                {/* 30 px, or 26 px for a long goal, then an ellipsis (review-final-2 §8) */}
+                <span style={{ fontSize: r.nextGoal.length > 40 ? "1.625em" : "1.875em", lineHeight: 1.27, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
                   {r.nextGoal}
                 </span>
               </div>
