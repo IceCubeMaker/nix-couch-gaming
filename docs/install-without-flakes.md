@@ -53,7 +53,7 @@ in
   imports = [
     <home-manager/nixos>                        # only if you use home-manager
     (couch-gaming + "/default.nix")
-    (import (couch-gaming + "/lib.nix")).settingsFile ./game-settings.json
+    ((import (couch-gaming + "/lib.nix")).settingsFile ./game-settings.json)
   ];
 
   nixpkgs.overlays = [ (import (couch-gaming + "/overlay.nix")) ];

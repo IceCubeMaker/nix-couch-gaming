@@ -8,7 +8,8 @@
 {
   # Where the Emulator Settings app saves (created on first save). From another
   # setup use lib.nix: (inputs.gaming.lib.settingsFile ./game-settings.json)
-  # with flakes, or (import (gaming + "/lib.nix")).settingsFile ... without.
+  # with flakes, or ((import (gaming + "/lib.nix")).settingsFile ./game-settings.json)
+  # without (the outer parentheses matter inside an imports list).
   imports = [ (import ../modules/games/game-settings-overrides.nix ./game-settings.json) ];
 
   # ── yours ───────────────────────────────────────────────────────────────

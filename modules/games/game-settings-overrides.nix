@@ -6,7 +6,7 @@
 #
 # From another setup, use lib.nix instead of importing this file by its path:
 #   with flakes:    (inputs.gaming.lib.settingsFile ./game-settings.json)
-#   without flakes: (import (gaming + "/lib.nix")).settingsFile ./game-settings.json
+#   without flakes: ((import (gaming + "/lib.nix")).settingsFile ./game-settings.json)
 #
 # The file maps full option paths to values, e.g.
 #   { "gaming.emulation.dolphin.settings.internalResolution": 4 }
