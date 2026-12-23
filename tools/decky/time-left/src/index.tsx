@@ -43,6 +43,7 @@ interface Estimate {
 interface Estimates {
   games: Record<string, Estimate>;
   pending: number;
+  labels_pending?: number; // achievement label fetches still to do
   ra_enabled: boolean;
   ra_started?: number[];
   played_shortcuts?: number[]; // non-Steam tiles localconfig.vdf shows as played
@@ -2195,7 +2196,8 @@ export default definePlugin(() => {
     }
     // soon while Steam is starting or the app list is still filling, quick
     // while lookups run, then pick up new playtime now and then
-    timer = setTimeout(loop, !ready ? 3_000 : heldBack ? 5_000 : (state.estimates?.pending ?? 1) > 0 ? 20_000 : 300_000);
+    const lookups = (state.estimates?.pending ?? 1) + (state.estimates?.labels_pending ?? 0);
+    timer = setTimeout(loop, !ready ? 3_000 : heldBack ? 5_000 : lookups > 0 ? 20_000 : 300_000);
   };
   loop();
   return {

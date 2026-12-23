@@ -850,6 +850,8 @@ class Plugin:
             "context": self._context(),
             "games": results,
             "pending": self._pending_count(self.latest_games, time.time()),
+            # label fetches still to do: the frontend refreshes often meanwhile
+            "labels_pending": len(self._labels_due(time.time())),
             "ra_enabled": self.ra_enabled,
             "ra_started": ra_started,
             "played_shortcuts": self._played_shortcut_appids(),
@@ -1083,24 +1085,26 @@ class Plugin:
         )
         return entry
 
+    def _labels_due(self, now):
+        """Steam games whose labels copy is over a day old, or was cached
+        before recaps/next goals existed (fetched now, not in a day)."""
+        due = []
+        for game in self.latest_games:
+            entry = self.labels.get(str(game["appid"])) or {}
+            if not game["shortcut"] and (
+                now - float(entry.get("fetched", 0)) > _LABELS_TTL
+                or (entry.get("story") and "next_goals" not in entry)
+            ):
+                due.append(game["appid"])
+        return due
+
     async def _label_queue(self):
         """Fetch labels for the asked Steam games whose copy is over a day
         old, one per second; a failure keeps the old copy and retries in an hour."""
         try:
             while True:
                 now = time.time()
-                due = [
-                    game["appid"] for game in self.latest_games
-                    if not game["shortcut"]
-                    and (
-                        now - float((self.labels.get(str(game["appid"])) or {}).get("fetched", 0)) > _LABELS_TTL
-                        # cached before recaps/next goals existed: fetch them now, not in a day
-                        or (
-                            (self.labels.get(str(game["appid"])) or {}).get("story")
-                            and "next_goals" not in self.labels[str(game["appid"])]
-                        )
-                    )
-                ]
+                due = self._labels_due(now)
                 if not due:
                     return
                 key = str(due[0])
