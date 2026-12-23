@@ -105,7 +105,8 @@ they show the value from this repository's example system.
 
 | Option | Type | Default | What it does |
 |---|---|---|---|
-| `gaming.decky.builtPlugins` | list of package | Couch Settings (when an emulator has menu settings, positionalButtonApps is set or Play Together has a donor game), Voice Chat (with gaming.voiceChat), Bluetooth (with hardware.bluetooth.enable), and Time Left | Plugins built by Nix: packages whose top-level folders are Decky plugin folders. |
+| `gaming.decky.builtPlugins` | list of package | Couch Settings (when an emulator has menu settings, positionalButtonApps is set, Play Together has a donor game or couchSettings.platformCollections is on), Voice Chat (with gaming.voiceChat), Bluetooth (with hardware.bluetooth.enable), and Time Left | Plugins built by Nix: packages whose top-level folders are Decky plugin folders. |
+| `gaming.decky.couchSettings.platformCollections` | boolean | `false` | Couch Settings keeps one Steam collection per system ("SNES", "Game Boy Advance", "Apps", ...) holding exactly the shortcuts the shortcut sync labelled with it, so the library can be browsed by system instead of one long Non-Steam list. |
 | `gaming.decky.enable` | boolean | `false` | Whether to enable Decky Loader (plugins in Big Picture's Quick Access menu). |
 | `gaming.decky.plugins` | list of package | the SteamGridDB plugin | Plugin zips (Decky store format) installed at start when that plugin is missing or older. |
 | `gaming.decky.positionalButtonApps` | list of signed integer | `[ ]` | Steam appids of games whose on-screen button layout follows Xbox positions (A at the bottom, B on the right). |
