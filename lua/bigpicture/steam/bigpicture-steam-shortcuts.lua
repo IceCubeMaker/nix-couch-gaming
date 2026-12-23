@@ -542,6 +542,17 @@ local function main()
 		return
 	end
 
+	-- An unmounted ROM drive (USB/NAS/second disk not up yet) looks exactly
+	-- like an empty library: syncing then would drop every ROM tile and the
+	-- LastPlayTime kept on them. Abort instead; the next run catches up.
+	if
+		#parsePlatforms(os.getenv("BIGPICTURE_PLATFORMS")) > 0
+		and os.execute("test -d " .. shellQuote(ROM_ROOT) .. " && test -r " .. shellQuote(ROM_ROOT)) ~= true
+	then
+		log("ROM folder " .. ROM_ROOT .. " is missing or unreadable (drive not mounted?) — leaving shortcuts.vdf untouched")
+		os.exit(1)
+	end
+
 	local dirs = findUserdataDirs()
 	if #dirs == 0 then
 		log("no Steam userdata profile found under ~/.local/share/Steam/userdata — has Steam been run once yet?")
