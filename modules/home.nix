@@ -18,6 +18,9 @@ let
   homeDir = "/home/${user}";
   h = config.gaming.home;
   hasHM = builtins.hasAttr "home-manager" options;
+  # Importing the module without setting gaming.user (nothing configured yet)
+  # must not touch any account: everything below waits for the user.
+  userSet = options.gaming.user.isDefined;
 
   realFiles = lib.filterAttrs (_: v: v.text != null || v.source != null) h.files;
 
@@ -69,10 +72,12 @@ in
     (
       if hasHM then
         {
-          home-manager.users.${user} = {
-            home.stateVersion = lib.mkDefault config.system.stateVersion;
-            home.file = hmFiles;
-            home.activation = h.activation;
+          home-manager.users = lib.optionalAttrs userSet {
+            ${user} = {
+              home.stateVersion = lib.mkDefault config.system.stateVersion;
+              home.file = hmFiles;
+              home.activation = h.activation;
+            };
           };
         }
       else
@@ -81,8 +86,8 @@ in
     (
       if !hasHM then
         {
-          systemd.tmpfiles.rules = tmpfiles;
-          systemd.user.services."gaming-home-activation" = lib.mkIf (h.activation != { }) {
+          systemd.tmpfiles.rules = lib.mkIf userSet tmpfiles;
+          systemd.user.services."gaming-home-activation" = lib.mkIf (userSet && h.activation != { }) {
             description = "Gaming setup activation (without home-manager)";
             script = activationScript;
             wantedBy = [ "default.target" ];
