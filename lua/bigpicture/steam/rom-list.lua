@@ -218,6 +218,63 @@ function M.games(platformDir, extraExt)
 	return out
 end
 
+-- A multi-file disc image is one game: its sheet (.cue, .gdi, .m3u, .ccd,
+-- .mds) is what an emulator opens, the files it names are its tracks. Given
+-- the candidate paths, returns the set (keys lower-cased full paths) of the
+-- files some sheet among them refers to, so they get no tile of their own.
+local function sheetLines(path)
+	local f = io.open(path, "rb")
+	if not f then
+		return function() end
+	end
+	local text = f:read(65536) or "" -- sheets are tiny; never slurp a mislabelled image
+	f:close()
+	return text:gsub("\r", ""):gmatch("[^\n]+")
+end
+
+function M.referenced(paths)
+	local refs = {}
+	local function add(dir, name)
+		name = name:gsub("\\", "/"):gsub("^%s+", ""):gsub("%s+$", "")
+		if name ~= "" then
+			refs[(name:sub(1, 1) == "/" and name or dir .. "/" .. name):lower()] = true
+		end
+	end
+	for _, path in ipairs(paths) do
+		local ext = (path:match("%.([%w]+)$") or ""):lower()
+		local dir = path:match("^(.*)/") or "."
+		local stem = path:gsub("%.[%w]+$", "")
+		if ext == "cue" then
+			for line in sheetLines(path) do
+				local name = line:match('^%s*FILE%s+"([^"]+)"') or line:match("^%s*FILE%s+(%S+)")
+				if name then
+					add(dir, name)
+				end
+			end
+		elseif ext == "gdi" then
+			for line in sheetLines(path) do
+				local name = line:match('^%s*%d+%s+%d+%s+%d+%s+%d+%s+"([^"]+)"')
+					or line:match("^%s*%d+%s+%d+%s+%d+%s+%d+%s+(%S+)")
+				if name then
+					add(dir, name)
+				end
+			end
+		elseif ext == "m3u" then
+			for line in sheetLines(path) do
+				if not line:match("^%s*#") then
+					add(dir, line)
+				end
+			end
+		elseif ext == "ccd" then
+			add(dir, stem:match("([^/]+)$") .. ".img")
+			add(dir, stem:match("([^/]+)$") .. ".sub")
+		elseif ext == "mds" then
+			add(dir, stem:match("([^/]+)$") .. ".mdf")
+		end
+	end
+	return refs
+end
+
 -- Steam grid slots: file suffix, the Steam-sized version
 -- bigpicture-steam-art-fit.lua makes (nil: used as is), and the asset kinds
 -- to take it from, best first.

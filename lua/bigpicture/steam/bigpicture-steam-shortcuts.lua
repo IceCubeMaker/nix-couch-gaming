@@ -415,28 +415,33 @@ local function syncProfile(userdataDir)
 	local uniqueTitle, legacyTitle = namer(true), namer(false)
 	for _, platform in ipairs(platforms) do
 		local dir = ROM_ROOT .. "/" .. platform.dir
-		local listed = {}
+		local listed, found, paths = {}, {}, {}
 		for _, g in ipairs(roms.games(dir, PLATFORM_EXT[platform.key]) or {}) do
 			listed[g.path] = true
 			if not hidden(platform, g.path) then
-				built[#built + 1] = {
-					path = g.path,
-					platform = platform,
-					assets = g.assets,
-					title = uniqueTitle(g.title, platform),
-					key = legacyTitle(g.key, platform),
-				}
+				found[#found + 1] = { path = g.path, assets = g.assets, raw = g.title, key = g.key }
 			end
 		end
 		for _, path in ipairs(listRoms(dir)) do
 			if not listed[path] and not hidden(platform, path) then
 				local raw = (path:match("([^/]+)$") or path):gsub("%.[%w]+$", "")
+				found[#found + 1] = { path = path, assets = {}, raw = raw, key = raw, fromFile = true }
+			end
+		end
+		-- a .cue/.gdi/.m3u/.ccd/.mds is the game; the tracks it names are not
+		-- (before titles are handed out, so the sheet gets the clean name)
+		for i, f in ipairs(found) do
+			paths[i] = f.path
+		end
+		local tracks = roms.referenced(paths)
+		for _, f in ipairs(found) do
+			if not tracks[f.path:lower()] then
 				built[#built + 1] = {
-					path = path,
+					path = f.path,
 					platform = platform,
-					assets = {},
-					title = uniqueTitle(raw, platform, true),
-					key = legacyTitle(raw, platform, true),
+					assets = f.assets,
+					title = uniqueTitle(f.raw, platform, f.fromFile),
+					key = legacyTitle(f.key, platform, f.fromFile),
 				}
 			end
 		end
