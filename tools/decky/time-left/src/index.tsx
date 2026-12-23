@@ -315,7 +315,13 @@ async function loadSteamAchievements(appids: number[]): Promise<void> {
 
 // Your pace (see PACE_MIN_GAMES): 1 until enough story games are finished.
 let pace = 1;
+// Off for now: "Finished" is also how games get set aside ("don't want to
+// play it"), so the marked games say nothing about pace. It returns once
+// games count as finished from their "beat the game" achievement
+// (github.com/IceCubeMaker/steam-achievement-labels).
+const PACE_FROM_FINISHED = false;
 function yourPace(est: Estimates): number {
+  if (!PACE_FROM_FINISHED) return 1;
   const ratios: number[] = [];
   for (const id of est.finished) {
     const a = appStore.GetAppOverviewByAppID(id);
