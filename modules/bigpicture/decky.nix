@@ -192,6 +192,9 @@ in
         ExecStart = "${decky}/bin/decky-loader";
         KillMode = "process";
         TimeoutStopSec = 45;
+        # Without it a crashed Decky stays down (and every panel gone) until reboot.
+        Restart = "on-failure";
+        RestartSec = 5;
       };
     };
 
