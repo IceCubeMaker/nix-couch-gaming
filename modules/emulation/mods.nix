@@ -118,7 +118,7 @@ in
     games = mkOption {
       type = types.listOf (types.enum gameKeys);
       default = gameKeys;
-      description = "Which games the mod manager covers. Each gets its own folder under the mods folder.";
+      description = "Which games the mod manager covers. Each gets its own folder under the mods folder. An empty list covers none.";
     };
 
     modsDir = mkOption {

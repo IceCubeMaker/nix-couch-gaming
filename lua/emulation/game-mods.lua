@@ -32,11 +32,12 @@ local env = {
 }
 local core = dofile(SELF_DIR .. "/game-mods-core.lua").init(env)
 
--- Only show the games the Setup Manager enables (all when unset).
+-- Only show the games the Setup Manager enables. Unset (running the script
+-- by hand) means every game; set but empty (mods.games = [ ]) means none.
 local enabled = nil
 do
-  local raw = os.getenv("GAME_MODS_GAMES") or ""
-  if raw ~= "" then
+  local raw = os.getenv("GAME_MODS_GAMES")
+  if raw ~= nil then
     enabled = {}
     for key in raw:gmatch("[^,]+") do enabled[key] = true end
   end
