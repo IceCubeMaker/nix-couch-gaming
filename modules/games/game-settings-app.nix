@@ -157,7 +157,8 @@ let
   );
 
   # game-settings-apply: boot-build the active setup, then run the new
-  # generation's home-manager activation. One line per step for the window.
+  # generation's home-manager activation. One line per step for the window;
+  # the final "done:" says whether a restart is still needed.
   apply = pkgs.writeShellApplication {
     name = "game-settings-apply";
     runtimeInputs = [
@@ -203,15 +204,30 @@ let
       esac
       echo "step: Applying to the emulators..."
       gen=$(readlink -f /nix/var/nix/profiles/system)
-      hm=$(grep -o '/nix/store/[a-z0-9]*-home-manager-generation' "$gen/etc/systemd/system/home-manager-$USER.service" 2>/dev/null | head -1)
+      # `nixos-rebuild boot` (the default) leaves the running system on the
+      # old generation until the next restart; a switch makes it current.
+      if [ "$gen" = "$(readlink -f /run/current-system)" ]; then switched=1; else switched=; fi
+      hm=$(grep -o '/nix/store/[a-z0-9]*-home-manager-generation' "$gen/etc/systemd/system/home-manager-$USER.service" 2>/dev/null | head -1 || true)
       if [ -n "$hm" ]; then
+        # the new generation's own activation: emulator configs change now
         "$hm/activate" >/dev/null 2>&1 || { echo "error: applying the settings failed"; exit 1; }
-      else
+        if [ -n "$switched" ]; then
+          echo "done: Saved. The new settings are active."
+        else
+          echo "done: Saved. Emulator settings are active; the rest needs a restart."
+        fi
+      elif [ -n "$switched" ]; then
         # Without home-manager the steps live in a user oneshot service.
-        ${pkgs.systemd}/bin/systemctl --user restart gaming-home-activation >/dev/null 2>&1 || \
-          echo "warning: could not apply immediately; settings apply at next login"
+        if ${pkgs.systemd}/bin/systemctl --user restart gaming-home-activation >/dev/null 2>&1; then
+          echo "done: Saved. The new settings are active."
+        else
+          echo "done: Saved. The new settings apply at the next login."
+        fi
+      else
+        # That service is still the running system's, with the old values:
+        # restarting it would apply nothing new.
+        echo "done: Saved. The new settings apply after a restart."
       fi
-      echo "done: Saved. The new settings are active."
     '';
   };
 
