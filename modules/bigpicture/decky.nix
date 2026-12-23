@@ -198,7 +198,12 @@ in
       };
     };
 
+    # tmpfiles creates missing parents as root, so the player's own
+    # ~/.local and ~/.local/share are listed first (mode "-": an existing
+    # directory keeps its mode, a new one gets 0755).
     systemd.tmpfiles.rules = [
+      "d ${home}/.local - ${user} ${group} -"
+      "d ${home}/.local/share - ${user} ${group} -"
       "d ${home}/.local/share/Steam 0755 ${user} ${group} -"
       "f ${home}/.local/share/Steam/.cef-enable-remote-debugging 0644 ${user} ${group} -"
     ];
