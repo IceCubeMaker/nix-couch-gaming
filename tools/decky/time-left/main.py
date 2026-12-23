@@ -3,6 +3,7 @@ import base64
 import http.cookiejar
 import html
 import json
+import math
 import os
 import re
 import struct
@@ -1173,23 +1174,94 @@ class Plugin:
     async def get_character(self, appid: int, key: str = "") -> dict:
         """A game's character art (transparent, facing left once `flip` is
         applied), shown on the home panel's right side: {"url": data URL,
-        "flip": bool}, url "" if none. Your own characters/<appid>.png wins;
-        otherwise the shared index (image links, steam:<appid> or `key`, the
-        title:<slug> of a non-Steam game) and a downloaded copy in
-        characters/cache/."""
+        "flip": bool, "crop": [l, t, r, b] | None, "layout": {...}}, url ""
+        if none. Your own characters/<appid>.png wins; otherwise the shared
+        index (image links, steam:<appid> or `key`, the title:<slug> of a
+        non-Steam game) and a downloaded copy in characters/cache/.
+        characters/<appid>.json (optional) overrides flip, crop and layout
+        for whichever art is shown (see _LAYOUT)."""
         return await asyncio.to_thread(self._character, int(appid), key)
+
+    # Per-game placement hints for the home panel, in an index entry's or the
+    # local characters/<appid>.json's "layout" object (local keys win):
+    #   scale       character height multiplier vs the default (0.5-1.6)
+    #   x, y        character offset in em, +x right, +y down (-30..30)
+    #   logo        "head" (beside the character's head; default with art),
+    #               "legs" (over its legs, where that clears the text, else
+    #               beside the head), "title" (as the panel's title, default
+    #               without art) or "none" (the name as text only)
+    #   logoScale   logo size multiplier (0.4-2)
+    #   logoX/logoY logo offset in em (-30..30)
+    # Numbers only, clamped; unknown keys and wrong types are ignored. The
+    # panel still falls back to the title logo when a spot would collide
+    # with the text (narrow screens), whatever the hints say. The local file
+    # may also set "flip" and "crop" (as in the index) for the art shown.
+    _LAYOUT = {
+        "scale": (0.5, 1.6),
+        "x": (-30.0, 30.0),
+        "y": (-30.0, 30.0),
+        "logoScale": (0.4, 2.0),
+        "logoX": (-30.0, 30.0),
+        "logoY": (-30.0, 30.0),
+    }
+    _LOGO_SPOTS = ("head", "legs", "title", "none")
+
+    @classmethod
+    def _layout(cls, *sources):
+        layout = {}
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            for name, (low, high) in cls._LAYOUT.items():
+                value = source.get(name)
+                # bool is an int in Python: True must not become 1.0
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                    layout[name] = min(high, max(low, float(value)))
+            if source.get("logo") in cls._LOGO_SPOTS:
+                layout["logo"] = source["logo"]
+        return layout
+
+    @staticmethod
+    def _crop(value):
+        """[left, top, right, bottom] as fractions: the figure's box, or None."""
+        if not (isinstance(value, list) and len(value) == 4):
+            return None
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in value):
+            return None
+        left, top, right, bottom = (min(1.0, max(0.0, float(x))) for x in value)
+        return [left, top, right, bottom] if right - left > 0.02 and bottom - top > 0.02 else None
 
     def _character(self, appid, key):
         folder = os.path.join(self.settings_dir, "characters")
         try:
+            with open(os.path.join(folder, f"{appid}.json")) as f:
+                local = json.load(f)
+            if not isinstance(local, dict):
+                local = {}
+        except (OSError, ValueError):
+            local = {}
+        found = self._character_art(folder, appid, key)
+        entry = found.pop("entry", {})
+        flip = local.get("flip", entry.get("flip"))
+        crop = self._crop(local["crop"]) if "crop" in local else self._crop(entry.get("crop"))
+        return {
+            **found,
+            "flip": bool(flip) if found["url"] else False,
+            "crop": crop if found["url"] else None,
+            "layout": self._layout(entry.get("layout"), local.get("layout")),
+        }
+
+    def _character_art(self, folder, appid, key):
+        """{"url": data URL or "", "entry": the index entry used}."""
+        try:
             with open(os.path.join(folder, f"{appid}.png"), "rb") as f:
-                return {"url": "data:image/png;base64," + base64.b64encode(f.read()).decode(), "flip": False}
+                return {"url": "data:image/png;base64," + base64.b64encode(f.read()).decode()}
         except OSError:
             pass
         index = self._character_index(folder)
         entry = index.get(f"steam:{appid}") or (index.get(key) if key else None)
         if not isinstance(entry, dict) or not str(entry.get("url", "")).startswith("https://"):
-            return {"url": "", "flip": False}
+            return {"url": ""}
         cache = os.path.join(folder, "cache")
         os.makedirs(cache, exist_ok=True)
         stamp = re.sub(r"[^A-Za-z0-9]", "", base64.urlsafe_b64encode(entry["url"].encode()).decode())[-24:]
@@ -1201,7 +1273,7 @@ class Plugin:
                     kind = response.headers.get_content_type()
                     data = response.read(16 * 1024 * 1024 + 1)
                 if not kind.startswith("image/") or len(data) > 16 * 1024 * 1024:
-                    return {"url": "", "flip": False}
+                    return {"url": ""}
                 for old in os.listdir(cache):
                     if old.startswith(f"{appid}-"):
                         os.remove(os.path.join(cache, old))
@@ -1209,17 +1281,10 @@ class Plugin:
                     f.write(kind.encode() + b"\n" + data)
             except (OSError, urllib.error.URLError, ValueError) as error:
                 decky.logger.info(f"character art for {appid}: {error}")
-                return {"url": "", "flip": False}
+                return {"url": ""}
         with open(path, "rb") as f:
             kind, _, data = f.read().partition(b"\n")
-        crop = entry.get("crop")  # [left, top, right, bottom] as fractions: the figure's box
-        if not (isinstance(crop, list) and len(crop) == 4 and all(isinstance(x, (int, float)) for x in crop)):
-            crop = None
-        return {
-            "url": f"data:{kind.decode()};base64," + base64.b64encode(data).decode(),
-            "flip": bool(entry.get("flip")),
-            "crop": crop,
-        }
+        return {"url": f"data:{kind.decode()};base64," + base64.b64encode(data).decode(), "entry": entry}
 
     def _character_index(self, folder):
         """The shared character index, fetched at most once a day."""

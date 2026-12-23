@@ -123,13 +123,63 @@ function neighbours(appid: number): number[] {
   return [row[i + 1], row[i - 1], row[i + 2]].filter((id): id is number => typeof id === "number" && id > 0);
 }
 
-async function loadDetails(appid: number): Promise<StoreDetails> {
+const detailsLoads = new Map<number, Promise<StoreDetails>>();
+function loadDetails(appid: number): Promise<StoreDetails> {
   const hit = detailsCache.get(appid);
-  if (hit) return hit;
-  const name = appStore.GetAppOverviewByAppID(appid)?.display_name ?? "";
-  const details = await getDetails(appid, name).catch(() => ({}));
-  detailsCache.set(appid, details);
-  return details;
+  if (hit) return Promise.resolve(hit);
+  let load = detailsLoads.get(appid);
+  if (!load) {
+    const name = appStore.GetAppOverviewByAppID(appid)?.display_name ?? "";
+    load = getDetails(appid, name)
+      .catch(() => ({}))
+      .then((details) => {
+        detailsCache.set(appid, details);
+        detailsLoads.delete(appid);
+        assetsChanged();
+        return details;
+      });
+    detailsLoads.set(appid, load);
+  }
+  return load;
+}
+
+// Everything the panel shows for a game (details, logo, character, accent)
+// is loaded before the game appears, and for its neighbours ahead of time,
+// so nothing pops in or shifts the layout afterwards. Each loader caches its
+// result and calls assetsChanged; the panel re-renders on it.
+const assetListeners = new Set<() => void>();
+const assetsChanged = () => assetListeners.forEach((f) => f());
+function useAssets() {
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    const f = () => rerender((n) => n + 1);
+    assetListeners.add(f);
+    return () => {
+      assetListeners.delete(f);
+    };
+  }, []);
+}
+// A picture's natural size once loaded, null if it failed to load.
+const imageSizes = new Map<string, { w: number; h: number } | null>();
+const imageLoads = new Map<string, Promise<void>>();
+function loadImage(src: string): Promise<void> {
+  let load = imageLoads.get(src);
+  if (!load) {
+    load = new Promise<void>((done) => {
+      const img = new Image();
+      img.onload = () => {
+        imageSizes.set(src, img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null);
+        done();
+      };
+      img.onerror = () => {
+        imageSizes.set(src, null);
+        done();
+      };
+      img.src = src;
+    }).then(assetsChanged);
+    imageLoads.set(src, load);
+  }
+  return load;
 }
 
 function ago(when: number): string {
@@ -782,7 +832,9 @@ const extraRowTitle = (games: any) => extraRows?.rows.find((row) => row.games ==
 // panel (and its character art) gets the space the smaller covers free.
 const DETAILS_HEIGHT = "min(56vh, calc(100vh - 290px))";
 const ROW_ZOOM = 0.8;
-const ROW_PULL = "-7vh";
+// A fixed pull (into the row heading's own space, which is fixed in px):
+// as -7vh it pulled the covers under the panel on taller screens (16:10, 4:3).
+const ROW_PULL = "-52px";
 // The focused game and who listens for it: shared on window, so a plugin
 // copy Decky reloaded and Steam's still-mounted rows of the last one agree.
 const focus: { appid?: number; listeners: Set<() => void> } = ((shared as any).focus ??= {
@@ -911,12 +963,13 @@ function logoFor(appid: number): string | undefined {
   }
 }
 
-// The panel's title: the game's logo art, or its name in big type when it has
-// no logo (or the logo fails to load).
-function TitleLogo({ appid, name, lines }: { appid: number; name: string; lines: number }) {
-  const src = logoFor(appid);
-  const [bad, setBad] = useState<string>();
-  if (!src || bad === src)
+// The panel's title: the game's logo art (already loaded, see the panel), or
+// its name in big type when it has no logo or the logo stands by the
+// character art instead.
+function TitleLogo({ name, lines, logo, size, shrink = 1 }: {
+  name: string; lines: number; logo?: string; size?: { w: number; h: number } | null; shrink?: number;
+}) {
+  if (!logo || !size)
     return (
       <FitText
         text={name}
@@ -926,13 +979,15 @@ function TitleLogo({ appid, name, lines }: { appid: number; name: string; lines:
     );
   return (
     <img
-      src={src}
+      src={logo}
       alt={name}
-      onError={() => setBad(src)}
       style={{
+        // sized from the picture's known proportions, so its box is right
+        // before it has decoded in this document (no jump, and the panel's
+        // fit measures the real height)
         display: "block",
-        maxHeight: "8em",
-        maxWidth: "min(24em, 100%)",
+        width: `min(24em, 100%, ${(8 * shrink * size.w) / size.h}em)`,
+        aspectRatio: `${size.w} / ${size.h}`,
         objectFit: "contain",
         objectPosition: "left bottom",
         filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.55))",
@@ -1418,45 +1473,57 @@ function panelHeadline(r: Ranked): string | undefined {
 // can't be read: then a warm sand.
 const ACCENT_FALLBACK = "hsl(35, 45%, 74%)";
 const accentCache = new Map<number, string>();
-function useAccent(appid?: number): string {
-  const [, rerender] = useState(0);
-  useEffect(() => {
-    if (!appid || accentCache.has(appid)) return;
-    const src = heroFor(appid) ?? logoFor(appid);
-    if (!src) return void accentCache.set(appid, ACCENT_FALLBACK);
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      let colour = ACCENT_FALLBACK;
-      try {
-        const c = document.createElement("canvas");
-        c.width = c.height = 48;
-        const g = c.getContext("2d")!;
-        g.drawImage(img, 0, 0, 48, 48);
-        const px = g.getImageData(0, 0, 48, 48).data;
-        const buckets = new Array(12).fill(0);
-        for (let i = 0; i < px.length; i += 4) {
-          const [r, gr, b] = [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255];
-          const max = Math.max(r, gr, b), min = Math.min(r, gr, b), l = (max + min) / 2, d = max - min;
-          if (d < 0.08 || l < 0.15 || l > 0.92) continue;
-          const h = max === r ? ((gr - b) / d) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4;
-          buckets[Math.floor((((h * 60) + 360) % 360) / 30)] += d;
-        }
-        const best = buckets.indexOf(Math.max(...buckets));
-        if (buckets[best] > 0) colour = `hsl(${best * 30 + 15}, 45%, 74%)`;
-      } catch {}
-      accentCache.set(appid, colour);
-      rerender((n) => n + 1);
-    };
-    img.onerror = () => accentCache.set(appid, ACCENT_FALLBACK);
-    img.src = src;
-  }, [appid]);
-  return (appid && accentCache.get(appid)) || ACCENT_FALLBACK;
+const accentLoads = new Set<number>();
+function loadAccent(appid: number) {
+  if (accentCache.has(appid) || accentLoads.has(appid)) return;
+  const src = heroFor(appid) ?? logoFor(appid);
+  if (!src) return void accentCache.set(appid, ACCENT_FALLBACK);
+  accentLoads.add(appid);
+  const done = (colour: string) => {
+    accentCache.set(appid, colour);
+    accentLoads.delete(appid);
+    assetsChanged();
+  };
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    let colour = ACCENT_FALLBACK;
+    try {
+      const c = document.createElement("canvas");
+      c.width = c.height = 48;
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0, 48, 48);
+      const px = g.getImageData(0, 0, 48, 48).data;
+      const buckets = new Array(12).fill(0);
+      for (let i = 0; i < px.length; i += 4) {
+        const [r, gr, b] = [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255];
+        const max = Math.max(r, gr, b), min = Math.min(r, gr, b), l = (max + min) / 2, d = max - min;
+        if (d < 0.08 || l < 0.15 || l > 0.92) continue;
+        const h = max === r ? ((gr - b) / d) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4;
+        buckets[Math.floor((((h * 60) + 360) % 360) / 30)] += d;
+      }
+      const best = buckets.indexOf(Math.max(...buckets));
+      if (buckets[best] > 0) colour = `hsl(${best * 30 + 15}, 45%, 74%)`;
+    } catch {}
+    done(colour);
+  };
+  img.onerror = () => done(ACCENT_FALLBACK);
+  img.src = src;
 }
 
 // The game's character art (a transparent cut-out) from the backend, cached.
-// crop: the figure's box in the image, [left, top, right, bottom] as fractions
-type Character = { url: string; flip: boolean; crop?: number[] | null };
+// crop: the figure's box in the image, [left, top, right, bottom] as fractions;
+// layout: placement hints (see _LAYOUT in main.py); w/h: the image's size.
+type Layout = {
+  scale?: number;
+  x?: number;
+  y?: number;
+  logo?: "head" | "legs" | "title" | "none";
+  logoScale?: number;
+  logoX?: number;
+  logoY?: number;
+};
+type Character = { url: string; flip: boolean; crop?: number[] | null; layout?: Layout };
 const getCharacter = callable<[appid: number, key: string], Character>("get_character");
 // a non-Steam game (ROM tile) is looked up by its name in the shared index
 const characterKey = (appid: number) => {
@@ -1465,35 +1532,51 @@ const characterKey = (appid: number) => {
   const name = String(a.display_name ?? "").toLowerCase().replace(/\.(nkit|iso|rvz|xci|nsp)$/, "");
   return "title:" + name.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 };
-// "none yet" is asked again after a few minutes (art can be added any time)
+// "none yet" (url "") is asked again after a few minutes (art can be added any time)
 const characterCache = new Map<number, Character & { at: number }>();
+const characterLoads = new Set<number>();
 const CHARACTER_RETRY_MS = 5 * 60 * 1000;
-function useCharacter(appid?: number): Character | undefined {
-  const [, rerender] = useState(0);
-  useEffect(() => {
-    const hit = appid ? characterCache.get(appid) : undefined;
-    if (!appid || (hit && (hit.url || Date.now() - hit.at < CHARACTER_RETRY_MS))) return;
-    let gone = false;
-    getCharacter(appid, characterKey(appid))
-      .then((c) => {
-        characterCache.set(appid, { url: c?.url ?? "", flip: !!c?.flip, crop: c?.crop, at: Date.now() });
-        if (!gone) rerender((n) => n + 1);
-      })
-      .catch(() => characterCache.set(appid, { url: "", flip: false, at: Date.now() }));
-    return () => {
-      gone = true;
-    };
-  }, [appid]);
-  const hit = appid ? characterCache.get(appid) : undefined;
-  return hit?.url ? hit : undefined;
+function loadCharacter(appid: number) {
+  const hit = characterCache.get(appid);
+  if (characterLoads.has(appid) || (hit && (hit.url || Date.now() - hit.at < CHARACTER_RETRY_MS))) return;
+  characterLoads.add(appid);
+  getCharacter(appid, characterKey(appid))
+    .then(async (c) => {
+      const url = c?.url ?? "";
+      // decoded before it is shown: its size places it (and the logo)
+      if (url) await loadImage(url);
+      characterCache.set(appid, {
+        url: url && imageSizes.get(url) ? url : "",
+        flip: !!c?.flip,
+        crop: c?.crop,
+        layout: c?.layout ?? {},
+        at: Date.now(),
+      });
+    })
+    .catch(() => characterCache.set(appid, { url: "", flip: false, at: Date.now() }))
+    .finally(() => {
+      characterLoads.delete(appid);
+      assetsChanged();
+    });
 }
+// Start loading all of a game's panel assets.
+function loadAssets(appid: number): Promise<unknown> {
+  loadAccent(appid);
+  loadCharacter(appid);
+  const logo = logoFor(appid);
+  return Promise.all([loadDetails(appid), logo ? loadImage(logo) : null]);
+}
+const assetsReady = (appid: number) => {
+  const logo = logoFor(appid);
+  return detailsCache.has(appid) && characterCache.has(appid) && accentCache.has(appid) && (!logo || imageSizes.has(logo));
+};
 
 // Your newest screenshot of this game, only if taken within 3 days of your
 // last session (an old one says nothing about where you are).
 function useOwnScreenshot(appid?: number, last?: number): string | undefined {
-  const [url, setUrl] = useState<string | undefined>(undefined);
+  // keyed by game: the last game's picture must not show for a frame
+  const [shot, setShot] = useState<{ appid?: number; url?: string }>({});
   useEffect(() => {
-    setUrl(undefined);
     const api = (SteamClient as any).Screenshots;
     if (!appid || !api?.GetAllLocalScreenshots) return;
     let gone = false;
@@ -1502,14 +1585,14 @@ function useOwnScreenshot(appid?: number, last?: number): string | undefined {
         const mine = (list ?? []).filter((s) => s?.nAppID === appid && s?.strUrl);
         mine.sort((x, y) => (y.nCreated ?? 0) - (x.nCreated ?? 0));
         const s = mine[0];
-        if (!gone && s && (!last || Math.abs(last - (s.nCreated ?? 0)) <= 3 * 86400)) setUrl(s.strUrl);
+        if (!gone && s && (!last || Math.abs(last - (s.nCreated ?? 0)) <= 3 * 86400)) setShot({ appid, url: s.strUrl });
       })
       .catch(() => {});
     return () => {
       gone = true;
     };
   }, [appid, last]);
-  return url;
+  return shot.appid === appid ? shot.url : undefined;
 }
 
 // The story bar (review-final-2 §4): 824 px wide, one segment per story step
@@ -1613,18 +1696,14 @@ function StoryBar({ r, accent, notStarted, celebrate }: {
       <div style={{ position: "relative", height: "1.5em", marginTop: "0.6em", fontSize: "1.125em", lineHeight: 1.33, fontWeight: 500, color: "#D6D6D6", fontVariantNumeric: "tabular-nums" }}>
         {notStarted ? <span style={{ position: "absolute", left: 0 }}>Start here</span> : null}
         {label && (
-          <span
-            style={{
-              position: "absolute",
-              ...(nextX === undefined
-                ? { left: 0 }
-                : anchorRight
-                  ? { right: `calc(${(1 - nextX) * 100}% - 0.5em)` }
-                  : { left: `calc(${nextX * 100}% - 0.5em)` }),
-            }}
-          >
-            {label}
-          </span>
+          // beside its diamond; a spacer that shrinks first moves the label
+          // towards the middle when it doesn't fit there (a narrow screen),
+          // so it never runs off the bar's start or end
+          <div style={{ position: "absolute", inset: 0, display: "flex", justifyContent: anchorRight ? "flex-end" : "flex-start" }}>
+            {nextX !== undefined && !anchorRight && <span style={{ flex: `0 1 calc(${nextX * 100}% - 0.5em)` }} />}
+            <span style={{ flexShrink: 0 }}>{label}</span>
+            {nextX !== undefined && anchorRight && <span style={{ flex: `0 1 calc(${(1 - nextX) * 100}% - 0.5em)` }} />}
+          </div>
         )}
         {credits && (
           <span style={{ position: "absolute", right: 0, ...(n - done <= 1 && r ? { color: "#F5F5F5", fontWeight: 600 } : {}) }}>Credits</span>
@@ -1645,18 +1724,88 @@ function oddsLine(r: Ranked): { ratio: string; rest: string } | undefined {
   return { ratio, rest: " players who get this far finish the story" };
 }
 
+// --- character and logo placement -------------------------------------------
+//
+// The character is drawn as a real box the size of its figure (the crop of
+// the image, scaled to fit), so the logo can be placed against it. Sizes in
+// px, measured from the panel.
+type Box = { left: number; top: number; width: number; height: number };
+type PanelSize = { width: number; height: number; em: number; vw: number; vh: number };
+// Waiting longer than this for a game's assets shows it anyway.
+const ASSET_WAIT_MS = 700;
+function figureBox(c: Character, size: { w: number; h: number }, p: PanelSize): Box {
+  const l = c.layout ?? {};
+  const [cl, ct, cr, cb] = c.crop ?? [0, 0, 1, 1];
+  const aspect = (size.w * (cr - cl)) / Math.max(1, size.h * (cb - ct));
+  // head near the top of the panel, feet running past its floor (faded),
+  // far enough left that the bar's end, NEXT and the facts overlap it; on
+  // screens wider than 16:9 it stays within the 16:9 area like the text
+  // Narrower than 16:9 (4:3, 16:10) the text column is narrower and its
+  // lines run into the figure: draw it smaller and nearer the edge there.
+  const narrow = Math.max(0.75, Math.min(1, p.vw / p.vh / (16 / 9)));
+  const scale = (l.scale ?? 1) * narrow;
+  const tall = p.height * 1.18 * scale;
+  const width = Math.min(aspect * tall, p.width * 0.42 * scale);
+  const right = p.width - Math.max(10 * narrow * p.vw, 100 * p.vw - 177.78 * p.vh + 10 * p.vw) + (l.x ?? 0) * p.em;
+  return { left: right - width, top: p.height * 0.04 + (l.y ?? 0) * p.em, width, height: width / aspect };
+}
+const overlaps = (a: Box, b: Box, margin: number) =>
+  a.left < b.left + b.width + margin &&
+  b.left < a.left + a.width + margin &&
+  a.top < b.top + b.height + margin &&
+  b.top < a.top + a.height + margin;
+// The logo by the character: beside its head (its right edge 2em into the
+// figure, like key art) or over its legs, at most 22 x 9 em. It shrinks
+// until it clears the text and stays on the panel; null if even a small one
+// collides (the panel then shows it as the title instead).
+function logoBox(
+  spot: "head" | "legs",
+  logo: { w: number; h: number },
+  fig: Box,
+  l: Layout,
+  p: PanelSize,
+  padLeft: number,
+  obstacles: Box[],
+): Box | null {
+  const em = p.em, k = l.logoScale ?? 1;
+  for (let f = 1; f > 0.2; f *= 0.92) {
+    const s = Math.min((22 * em * k * f) / logo.w, (9 * em * k * f) / logo.h);
+    const width = logo.w * s, height = logo.h * s;
+    // too small to read: give up rather than show a postage stamp
+    if (height < 2.5 * em && width < 12 * em) break;
+    // beside the head: one spot. Over the legs: from the panel's floor
+    // upwards (at most to the figure's middle) until it clears the text.
+    const tops =
+      spot === "head"
+        ? [em]
+        : Array.from({ length: 40 }, (_, i) => p.height - 1.2 * em - height - i * 0.5 * em).filter(
+            (top) => top + height / 2 >= fig.top + fig.height / 2,
+          );
+    const left = spot === "head" ? fig.left + 2 * em - width : fig.left + fig.width / 2 - width / 2;
+    for (const top of tops) {
+      const box = { left: left + (l.logoX ?? 0) * em, top: top + (l.logoY ?? 0) * em, width, height };
+      const inside =
+        box.left >= padLeft && box.top >= 0.25 * em && box.left + box.width <= p.width - 0.5 * em && box.top + box.height <= p.height;
+      // the text's lines rise 0.5em into place: keep a full em clear of them
+      if (inside && !obstacles.some((o) => overlaps(o, box, em))) return box;
+    }
+  }
+  return null;
+}
+
 function Details() {
+  useAssets();
   const [appid, setAppid] = useState(focus.appid);
   const [shown, setShown] = useState(focus.appid);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (appid === shown) return;
     setLeaving(true);
-    const ms = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 150;
+    // the panel's own window: the setting lives in Big Picture's document
+    const ms = reducedMotion(ref.current) ? 0 : 150;
     const t = setTimeout(() => { setShown(appid); setLeaving(false); }, ms);
     return () => clearTimeout(t);
   }, [appid, shown]);
-  const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
   useEffect(() => {
     const f = () => setAppid(focus.appid);
     focus.listeners.add(f);
@@ -1664,45 +1813,57 @@ function Details() {
       focus.listeners.delete(f);
     };
   }, []);
+  // Start loading the game the moment focus settles on it (during the leave
+  // animation), its neighbours after it; show it once all of it is here.
+  const [waited, setWaited] = useState<number>();
   useEffect(() => {
-    setInfo(shown ? detailsCache.get(shown) : undefined);
-    if (!shown || detailsCache.has(shown)) return;
+    if (!appid) return;
     let gone = false;
-    // wait a moment: scrolling through a row shouldn't fetch every game
-    const timer = setTimeout(async () => {
-      const details = await loadDetails(shown);
-      if (!gone) setInfo(details);
-      for (const id of neighbours(shown)) await loadDetails(id);
-    }, 250);
+    loadAssets(appid).then(async () => {
+      for (const id of neighbours(appid)) if (!gone) await loadAssets(id);
+    });
+    const t = setTimeout(() => setWaited(appid), ASSET_WAIT_MS);
     return () => {
       gone = true;
-      clearTimeout(timer);
+      clearTimeout(t);
     };
-  }, [shown]);
+  }, [appid]);
   const a = shown ? appStore.GetAppOverviewByAppID(shown) : undefined;
+  const ready = !!shown && (assetsReady(shown) || waited === shown);
+  const info = shown ? detailsCache.get(shown) : undefined;
   const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
   const endless = shown ? state.endless.find((x) => x.appid === shown) : undefined;
-  const accent = useAccent(shown);
+  const accent = (shown && accentCache.get(shown)) || ACCENT_FALLBACK;
   const last = a ? lastPlayed(a) : 0;
   // character art on the right when the game has it, else your screenshot
-  const character = useCharacter(shown);
+  const hit = shown ? characterCache.get(shown) : undefined;
+  const character = hit?.url ? hit : undefined;
+  const layout: Layout = hit?.layout ?? {};
   const ownShot = useOwnScreenshot(r || endless ? shown : undefined, last);
   const shot = character ? undefined : ownShot;
+  const played = a ? (isShortcut(a) ? state.estimates?.games[shown!]?.playtime ?? 0 : a.minutes_playtime_forever ?? 0) : 0;
+  // not in any ranking and never played: the store's view of it instead
+  const notStarted = !r && !endless && played === 0;
+  const genre = info?.genres?.[0];
   const head = r
-    ? panelHeadline(r)
+    ? panelHeadline(r) ?? genre
     : endless?.weekHours
       ? `${roughTime(endless.weekHours * 60)} in the last 2 weeks`
-      : undefined;
+      : notStarted
+        ? [genre, "Not started"].filter(Boolean).join(" · ")
+        : genre;
   const away = last > 0 && Date.now() / 1000 - last >= 7 * 86400;
   // a step or milestone passed since this game was last shown: celebrate once
   const celebrate = useSeen(r ? shown : undefined, r?.storyDone, r?.milestones?.length);
   // the panel's lines rise in one after another when a game is shown
-  const rise = (i: number) => (leaving ? {} : { animation: `timeLeftRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) ${i * 0.045}s both` });
-  const played = a ? (isShortcut(a) ? state.estimates?.games[shown!]?.playtime ?? 0 : a.minutes_playtime_forever ?? 0) : 0;
+  const rise = (i: number) => (leaving || !ready ? {} : { animation: `timeLeftRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) ${i * 0.045}s both` });
+  const year = info?.released?.match(/\d{4}/)?.[0];
   const facts = r || endless
     ? [played > 0 ? `${hours(played / 60)} played` : "", last > 0 ? ago(last) : ""].filter(Boolean)
-    : [info?.genres?.[0] ?? ""].filter(Boolean);
+    : [info?.developer ?? "", year ?? ""].filter(Boolean);
   const ref = useRef<HTMLDivElement>(null);
+  const columnRef = useRef<HTMLDivElement>(null);
+  const factsRef = useRef<HTMLDivElement>(null);
   usePinFocusedRow(ref);
   // Fit: on a short page (the Switch stream, Big Picture at 125% of 720p)
   // the panel gets less height than its text column, which is centered and
@@ -1710,37 +1871,121 @@ function Details() {
   // is sized in em, so step the panel's font down 5% at a time while its
   // tallest column overflows, to 70% at most. Text re-wraps at each size, so
   // a ratio would bounce; stepping only down settles. A new game or a new
-  // panel height starts again from 100%.
+  // panel size starts again from 100%.
   const [fit, setFit] = useState(1);
-  const [panelHeight, setPanelHeight] = useState(0);
+  // and then the title logo, to 40% of its height
+  const [titleShrink, setTitleShrink] = useState(1);
+  const [panel, setPanel] = useState<PanelSize>();
   const fitKey = useRef("");
   useLayoutEffect(() => {
-    // the same height again is no state change, so this cannot loop
-    const panel = ref.current;
-    const view = panel?.ownerDocument.defaultView as any;
-    if (!panel || !view?.ResizeObserver) return;
-    const observer = new view.ResizeObserver(() => setPanelHeight(panel.clientHeight));
-    observer.observe(panel);
+    const el = ref.current;
+    const view = el?.ownerDocument.defaultView as any;
+    if (!el || !view?.ResizeObserver) return;
+    const measure = () =>
+      setPanel((old) => {
+        const next = {
+          width: el.clientWidth,
+          height: el.clientHeight,
+          em: parseFloat(view.getComputedStyle(el).fontSize) || 16,
+          vw: view.innerWidth / 100,
+          vh: view.innerHeight / 100,
+        };
+        return old && (Object.keys(next) as (keyof PanelSize)[]).every((k) => Math.abs(old[k] - next[k]) < 0.5) ? old : next;
+      });
+    measure();
+    const observer = new view.ResizeObserver(measure);
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  // the em changes with `fit` (font size), which the observer doesn't see
   useLayoutEffect(() => {
-    const panel = ref.current;
-    const view = panel?.ownerDocument.defaultView as any;
-    if (!panel || !view) return;
-    const key = `${shown}|${!!info}|${!!shot}|${panelHeight}`;
+    const el = ref.current;
+    const em = el && parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).fontSize);
+    if (em && panel && Math.abs(panel.em - em) >= 0.5) setPanel({ ...panel, em });
+  }, [fit, panel]);
+  const panelKey = panel ? `${panel.width}x${panel.height}` : "";
+  // Where the logo goes. With character art, by the character (unless the
+  // game's layout says otherwise) and the name as text on the left; never two
+  // logos. Head or legs falls back to the title for this game and panel size
+  // when it would collide with the text (a narrow screen), and stays there.
+  const logoSrc = shown ? logoFor(shown) : undefined;
+  const logoSize = logoSrc ? imageSizes.get(logoSrc) : undefined;
+  const wanted: "head" | "legs" | "title" | "none" =
+    !logoSize || layout.logo === "none"
+      ? "none"
+      : character && layout.logo !== "title"
+        ? layout.logo === "legs" ? "legs" : "head"
+        : "title";
+  const placeKey = `${shown}|${panelKey}`;
+  const [placed, setPlaced] = useState<{ key: string; spot: "head" | "legs" | "title"; box?: Box }>();
+  const spot = (wanted === "head" || wanted === "legs") && placed?.key === placeKey && placed.spot === "title" ? "title" : wanted;
+  const fig = character && panel ? figureBox(character, imageSizes.get(character.url)!, panel) : undefined;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const view = el?.ownerDocument.defaultView as any;
+    if (!el || !view) return;
+    const key = `${shown}|${!!info}|${!!shot}|${panelKey}`;
     if (key !== fitKey.current) {
       fitKey.current = key;
-      if (fit !== 1) return setFit(1); // measure again from 100%
+      if (fit !== 1 || titleShrink !== 1) {
+        setTitleShrink(1);
+        return setFit(1); // measure again from 100%
+      }
     }
-    const cs = view.getComputedStyle(panel);
-    const room = panel.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    const columns = [...panel.children].filter((c) => view.getComputedStyle(c).position !== "absolute");
+    const cs = view.getComputedStyle(el);
+    const room = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const columns = [...el.children].filter((c) => view.getComputedStyle(c).position !== "absolute");
     const need = Math.max(0, ...columns.map((c) => (c as HTMLElement).scrollHeight));
     if (need > room + 1 && fit > 0.7) setFit(Math.max(0.7, Math.round((fit - 0.05) * 100) / 100));
-  }, [fit, shown, info, shot, panelHeight]);
+    else if (need > room + 1 && titleShrink > 0.4) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
+  }, [fit, titleShrink, shown, info, shot, panelKey, spot]);
+  // Place the logo by the character, measured against the text as laid out
+  // (before the first paint of the game, so it never jumps).
+  useLayoutEffect(() => {
+    const el = ref.current, column = columnRef.current;
+    if (!ready || !el || !column || !panel || !fig || !logoSize || (spot !== "head" && spot !== "legs")) return;
+    const origin = el.getBoundingClientRect();
+    const local = (b: DOMRect): Box => ({ left: b.left - origin.left, top: b.top - origin.top, width: b.width, height: b.height });
+    // the text's real extent: each line of text and each picture or bar,
+    // clipped to its line's box (scrolling text runs past it, hidden); a
+    // line's box spans the column, its text often doesn't
+    const obstacles: Box[] = [];
+    const doc = el.ownerDocument;
+    for (const child of column.children) {
+      const clip = child.getBoundingClientRect();
+      const add = (b: DOMRect) => {
+        const left = Math.max(b.left, clip.left), right = Math.min(b.right, clip.right);
+        const top = Math.max(b.top, clip.top), bottom = Math.min(b.bottom, clip.bottom);
+        if (right > left && bottom > top) obstacles.push(local(new DOMRect(left, top, right - left, bottom - top)));
+      };
+      const walk = doc.createTreeWalker(child, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        if (!node.textContent?.trim()) continue;
+        const range = doc.createRange();
+        range.selectNodeContents(node);
+        for (const b of range.getClientRects()) add(b);
+      }
+      child.querySelectorAll('img, [role="img"]').forEach((e) => add(e.getBoundingClientRect()));
+    }
+    if (factsRef.current) obstacles.push(local(factsRef.current.getBoundingClientRect()));
+    const padLeft = parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).paddingLeft) || 0;
+    // over the legs rarely clears the text on a 16:9 panel: then beside the head
+    let where: "head" | "legs" = spot;
+    let box = logoBox(spot, logoSize, fig, layout, panel, padLeft, obstacles);
+    if (!box && spot === "legs") box = logoBox((where = "head"), logoSize, fig, layout, panel, padLeft, obstacles);
+    const next = box
+      ? { key: placeKey, spot: where, box: { left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) } }
+      : { key: placeKey, spot: "title" as const };
+    if (JSON.stringify(next) !== JSON.stringify(placed)) setPlaced(next);
+  });
   // Hide Steam's top bar and tabs before the first paint, not on the next
   // poll: coming back to the home page flashed them for a moment.
   useLayoutEffect(() => hideSteamFrontContent(), []);
+  const logoBoxNow = placed?.key === placeKey && (spot === "head" || spot === "legs") ? placed.box : undefined;
+  // until a game's assets are here it is laid out but not shown, and its
+  // entrance starts once they are
+  const hidden = !ready && !leaving ? { visibility: "hidden" as const } : {};
+  const exit = leaving ? "timeLeftOut 0.15s ease-in forwards" : undefined;
   return (
     <div
       ref={ref}
@@ -1775,6 +2020,7 @@ function Details() {
         <>
           <div
             key={shown}
+            ref={columnRef}
             style={{
               position: "relative",
               flex: 1,
@@ -1782,13 +2028,14 @@ function Details() {
               alignSelf: "flex-end",
               zIndex: 1, // above the character art, which it partly overlaps
               textShadow: "0 2px 12px rgba(0,0,0,0.6)",
-              animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : undefined,
+              animation: exit,
+              ...hidden,
             }}
           >
             {/* reading order (review-final-2): title, time line, last time, NEXT, bar, odds;
                 each line rises in a moment after the one above it */}
             <div style={rise(0)}>
-              <TitleLogo appid={a.appid} name={prettyName(a.display_name)} lines={endless ? 2 : 1} />
+              <TitleLogo name={prettyName(a.display_name)} lines={endless || notStarted ? 2 : 1} logo={spot === "title" ? logoSrc : undefined} size={logoSize} shrink={titleShrink} />
             </div>
             {head && (
               <div style={{ marginTop: "0.8em", ...rise(1) }}>
@@ -1806,7 +2053,7 @@ function Details() {
                 <FitText
                   lead={r?.recap ? (away ? "Previously:" : "Last time:") : undefined}
                   text={r?.recap || info!.description!}
-                  lines={endless ? 3 : 2}
+                  lines={endless || notStarted || !r?.nextGoal ? 3 : 2}
                   style={{ fontSize: "1.3125em", lineHeight: 1.45, maxWidth: "34em", color: "#D6D6D6" }}
                 />
               </div>
@@ -1830,40 +2077,64 @@ function Details() {
           {/* the character stands behind the panel on the right, a little
               taller than its text, fading out at the floor; the bar's end,
               NEXT and the facts overlap it */}
-          {character && (
-            <img
+          {character && fig && (
+            <div
               key={`c${shown}`}
-              src={character.url}
               style={{
-                // head near the top of the panel, feet running past its
-                // floor (faded), far enough left that the bar's end, NEXT
-                // and the facts overlap it
                 position: "absolute",
-                right: "max(10vw, calc(100vw - 177.78vh + 10vw))",
-                top: "4%",
-                height: "118%",
-                maxWidth: "42%",
-                objectFit: "contain",
-                objectPosition: "right top",
-                // characters face left; art facing right is mirrored (the
-                // `scale` property, so the slide-in's transform still applies)
-                scale: character.flip ? "-1 1" : undefined,
-                // art on a big empty canvas: draw only the figure's box
-                // (object-view-box: in Chromium, not yet in React's style types)
-                ...(character.crop
-                  ? ({ objectViewBox: `inset(${character.crop[1] * 100}% ${(1 - character.crop[2]) * 100}% ${(1 - character.crop[3]) * 100}% ${character.crop[0] * 100}%)` } as any)
-                  : {}),
+                left: fig.left,
+                top: fig.top,
+                width: fig.width,
+                height: fig.height,
                 zIndex: 0,
                 pointerEvents: "none",
-                // (no drop-shadow: with the mask it shades the whole image box)
-                maskImage: "linear-gradient(to bottom, black 60%, transparent 84%)",
-                WebkitMaskImage: "linear-gradient(to bottom, black 60%, transparent 84%)",
-                animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftCharacter 0.7s cubic-bezier(0.22, 1, 0.36, 1) both",
+                // fades out from 3/4 down the panel to its floor
+                // (no drop-shadow: with the mask it shades the whole box)
+                maskImage: `linear-gradient(to bottom, black ${panel!.height * 0.75 - fig.top}px, transparent ${panel!.height * 1.03 - fig.top}px)`,
+                WebkitMaskImage: `linear-gradient(to bottom, black ${panel!.height * 0.75 - fig.top}px, transparent ${panel!.height * 1.03 - fig.top}px)`,
+                animation: exit ?? (ready ? "timeLeftCharacter 0.7s cubic-bezier(0.22, 1, 0.36, 1) both" : undefined),
+                ...hidden,
+              }}
+            >
+              <img
+                src={character.url}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "fill", // the box has the figure's own proportions
+                  // characters face left; art facing right is mirrored
+                  scale: character.flip ? "-1 1" : undefined,
+                  // art on a big empty canvas: draw only the figure's box
+                  // (object-view-box: in Chromium, not yet in React's style types)
+                  ...(character.crop
+                    ? ({ objectViewBox: `inset(${character.crop[1] * 100}% ${(1 - character.crop[2]) * 100}% ${(1 - character.crop[3]) * 100}% ${character.crop[0] * 100}%)` } as any)
+                    : {}),
+                }}
+              />
+            </div>
+          )}
+          {/* the logo by the character, like key art */}
+          {logoBoxNow && logoSrc && (
+            <img
+              key={`l${shown}`}
+              src={logoSrc}
+              alt=""
+              style={{
+                position: "absolute",
+                ...logoBoxNow,
+                zIndex: 2,
+                objectFit: "contain",
+                pointerEvents: "none",
+                filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.6))",
+                animation: exit ?? (ready ? "timeLeftFade 0.5s ease-out 0.15s both" : undefined),
+                ...hidden,
               }}
             />
           )}
           {(shot || facts.length > 0) && (
             <div
+              ref={factsRef}
               style={{
                 position: "relative",
                 zIndex: 1,
@@ -1873,7 +2144,8 @@ function Details() {
                 display: "flex",
                 flexDirection: "column",
                 gap: "0.5em",
-                animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftFade 0.34s ease-out",
+                animation: exit ?? (ready ? "timeLeftFade 0.34s ease-out" : undefined),
+                ...hidden,
               }}
             >
               {shot && (
