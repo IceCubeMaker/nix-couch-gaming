@@ -31,6 +31,7 @@ interface Estimate {
   momentum?: number; // minutes played in the last 14 days, recent ones weighing more
   review?: number | null; // HowLongToBeat user rating, 0-100
   endless_name?: boolean; // a non-Steam tile named like an endless game (Rocket League, …)
+  recent28?: number; // minutes played over the last 28 days
 }
 interface Estimates {
   games: Record<string, Estimate>;
@@ -41,6 +42,7 @@ interface Estimates {
   endless?: Record<string, boolean>; // marked by hand: endless (true) or story (false)
   endless_tags?: number[]; // Steam tag ids that make a game endless
   finished: number[];
+  extended?: Record<string, number>; // "Still playing" past the estimate: minutes then
 }
 interface Ranked {
   appid: number;
@@ -54,6 +56,7 @@ interface Ranked {
   minutes?: number; // total playtime
   controller?: boolean;
   vr?: boolean;
+  overdue?: boolean; // played past the (pace-adjusted) estimate: finished?
 }
 
 const getEstimates = callable<
@@ -64,6 +67,7 @@ const getEstimates = callable<
 );
 const getConfig = callable<[], { default_menu_accounts?: string[] }>("get_config");
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
+const setExtended = callable<[appid: number, minutes: number | null], Record<string, number>>("set_extended");
 interface Unlock {
   icon: string;
   name: string;
@@ -179,6 +183,18 @@ declare const appStore: any;
 declare const SP_REACT: any;
 
 const PROGRESS_WEIGHT = 1; // sorted as hours left x share of the game left (0 = hours left only)
+// Your pace: the median of playtime / HowLongToBeat (main story) over the
+// story games you marked finished scales every estimate (1.4 = you take 40%
+// longer). "Finished" also gets used for games set aside after a look
+// (Supraland at 0.1 h of 12.9), so only games played at least half their
+// main-story time count, at most 4x (idled); needs PACE_MIN_GAMES of them,
+// and the result is kept within 0.75-2.
+const PACE_MIN_GAMES = 3;
+// "Still playing" on a game past its estimate stretches it to this many
+// times the playtime at that moment.
+const EXTEND_FACTOR = 1.25;
+// Steam achievement counts per game, read from Steam's client and kept this long.
+const ACHIEVEMENTS_TTL_MS = 30 * 60 * 1000;
 // Momentum: hours played in the last 14 days, each counting less the older it
 // is (half after 4 days; the backend weighs them), divide the sort value by
 // 1 + hours / MOMENTUM_HOURS (2 h halves it), counting at most MOMENTUM_CAP h
@@ -275,10 +291,83 @@ function isEndless(a: any, e?: Estimate): boolean {
   return Array.isArray(a.store_tag) && a.store_tag.slice(0, 5).some((t: number) => tags.includes(t));
 }
 
+// Steam games' achievements as earned / total, read from Steam's client a few
+// at a time and kept ACHIEVEMENTS_TTL_MS: progress like RetroAchievements
+// gives ROMs, so a game you rushed or idled through is placed by the further
+// of playtime and achievements.
+const steamAchievements = new Map<number, { earned: number; total: number; at: number }>();
+async function loadSteamAchievements(appids: number[]): Promise<void> {
+  const apps = (window as any).SteamClient?.Apps;
+  if (!apps?.GetMyAchievementsForApp) return;
+  const now = Date.now();
+  const stale = appids.filter((id) => now - (steamAchievements.get(id)?.at ?? 0) > ACHIEVEMENTS_TTL_MS);
+  for (let i = 0; i < stale.length; i += 8) {
+    await Promise.all(
+      stale.slice(i, i + 8).map(async (id) => {
+        const r = await apps.GetMyAchievementsForApp(String(id)).catch(() => null);
+        const list = r?.data?.rgAchievements;
+        if (Array.isArray(list))
+          steamAchievements.set(id, { earned: list.filter((x: any) => x.bAchieved).length, total: list.length, at: now });
+      }),
+    );
+  }
+}
+
+// Your pace (see PACE_MIN_GAMES): 1 until enough story games are finished.
+let pace = 1;
+function yourPace(est: Estimates): number {
+  const ratios: number[] = [];
+  for (const id of est.finished) {
+    const a = appStore.GetAppOverviewByAppID(id);
+    const e = est.games[id];
+    if (!a || !e?.hltb || isEndless(a, e)) continue;
+    const minutes = isShortcut(a) ? e.playtime ?? 0 : a.minutes_playtime_forever;
+    const ratio = minutes / 60 / e.hltb;
+    if (ratio >= 0.5 && ratio <= 4) ratios.push(ratio);
+  }
+  if (ratios.length < PACE_MIN_GAMES) return 1;
+  ratios.sort((x, y) => x - y);
+  const m = ratios.length >> 1;
+  const median = ratios.length % 2 ? ratios[m] : (ratios[m - 1] + ratios[m]) / 2;
+  return Math.min(2, Math.max(0.75, median));
+}
+
+// The finish line: story games finished vs still to finish, hours left at
+// your pace, and how long that takes at the rate you played story games over
+// the last 4 weeks (endless games left out of both).
+function libraryStats(): { finished: number; total: number; hoursLeft: number; unknown: number; weeks?: number } | null {
+  const est = state.estimates;
+  if (!est) return null;
+  const finished = est.finished.filter((id) => {
+    const a = appStore.GetAppOverviewByAppID(id);
+    return a && !isEndless(a, est.games[id]);
+  });
+  const hoursLeft = state.ranked.reduce((sum, r) => sum + (r.hoursLeft ?? 0), 0);
+  const unknown = state.ranked.filter((r) => r.hoursLeft === undefined).length;
+  const storyIds = new Set([...finished, ...state.ranked.map((r) => r.appid)]);
+  const recentHours = [...storyIds].reduce((sum, id) => sum + (est.games[id]?.recent28 ?? 0), 0) / 60;
+  const perWeek = recentHours / 4;
+  return {
+    finished: finished.length,
+    total: finished.length + state.ranked.length,
+    hoursLeft,
+    unknown,
+    weeks: perWeek > 0.25 ? hoursLeft / perWeek : undefined,
+  };
+}
+const libraryLine = () => {
+  const s = libraryStats();
+  if (!s || s.total === 0) return undefined;
+  const when =
+    s.weeks === undefined ? "" : s.weeks < 8 ? ` · about ${Math.ceil(s.weeks)} weeks at your pace` : ` · about ${Math.round(s.weeks / 4.35)} months at your pace`;
+  return `${s.finished} of ${s.total} finished · ~${Math.round(s.hoursLeft)} h left${s.unknown ? ` (+${s.unknown} unknown)` : ""}${when}`;
+};
+
 function rank(): { story: Ranked[]; endless: Ranked[] } {
   const est = state.estimates;
   if (!est) return { story: [], endless: [] };
   const finished = new Set(est.finished);
+  pace = yourPace(est);
   const endless: Ranked[] = [];
   const withEstimate: (Ranked & { installed: boolean })[] = [];
   const without: (Ranked & { installed: boolean; last: number })[] = [];
@@ -300,23 +389,38 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
       continue;
     }
     const minutes = isShortcut(a) ? e?.playtime ?? 0 : a.minutes_playtime_forever;
-    const hltb = e?.hltb ?? 0;
+    // HowLongToBeat at your pace, stretched past the playtime at which you
+    // picked "Still playing" (EXTEND_FACTOR) if you did.
+    const extendedAt = est.extended?.[a.appid];
+    const hltb = e?.hltb ? Math.max(e.hltb * pace, extendedAt ? (extendedAt / 60) * EXTEND_FACTOR : 0) : 0;
     // The further of the two: a ROM without achievements, or one that isn't
     // the version RetroAchievements knows (so none get awarded now), still
-    // moves on with playtime.
-    const raProgress = e?.ra && e.ra.total > 0 && e.ra.earned > 0 ? e.ra.earned / e.ra.total : undefined;
+    // moves on with playtime. Steam games use Steam's own achievements.
+    const steamAch = isShortcut(a) ? undefined : steamAchievements.get(a.appid);
+    const achProgress =
+      e?.ra && e.ra.total > 0 && e.ra.earned > 0
+        ? e.ra.earned / e.ra.total
+        : steamAch && steamAch.total > 0 && steamAch.earned > 0
+          ? steamAch.earned / steamAch.total
+          : undefined;
     const timeProgress = hltb > 0 && minutes > 0 ? minutes / 60 / hltb : undefined;
     const progress =
-      raProgress === undefined ? timeProgress : timeProgress === undefined ? raProgress : Math.max(raProgress, timeProgress);
-    if (progress !== undefined && progress >= 1) continue; // done (or played past the estimate)
+      achProgress === undefined ? timeProgress : timeProgress === undefined ? achProgress : Math.max(achProgress, timeProgress);
+    if (achProgress !== undefined && achProgress >= 1) continue; // every achievement: done
+    // Past the estimate: kept at the top asking "finished?" (Finished / Still
+    // playing in the Quick Access menu). It used to vanish here, right before
+    // the end for anyone slower than HowLongToBeat.
+    const overdue = progress !== undefined && progress >= 1;
     const installed = isShortcut(a) || !!a.installed;
     if (hltb > 0 && progress !== undefined)
       withEstimate.push({
         appid: a.appid,
         name: a.display_name,
-        hoursLeft: hltb * (1 - progress),
+        hoursLeft: overdue ? 0 : hltb * (1 - progress),
+        overdue,
+        minutes,
         last: lastPlayed(a),
-        progress,
+        progress: Math.min(progress, 0.99),
         weekHours: (e?.momentum ?? 0) / 60,
         multiplayer: isMultiplayer(a),
         review: (isShortcut(a) ? undefined : a.review_percentage_without_bombs) || e?.review || undefined,
@@ -417,6 +521,7 @@ async function refresh(): Promise<boolean> {
   if ([...(state.estimates.ra_started ?? []), ...(state.estimates.played_shortcuts ?? [])].some((id) => !asked.has(id)))
     state.estimates = await getEstimates(playedGames().map(ask));
   showShortcutPlaytime();
+  await loadSteamAchievements(playedGames().filter((a: any) => !isShortcut(a)).map((a: any) => a.appid));
   const { story, endless } = rank();
   heldBack = !listFilled();
   if (heldBack) return true; // keep the last ranking until the list settles
@@ -614,7 +719,8 @@ function statsLine(appid: number): string[] {
   const e = state.estimates?.games[appid];
   const r = state.ranked.find((x) => x.appid === appid);
   const parts: string[] = [];
-  if (r?.hoursLeft !== undefined) parts.push(`About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`);
+  if (r?.overdue) parts.push("Past the estimate · finished?");
+  else if (r?.hoursLeft !== undefined) parts.push(`About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`);
   else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
   const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
   if (played > 0) parts.push(`${hours(played / 60)} played`);
@@ -1329,7 +1435,9 @@ function Details() {
                   />
                 </div>
                 <div style={{ fontSize: "0.95em", fontWeight: 600 }}>
-                  About {hours(r.hoursLeft)} left · {Math.round((r.progress ?? 0) * 100)}%
+                  {r.overdue
+                    ? "Past the estimate · finished? (Quick Access → Time Left)"
+                    : `About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`}
                 </div>
               </div>
             )}
@@ -1381,6 +1489,9 @@ function Details() {
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
+            {libraryLine() && (
+              <div style={{ marginTop: "0.35em", fontSize: "0.75em", color: "#7fd1ff" }}>{libraryLine()}</div>
+            )}
           </div>
           {!!unlocks.length && (
             <div
@@ -1615,16 +1726,22 @@ function Content() {
   const est = state.estimates;
   const mark = async (appid: number, finished: boolean) => {
     await setFinished(appid, finished);
+    if (!finished) await setExtended(appid, null); // back on the list: drop an old stretch
     await refresh();
   };
   const markEndless = async (appid: number, endless: boolean) => {
     await setEndless(appid, endless);
     await refresh();
   };
+  const stillPlaying = async (r: Ranked) => {
+    await setExtended(r.appid, r.minutes ?? 0);
+    await refresh();
+  };
   const options = (r: Ranked, endless: boolean) =>
     showContextMenu(
       <Menu label={r.name}>
         <MenuItem onSelected={() => mark(r.appid, true)}>{endless ? "Not playing it anymore" : "Finished"}</MenuItem>
+        {r.overdue && <MenuItem onSelected={() => stillPlaying(r)}>Still playing (not finished yet)</MenuItem>}
         <MenuItem onSelected={() => markEndless(r.appid, !endless)}>
           {endless ? "Has a story to finish" : "Endless (no story to finish)"}
         </MenuItem>
@@ -1659,6 +1776,16 @@ function Content() {
           />
         </PanelSectionRow>
       </PanelSection>
+      {libraryLine() && (
+        <PanelSection title="Finish line">
+          <PanelSectionRow>
+            <div style={{ fontSize: "0.9em", lineHeight: 1.4 }}>
+              {libraryLine()}
+              {pace !== 1 && <div style={{ opacity: 0.7 }}>Estimates × {pace.toFixed(2)}: your pace on finished games</div>}
+            </div>
+          </PanelSectionRow>
+        </PanelSection>
+      )}
       <PanelSection title="Closest to done">
         {state.ranked.slice(0, ROW_SIZE).map((r) => (
           <PanelSectionRow key={r.appid}>
@@ -1666,9 +1793,11 @@ function Content() {
               layout="inline"
               label={r.name}
               description={
-                r.hoursLeft !== undefined
-                  ? `${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`
-                  : "No estimate"
+                r.overdue
+                  ? "Past the estimate · finished?"
+                  : r.hoursLeft !== undefined
+                    ? `${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`
+                    : "No estimate"
               }
               onClick={() => options(r, false)}
             >

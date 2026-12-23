@@ -216,6 +216,9 @@ class Plugin:
         self.finished_path = os.path.join(self.settings_dir, "finished.json")
         self.history_path = os.path.join(self.settings_dir, "playtime-history.json")
         self.endless_path = os.path.join(self.settings_dir, "endless.json")
+        # appid -> minutes played when "Still playing" was picked for a game
+        # past its estimate: the estimate then stretches beyond that point.
+        self.extended_path = os.path.join(self.settings_dir, "extended.json")
         self.tags_path = os.path.join(self.settings_dir, "steam-tags.json")
         self.details_path = os.path.join(self.settings_dir, "store-details.json")
         self.tags_retry = 0.0
@@ -320,6 +323,8 @@ class Plugin:
         self.details = details if isinstance(details, dict) else {}
         endless = self._read_json(self.endless_path, {})
         self.endless = endless if isinstance(endless, dict) else {}
+        extended = self._read_json(self.extended_path, {})
+        self.extended = extended if isinstance(extended, dict) else {}
         tags = self._read_json(self.tags_path, {})
         self.tags = tags if isinstance(tags, dict) else {}
         history = self._read_json(self.history_path, {})
@@ -795,6 +800,7 @@ class Plugin:
             result["momentum"] = self._momentum_minutes(
                 appid_key, today, steam_two_weeks.get(int(appid_key))
             )
+            result["recent28"] = self._recent_minutes(appid_key, now)
         if self._history_dirty:
             self._write_json(self.history_path, self.history)
 
@@ -806,6 +812,7 @@ class Plugin:
             "ra_enabled": self.ra_enabled,
             "ra_started": ra_started,
             "played_shortcuts": self._played_shortcut_appids(),
+            "extended": dict(self.extended),
             "endless": dict(self.endless),
             "endless_tags": self._endless_tag_ids(),
             "finished": list(self.finished),
@@ -985,6 +992,32 @@ class Plugin:
             raise ValueError("no Steam tags")
         self.tags = {"fetched": time.time(), "names": names}
         self._write_json(self.tags_path, self.tags)
+
+    async def set_extended(self, appid: int, minutes) -> dict:
+        """"Still playing" on a game past its estimate: remember the minutes
+        played now (None forgets it)."""
+        key = str(int(appid))
+        if minutes is None:
+            self.extended.pop(key, None)
+        else:
+            self.extended[key] = int(minutes)
+        self._write_json(self.extended_path, self.extended)
+        return dict(self.extended)
+
+    def _recent_minutes(self, appid, now, days=28):
+        """Minutes one game was played over the last `days` days, from its
+        playtime samples (growth since its last sample before the window, or
+        since its first sample inside it). The frontend adds up the story
+        games for the finish-line projection, leaving endless ones out."""
+        start = now - days * 86400
+        good = [
+            s for s in self.history.get(str(appid), []) if isinstance(s, list) and len(s) == 2
+        ]
+        if not good:
+            return 0
+        before = [m for t, m in good if t <= start]
+        base = before[-1] if before else good[0][1]
+        return max(0, good[-1][1] - base)
 
     async def set_finished(self, appid: int, finished: bool) -> list:
         value = int(appid)
