@@ -232,7 +232,7 @@ end
 
 local function listRoms(dir)
 	local out = {}
-	local h = io.popen("find " .. shellQuote(dir) .. " -maxdepth 1 -type f 2>/dev/null")
+	local h = io.popen("find -H " .. shellQuote(dir) .. " -maxdepth 1 -type f 2>/dev/null")
 	if not h then
 		return out
 	end
@@ -327,7 +327,7 @@ local function inputSignature()
 	local sig = {}
 	for _, p in ipairs(parsePlatforms(os.getenv("BIGPICTURE_PLATFORMS"))) do
 		local d = shellQuote(ROM_ROOT .. "/" .. p.dir)
-		local h = io.popen("find " .. d .. " -type f -printf '%T@ %s %p\\n' 2>/dev/null | sort | cksum")
+		local h = io.popen("find -H " .. d .. " -type f -printf '%T@ %s %p\\n' 2>/dev/null | sort | cksum")
 		sig[#sig + 1] = h and h:read("*a") or ""
 		if h then
 			h:close()

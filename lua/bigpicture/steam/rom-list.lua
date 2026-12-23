@@ -60,10 +60,13 @@ function M.platformExtensions(spec)
 end
 
 -- One recursive find, NUL-separated so spaces and newlines in names survive.
+-- -H: a platform folder that is a symlink (ROMs/SNES -> /mnt/big/SNES) is
+-- followed; links inside the tree are not (no loops). The sync's own finds
+-- use -H the same way.
 -- extraExt: the platform's own extensions (set), on top of ROM_EXT.
 local function romFiles(platformDir, extraExt)
 	local out = {}
-	local h = io.popen("find " .. shellQuote(platformDir) .. " -type f -print0 2>/dev/null")
+	local h = io.popen("find -H " .. shellQuote(platformDir) .. " -type f -print0 2>/dev/null")
 	if not h then
 		return out
 	end
