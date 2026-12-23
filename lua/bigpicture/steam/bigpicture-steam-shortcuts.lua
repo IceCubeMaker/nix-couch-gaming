@@ -23,7 +23,8 @@
 -- Env: ROM_ROOT, BIGPICTURE_PLATFORMS ("key:dir:label,key2:dir2:label2"),
 -- BIGPICTURE_RETROARCH (absolute path), STEAMGRIDDB_API_KEY (may be empty),
 -- BIGPICTURE_HIDE_EXT (optional: "key:ext,ext key2:ext", file types of a
--- platform that get no tile),
+-- platform that get no tile), BIGPICTURE_HIDE_FILES (optional: one
+-- "key<TAB>file" per line, single ROM files that get no tile),
 -- BIGPICTURE_CURL (absolute path), BIGPICTURE_APPS (optional: one non-ROM
 -- shortcut per line, "title<TAB>exe<TAB>launch options<TAB>label<TAB>art dir",
 -- the art dir optional),
@@ -149,7 +150,18 @@ for key, exts in (os.getenv("BIGPICTURE_HIDE_EXT") or ""):gmatch("([^%s:]+):(%S+
 	end
 end
 
+-- Single files that get no tile (BIGPICTURE_HIDE_FILES: one
+-- "key<TAB>file base name" per line), e.g. a duplicate of a game that already
+-- has a better tile.
+local HIDE_FILE = {}
+for key, file in (os.getenv("BIGPICTURE_HIDE_FILES") or ""):gmatch("([^\t\n]+)\t([^\n]+)") do
+	HIDE_FILE[key .. "/" .. file] = true
+end
+
 local function hidden(platform, path)
+	if HIDE_FILE[platform.key .. "/" .. (path:match("([^/]+)$") or path)] then
+		return true
+	end
 	local h = HIDE_EXT[platform.key]
 	return h ~= nil and h[(path:match("%.([%w]+)$") or ""):lower()] == true
 end

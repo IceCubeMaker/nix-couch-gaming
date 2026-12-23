@@ -94,6 +94,15 @@ let
         )
       )
     }
+    export BIGPICTURE_HIDE_FILES=${
+      lib.escapeShellArg (
+        lib.concatStringsSep "\n" (
+          lib.concatLists (
+            lib.mapAttrsToList (key: files: map (f: "${key}\t${f}") files) cfg.hideFiles
+          )
+        )
+      )
+    }
     exec ${lua}/bin/lua ${luaDir}/bigpicture/steam/bigpicture-steam-shortcuts.lua "$@"
   '';
 
@@ -167,6 +176,15 @@ in
         n3ds = [ "cia" ];
       };
       description = "Per platform key, file types (without the dot) that get no Steam tile, e.g. games the emulator can't run.";
+    };
+
+    hideFiles = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      default = { };
+      example = {
+        switch = [ "Some Game - test build [0100000000000000][v0].nsp" ];
+      };
+      description = "Per platform key, ROM files (base name, as in the platform folder) that get no Steam tile, e.g. a duplicate or test build of a game that has a better tile. The file itself is left alone.";
     };
 
     # Non-ROM tiles (e.g. Heroic games), keyed by the title Steam shows.

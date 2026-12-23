@@ -164,6 +164,9 @@ let
     # Apply a game's own cheat file (cheats/<core>/<game>.cht) at load: that is
     # how the DS widescreen variants (ds-widescreen.nix) get their hack.
     apply_cheats_after_load = raStr true;
+    # No "Configuration override loaded." toast on every game start (the
+    # per-core overrides above load each time); other toasts stay.
+    notification_show_config_override_load = raStr false;
     # Open the file browser at the shared ROM root, so every system's folder is
     # one step away -- same intent as the GameCube/Wii paths gaming/emulation/dolphin.nix
     # folds into Dolphin's game list.
