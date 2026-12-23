@@ -146,37 +146,20 @@ in
     # lua/steam/steam-launch-guard.lua drops "start in Big Picture" and
     # restarts a client that is running with no window (every launch would
     # otherwise be forwarded to it and nothing would appear).
-    # mkForce: modules/core/gaming.nix defines a -bigpicture package for every setup
-    # (2026-11-02); this one stays on the desktop UI. Same extraPkgs as there.
-    programs.steam.package = lib.mkForce (
-      pkgs.steam.override {
-        # X11 on NVIDIA: without -system-composer Big Picture's web view fails on
-        # GLX (black screen, GLXBadPixmap) and turning GPU compositing off makes it
-        # crawl at 4K (steam-for-linux#11488).
-        extraArgs = if onMango then "-pipewire" else "-system-composer";
-        # Shared game library, per-profile Proton prefixes (modules/desktop/login/profiles.nix).
-        extraBwrapArgs = cfg.steamHooks.bwrapArgs;
-        extraPkgs =
-          p: with p; [
-            libgdiplus
-            keyutils
-            libkrb5
-            libpng
-            libpulseaudio
-            libvorbis
-            stdenv.cc.cc.lib
-            libxcursor
-            libxi
-            libxinerama
-            libxscrnsaver
-            libxtst
-            libvdpau
-          ];
-        extraPreBwrapCmds = cfg.steamHooks.preBwrapCmds + ''
-          ${pkgs.lua5_4}/bin/lua ${../../lua/steam/steam-launch-guard.lua} "$0" "$@" || true
-        '';
-      }
-    );
+    # Console mode's arguments for the one Steam package modules/core/gaming.nix
+    # builds (its extraPkgs and PRIME offload extraEnv stay as they are):
+    # this setup stays on the desktop UI instead of -bigpicture.
+    gaming.steamPackageArgs = {
+      # X11 on NVIDIA: without -system-composer Big Picture's web view fails on
+      # GLX (black screen, GLXBadPixmap) and turning GPU compositing off makes it
+      # crawl at 4K (steam-for-linux#11488).
+      extraArgs = if onMango then "-pipewire" else "-system-composer";
+      # Shared game library, per-profile Proton prefixes (modules/desktop/login/profiles.nix).
+      extraBwrapArgs = cfg.steamHooks.bwrapArgs;
+      extraPreBwrapCmds = cfg.steamHooks.preBwrapCmds + ''
+        ${pkgs.lua5_4}/bin/lua ${../../lua/steam/steam-launch-guard.lua} "$0" "$@" || true
+      '';
+    };
 
     # Steam's -pipewire screencast request goes to xdg-desktop-portal-wlr, whose
     # default chooser is slurp's monitor picker: at every login Steam asked, and

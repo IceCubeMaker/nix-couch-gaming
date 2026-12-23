@@ -103,6 +103,17 @@ in
       default = true;
     };
 
+    steamPackageArgs = mkOption {
+      type = types.attrs;
+      default = { };
+      internal = true;
+      description = ''
+        Extra arguments for the one `pkgs.steam.override` below, from other
+        modules (console mode sets extraArgs, extraBwrapArgs and
+        extraPreBwrapCmds), so extraPkgs and extraEnv are defined once.
+      '';
+    };
+
     itch = mkEnableOption "itch.io (indie game store and launcher)" // {
       default = false;
     };
@@ -172,31 +183,34 @@ in
     # way of starting Steam (launcher, steam:// links, .desktop) opens it.
     # -bigpicture is Steam's own flag; the gamepadui is what it shows.
     programs.steam.package = lib.mkIf cfg.steam (
-      pkgs.steam.override {
-        extraArgs = "-bigpicture";
-        # Steam's FHS sandbox needs these for the gamepad UI's video/web views
-        # and for controllers' haptics. libxtst + libvdpau: the Remote Play
-        # streaming_client (joining a friend) won't start without them.
-        extraPkgs =
-          p: with p; [
-            libgdiplus
-            keyutils
-            libkrb5
-            libpng
-            libpulseaudio
-            libvorbis
-            stdenv.cc.cc.lib
-            libxcursor
-            libxi
-            libxinerama
-            libxscrnsaver
-            libxtst
-            libvdpau
-          ];
-        # On a PRIME-offload laptop, games inherit the dGPU offload variables
-        # from Steam (modules/core/prime-offload-games.nix; {} elsewhere).
-        extraEnv = pkgs.primeOffloadEnv;
-      }
+      pkgs.steam.override (
+        {
+          extraArgs = "-bigpicture";
+          # Steam's FHS sandbox needs these for the gamepad UI's video/web views
+          # and for controllers' haptics. libxtst + libvdpau: the Remote Play
+          # streaming_client (joining a friend) won't start without them.
+          extraPkgs =
+            p: with p; [
+              libgdiplus
+              keyutils
+              libkrb5
+              libpng
+              libpulseaudio
+              libvorbis
+              stdenv.cc.cc.lib
+              libxcursor
+              libxi
+              libxinerama
+              libxscrnsaver
+              libxtst
+              libvdpau
+            ];
+          # On a PRIME-offload laptop, games inherit the dGPU offload variables
+          # from Steam (modules/core/prime-offload-games.nix; {} elsewhere).
+          extraEnv = pkgs.primeOffloadEnv;
+        }
+        // cfg.steamPackageArgs
+      )
     );
     # ntsync: Wine/Proton's in-kernel NT sync objects (SteamOS ships it;
     # Proton 10+ uses /dev/ntsync whenever it exists, else the older fsync).
