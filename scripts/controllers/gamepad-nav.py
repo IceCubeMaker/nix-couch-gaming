@@ -185,7 +185,11 @@ class Pad:
         self.trigger_btn = {e.BTN_TL2: e.BTN_RIGHT, e.BTN_TR2: e.BTN_LEFT}
 
         self.axes = {}
+        # Mouse buttons held down by a trigger (axis or button) and keyboard
+        # keys held down by a KEYMAP button: release_all/drop_pad let go of
+        # them, since a release that arrives while suppressed is dropped.
         self.trigger_down = set()
+        self.keys_down = set()
         self.dir = {d: {"on": False, "next": 0.0} for d in DIRKEYS}
         self.pointer = [0.0, 0.0]
 
@@ -268,9 +272,23 @@ def on_event(pad, ev, kb, mouse):
                     pad.guide_in_game = False
             return
         if ENABLE_NAV and ev.code in KEYMAP:
-            tap(kb, KEYMAP[ev.code], ev.value)
+            key = KEYMAP[ev.code]
+            if ev.value:
+                pad.keys_down.add(key)
+            elif key not in pad.keys_down:
+                return   # its press was released already (suppression)
+            else:
+                pad.keys_down.discard(key)
+            tap(kb, key, ev.value)
         elif ENABLE_MOUSE and ev.code in pad.trigger_btn:
-            tap(mouse, pad.trigger_btn[ev.code], ev.value)
+            code = pad.trigger_btn[ev.code]
+            if ev.value:
+                pad.trigger_down.add(code)
+            elif code not in pad.trigger_down:
+                return
+            else:
+                pad.trigger_down.discard(code)
+            tap(mouse, code, ev.value)
     elif ev.type == e.EV_ABS:
         pad.axes[ev.code] = ev.value
         if ENABLE_MOUSE and ev.code in pad.trigger_abs:
@@ -451,16 +469,24 @@ def check_chords(pad, kb, now):
             pad.chord_fired[i] = False
 
 
+def release_pad(pad, kb, mouse):
+    """Let go of everything this pad holds down on the virtual devices:
+    direction keys, KEYMAP keys and trigger mouse buttons."""
+    for name, key in DIRKEYS.items():
+        if pad.dir[name]["on"]:
+            key_up(kb, key)
+            pad.dir[name]["on"] = False
+    for code in list(pad.keys_down):
+        key_up(kb, code)
+    pad.keys_down.clear()
+    for code in list(pad.trigger_down):
+        key_up(mouse, code)
+    pad.trigger_down.clear()
+
+
 def release_all(pads, kb, mouse):
     for pad in pads:
-        for name, key in DIRKEYS.items():
-            if pad.dir[name]["on"]:
-                key_up(kb, key)
-                pad.dir[name]["on"] = False
-        for code in list(pad.trigger_down):
-            mouse.write(e.EV_KEY, code, 0)
-            mouse.syn()
-            pad.trigger_down.discard(code)
+        release_pad(pad, kb, mouse)
         pad.chord_held.clear()
         pad.chord_suppressed.clear()
         pad.guide_in_game = False
@@ -714,12 +740,10 @@ def drop_pad(known, path, kb, mouse):
     pad = known.pop(path, None)
     if pad is None:
         return
-    for name, key in DIRKEYS.items():
-        if pad.dir[name]["on"]:
-            key_up(kb, key)
-    for code in list(pad.trigger_down):
-        mouse.write(e.EV_KEY, code, 0)
-        mouse.syn()
+    try:
+        release_pad(pad, kb, mouse)
+    except OSError:
+        pass
     try:
         pad.dev.close()
     except Exception:
