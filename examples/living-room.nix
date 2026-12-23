@@ -1,5 +1,5 @@
 # gaming/examples/living-room.nix
-# A living-room console like franz's ChillPuter: openbox session that logs in
+# A living-room console: openbox session that logs in
 # and opens Steam Big Picture, every emulator as Steam tiles, controller
 # navigation, Remote Play "play together". Copy it into your own config and
 # change the marked values.

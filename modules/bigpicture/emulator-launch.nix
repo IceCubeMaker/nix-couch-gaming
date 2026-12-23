@@ -197,7 +197,7 @@ let
     Mesen = pkg: ''exec ${pkg}/bin/Mesen "$ROM"'';
     snes9x = pkg: ''exec ${pkg}/bin/snes9x -fullscreen "$ROM"'';
     "snes9x-gtk" = pkg: ''exec ${pkg}/bin/snes9x -fullscreen "$ROM"'';
-    # Fullscreen Gopher64 on X11 (NVIDIA, ChillPuter) shows only black:
+    # Fullscreen Gopher64 on X11 (NVIDIA, openbox) shows only black:
     # vkQueuePresentKHR fails for a fullscreen window -- its own fullscreen
     # and the window manager's alike -- while a plain window renders, at 4K
     # too. So on X11 it starts windowed and gopher64-fill spreads the window

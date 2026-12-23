@@ -8,7 +8,7 @@
 # Proton switch get fixed on the next run. Skipped while any game is running:
 # wineserver rewrites user.reg on exit and would drop the change.
 # Turned off (with Heroic still on), the same service disables it in each
-# prefix instead: on X11 (ChillPuter's openbox) it hung Rocket League on its
+# prefix instead: on X11 (openbox, NVIDIA) it hung Rocket League on its
 # splash screen.
 # Options: gaming.heroicEosOverlay  — gaming.
 {

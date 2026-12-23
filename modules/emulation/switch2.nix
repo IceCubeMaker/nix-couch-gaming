@@ -1,5 +1,5 @@
 # modules/emulation/switch2.nix
-# Declarative Switch 2 emulators and Steam-ready launchers for the two games chillputer plays: OoT through Fritchii, Pokopia through upstream Eglantine (PokeDinner kept for reference).
+# Declarative Switch 2 emulators and Steam-ready launchers for two games: OoT through Fritchii, Pokopia through upstream Eglantine (PokeDinner kept for reference).
 {
   config,
   lib,
@@ -34,7 +34,7 @@ let
       # Qt 6.5+'s xcb plugin needs libxcb-cursor; PokeDinner's AppImage doesn't
       # bundle it and aborted before drawing a window.
       extraPkgs = p: [ p.libxcb-cursor ];
-      # chillputer is X11 (openbox); force Qt's X11 backend and the matching NVIDIA ICD.
+      # For X11 sessions (e.g. openbox): force Qt's X11 backend and the matching NVIDIA ICD.
       profile = ''
         export QT_QPA_PLATFORM=xcb
         ${nvidiaIcd}

@@ -1,5 +1,5 @@
 # modules/console/console.nix
-# Console mode (ChillPuter): Steam opens in Big Picture at login on the desktop
+# Console mode: Steam opens in Big Picture at login on the desktop
 # session, Remote Play can capture the desktop, the power button sleeps, and the
 # pad's Home button wakes the PC.
 # Options: gaming.console.*  — gaming.
@@ -101,14 +101,14 @@ in
         Display pages to Settings. Steam's SteamOS first-boot setup is marked
         done before every start. Its power menu gains a "Switch to Desktop"
         entry that does nothing here (no steamos-manager).
-        Off: on ChillPuter (Broadcom BCM20702 USB dongle) Steam's Bluetooth
+        Off: on one test machine (Broadcom BCM20702 USB dongle) Steam's Bluetooth
         handling hung the adapter and soft-locked every CPU for 5 minutes
         when a headset disconnected (2026-12-09, hci0 tx timeout).
       '';
     };
 
     steamHooks = {
-      # For other modules sharing Steam, e.g. franz's per-person profiles.
+      # For other modules sharing Steam, e.g. per-person profiles.
       bwrapArgs = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -128,8 +128,9 @@ in
 
     screencastOutput = mkOption {
       type = types.str;
-      default = "HDMI-A-2";
-      description = "DRM connector Steam's -pipewire screencast captures (ChillPuter's TV).";
+      default = "";
+      example = "HDMI-A-2";
+      description = "DRM connector Steam's -pipewire screencast captures (on mango), e.g. the TV's; empty leaves the choice to xdg-desktop-portal-wlr.";
     };
   };
 
@@ -170,6 +171,8 @@ in
       text = ''
         [screencast]
         chooser_type=none
+      ''
+      + lib.optionalString (cfg.screencastOutput != "") ''
         output_name=${cfg.screencastOutput}
       '';
     };

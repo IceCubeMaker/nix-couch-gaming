@@ -1,5 +1,5 @@
 # modules/console/default.nix
-# Console mode (ChillPuter): Big Picture at login and the Steam/controller helpers it needs.
+# Console mode: Big Picture at login and the Steam/controller helpers it needs.
 { ... }:
 
 {

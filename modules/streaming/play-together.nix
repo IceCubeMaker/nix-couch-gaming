@@ -4,7 +4,7 @@
 # shortcuts, so there are two ways in:
 #
 # 1. Donor game (donorAppId, the main path). One real Steam game with Remote
-#    Play Together, Steam's free RetroArch (1118310) on ChillPuter, stands in
+#    Play Together, e.g. Steam's free RetroArch (1118310), stands in
 #    for every ROM tile:
 #      - A tile starts bigpicture-retroarch as usual. Its first step (the
 #        playTogetherRedirect hook) sees Steam started it, but not as the

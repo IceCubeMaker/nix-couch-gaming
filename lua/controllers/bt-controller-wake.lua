@@ -1,7 +1,7 @@
 -- bt-controller-wake.lua — lets a Bluetooth gamepad wake the PC from sleep,
 -- like a Steam Deck. Run by bt-controller-wake.service (modules/console/controller-wake.nix).
 --
--- WHY. Checked 2026-11-03 on ChillPuter: the 8BitDo 2.4G dongles can't wake
+-- WHY. Checked 2026-11-03 on the author's console: the 8BitDo 2.4G dongles can't wake
 -- anything (their USB descriptor lacks the remote-wakeup bit, bmAttributes
 -- 0x80). The Bluetooth adapter can (0xa0), but two switches were off:
 --   1. the kernel's power/wakeup for the adapter's USB device (and the hub
