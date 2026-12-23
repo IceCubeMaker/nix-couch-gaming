@@ -239,9 +239,13 @@ end
 
 -- lastPlay: the LastPlayTime Steam recorded on the previous entry with this
 -- appid, so a rebuild keeps "last played" (Time Left and Steam's recent-games
--- order read it); 0 for a new tile.
-local function buildEntry(exe, launchOptions, title, label, icon, lastPlay)
-	local appid = vdf.appid(exe, title)
+-- order read it); 0 for a new tile. idName (default: title) is the name the
+-- appid is hashed from: a ROM tile keeps hashing its legacy name after its
+-- shown name was cleaned up, so the rename keeps its art, playtime and
+-- collections (Steam uses the appid stored here, not one derived from
+-- AppName).
+local function buildEntry(exe, launchOptions, title, label, icon, lastPlay, idName)
+	local appid = vdf.appid(exe, idName or title)
 	return {
 		appid = appid,
 		title = title,
@@ -357,32 +361,41 @@ local function syncProfile(userdataDir)
 	end
 
 	local platforms = parsePlatforms(os.getenv("BIGPICTURE_PLATFORMS"))
-	local built, titles = {}, {}
+	local built = {}
 	local apps = parseApps(os.getenv("BIGPICTURE_APPS"))
-	for _, app in ipairs(apps) do
-		titles[app.title] = true
-	end -- a ROM never takes an app's name
 	-- Steam needs distinct names (the shortcut id is a hash of exe + name):
 	-- a clash gets the platform, then the raw name ("Tetris (Game Boy)").
-	local function uniqueTitle(raw, platform, fromFile)
-		local clean = fromFile and titleFromFilename(raw .. ".x")
-			or raw:gsub("%b()", ""):gsub("%b[]", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-		if clean == "" then
-			clean = raw
-		end
-		for _, t in ipairs({ clean, clean .. " (" .. platform.label .. ")", raw .. " (" .. platform.label .. ")" }) do
-			if not titles[t] then
-				titles[t] = true
-				return t
+	-- Two namers run side by side over the same ROMs: one for the shown
+	-- name, one reproducing the legacy names the appids are hashed from.
+	local function namer(display)
+		local titles = {}
+		for _, app in ipairs(apps) do
+			titles[app.title] = true
+		end -- a ROM never takes an app's name
+		return function(raw, platform, fromFile)
+			local clean = fromFile and titleFromFilename(raw .. ".x")
+				or raw:gsub("%b()", ""):gsub("%b[]", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+			if clean == "" then
+				clean = raw
 			end
+			if display then
+				clean, raw = roms.articleFirst(clean), roms.articleFirst(raw)
+			end
+			for _, t in ipairs({ clean, clean .. " (" .. platform.label .. ")", raw .. " (" .. platform.label .. ")" }) do
+				if not titles[t] then
+					titles[t] = true
+					return t
+				end
+			end
+			local n = 2
+			while titles[clean .. " " .. n] do
+				n = n + 1
+			end
+			titles[clean .. " " .. n] = true
+			return clean .. " " .. n
 		end
-		local n = 2
-		while titles[clean .. " " .. n] do
-			n = n + 1
-		end
-		titles[clean .. " " .. n] = true
-		return clean .. " " .. n
 	end
+	local uniqueTitle, legacyTitle = namer(true), namer(false)
 	for _, platform in ipairs(platforms) do
 		local dir = ROM_ROOT .. "/" .. platform.dir
 		local listed = {}
@@ -394,14 +407,20 @@ local function syncProfile(userdataDir)
 					platform = platform,
 					assets = g.assets,
 					title = uniqueTitle(g.title, platform),
+					key = legacyTitle(g.key, platform),
 				}
 			end
 		end
 		for _, path in ipairs(listRoms(dir)) do
 			if not listed[path] and not hidden(platform, path) then
 				local raw = (path:match("([^/]+)$") or path):gsub("%.[%w]+$", "")
-				built[#built + 1] =
-					{ path = path, platform = platform, assets = {}, title = uniqueTitle(raw, platform, true) }
+				built[#built + 1] = {
+					path = path,
+					platform = platform,
+					assets = {},
+					title = uniqueTitle(raw, platform, true),
+					key = legacyTitle(raw, platform, true),
+				}
 			end
 		end
 	end
@@ -422,12 +441,14 @@ local function syncProfile(userdataDir)
 		else
 			exe, args, label = RETROARCH, rom.platform.key .. " " .. quoteArg(rom.path), rom.platform.label
 		end
-		local e = buildEntry(exe, args, rom.title, label, nil, lastPlayed[vdf.appid(exe, rom.title)])
+		local e = buildEntry(exe, args, rom.title, label, nil, lastPlayed[vdf.appid(exe, rom.key)], rom.key)
 		final[#final + 1] = { "", e.entry } -- index placeholder, fixed up below
 		rom.gridId = vdf.gridId(e.appid)
 		rom.name = e.title
 		roms.linkArt(rom.assets, rom.gridId, gridDir, links, shellQuote)
-		libraryArt(library, rom.platform.key, rom.name, rom.gridId, gridDir, picked)
+		-- library rows may still name the tile by its legacy title
+		local libTitle = library[rom.platform.key .. "\t" .. rom.name:lower()] and rom.name or rom.key
+		libraryArt(library, rom.platform.key, libTitle, rom.gridId, gridDir, picked)
 	end
 	for _, app in ipairs(apps) do
 		-- the icon is the copy in the grid folder, not the store path

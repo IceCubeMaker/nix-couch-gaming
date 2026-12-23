@@ -106,9 +106,10 @@ local function sidecarArt(platformDir, path, stem)
 	return assets
 end
 
--- "01 - Chrono_Trigger" -> "Chrono Trigger"; keep the raw name if nothing
--- readable is left (e.g. "(Disc 1)" alone).
-local function titleFromStem(stem)
+-- How titles looked before the 2026-12 cleanup below. The tile's Steam appid
+-- (and with it its art, playtime and collections) is a hash of exe + this
+-- name, so it keeps being computed from it; only the shown name changes.
+local function legacyTitleFromStem(stem)
 	local t = stem:gsub("^%d+%s*[-%.]%s*", ""):gsub("_", " ")
 	t = t:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	if t ~= "" then
@@ -117,15 +118,73 @@ local function titleFromStem(stem)
 	return stem:gsub("_", " ")
 end
 
--- { { path, title, assets }, ... } for the platform folder, or nil when the
--- folder is missing or has no ROMs.
+-- A leading track/release number: "01 - Chrono_Trigger", "0003 - Yoshi
+-- Touch & Go", "01. X", zero-padded "01-X". Numbers that belong to the title
+-- stay: "4-in-1 Fun Pak", "10-Pin Bowling", "3-D Ultra Pinball", "1942",
+-- "007 - The World Is Not Enough".
+local function stripTrackNumber(stem)
+	local num, rest = stem:match("^(%d+)%s+%-%s+(.+)$")
+	if not num then
+		num, rest = stem:match("^(%d+)%.%s*(%a.*)$")
+	end
+	if not num then
+		num, rest = stem:match("^(0%d+)[-_]%s*(%a.*)$")
+	end
+	if not num or num == "007" or rest:match("^%l") or rest:match("^in%-") then
+		return stem
+	end
+	return rest
+end
+
+-- No-Intro sorts by moving a leading article to the end of the name (or of
+-- one " - " part): "Legend of Zelda, The - Link's Awakening" ->
+-- "The Legend of Zelda - Link's Awakening", "Addams Family, The (USA)" ->
+-- "The Addams Family (USA)".
+local ARTICLES = { "The", "An", "A" }
+function M.articleFirst(title)
+	local parts = {}
+	for part in (title .. " - "):gmatch("(.-) %- ") do
+		for _, a in ipairs(ARTICLES) do
+			local head, tail = part:match("^(.-), " .. a .. "( %(.*)$")
+			if not head then
+				head, tail = part:match("^(.-), " .. a .. "$"), ""
+			end
+			if head and head ~= "" then
+				part = a .. " " .. head .. tail
+				break
+			end
+		end
+		parts[#parts + 1] = part
+	end
+	return table.concat(parts, " - ")
+end
+
+-- "01 - Chrono_Trigger" -> "Chrono Trigger"; keep the raw name if nothing
+-- readable is left (e.g. "(Disc 1)" alone).
+local function titleFromStem(stem)
+	local t = stripTrackNumber(stem):gsub("_", " ")
+	t = t:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+	if t == "" then
+		t = stem:gsub("_", " ")
+	end
+	return M.articleFirst(t)
+end
+
+-- { { path, title, key, assets }, ... } for the platform folder, or nil when
+-- the folder is missing or has no ROMs. `title` is the name to show, `key`
+-- the legacy name the tile's appid is hashed from (see legacyTitleFromStem).
 function M.games(platformDir)
 	platformDir = platformDir:gsub("/+$", "")
 	local out = {}
 	for _, path in ipairs(romFiles(platformDir)) do
 		local name = path:match("([^/]+)$") or path
 		local stem = name:gsub("%.[%w]+$", "")
-		out[#out + 1] = { path = path, title = titleFromStem(stem), assets = sidecarArt(platformDir, path, stem) }
+		out[#out + 1] = {
+			path = path,
+			title = titleFromStem(stem),
+			key = legacyTitleFromStem(stem),
+			assets = sidecarArt(platformDir, path, stem),
+		}
 	end
 	if #out == 0 then
 		return nil
