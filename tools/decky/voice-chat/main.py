@@ -1,7 +1,8 @@
 """Voice Chat backend: runs `couch-voice` (nix-couch-gaming) for the panel.
 
 Rooms and calls come from `couch-voice status`; join, leave, mute, unmute,
-show and hide are the same commands, run against the background Element;
+show and hide are the same commands, run against the background Element
+(`shown` reads whether its window is on screen);
 login passes the password to `couch-voice login` on stdin.
 """
 import asyncio
@@ -56,6 +57,15 @@ class Plugin:
         except Exception as e:
             decky.logger.exception("status")
             return {"error": f"Voice chat status failed: {e}"}
+
+    async def shown(self):
+        """True/False: the Element window is on screen; None when unknown."""
+        try:
+            code, out, _ = await run("shown", timeout=10)
+            return json.loads(out) if code == 0 else None
+        except Exception:
+            decky.logger.exception("shown")
+            return None
 
     async def command(self, *args):
         try:

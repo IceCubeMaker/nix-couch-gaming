@@ -186,6 +186,24 @@ function M.articleFirst(title)
 	return table.concat(parts, " - ")
 end
 
+-- No-Intro writes a subtitle after " - ", official titles after ": ":
+-- "The Legend of Zelda - Link's Awakening" -> "The Legend of Zelda: Link's
+-- Awakening". Only the first " - " changes ("Pokemon - Red Version - X" ->
+-- "Pokemon: Red Version - X"), and none when the part before it already has
+-- a ":" or is empty.
+function M.subtitleColon(title)
+	local head, tail = title:match("^(.-) %- (.*)$")
+	if not head or head == "" or head:find(":", 1, true) then
+		return title
+	end
+	return head .. ": " .. tail
+end
+
+-- The shown name of a cleaned-up title: articles first, then the colon.
+function M.displayTitle(title)
+	return M.subtitleColon(M.articleFirst(title))
+end
+
 -- "01 - Chrono_Trigger" -> "Chrono Trigger"; keep the raw name if nothing
 -- readable is left (e.g. "(Disc 1)" alone).
 local function titleFromStem(stem)
@@ -194,7 +212,7 @@ local function titleFromStem(stem)
 	if t == "" then
 		t = stem:gsub("_", " ")
 	end
-	return M.articleFirst(t)
+	return M.displayTitle(t)
 end
 
 -- { { path, title, key, assets }, ... } for the platform folder, or nil when

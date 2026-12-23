@@ -416,7 +416,7 @@ local function syncProfile(userdataDir)
 				clean = raw
 			end
 			if display then
-				clean, raw = roms.articleFirst(clean), roms.articleFirst(raw)
+				clean, raw = roms.displayTitle(clean), roms.displayTitle(raw)
 			end
 			for _, t in ipairs({ clean, clean .. " (" .. platform.label .. ")", raw .. " (" .. platform.label .. ")" }) do
 				if not titles[t] then

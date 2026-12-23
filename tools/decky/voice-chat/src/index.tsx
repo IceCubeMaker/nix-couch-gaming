@@ -29,6 +29,7 @@ interface Status {
 
 const getStatus = callable<[], Status>("status");
 const command = callable<string[], string>("command");
+const getShown = callable<[], boolean | null>("shown");
 const login = callable<[user: string, password: string], string>("login");
 
 // Log in once: a new session ("Couch voice chat") of the account.
@@ -82,6 +83,8 @@ function Login({ done }: { done: () => void }) {
 
 function Content() {
   const [status, setStatus] = useState<Status | null>(null);
+  // Whether the Element window is on screen (null: not known).
+  const [shown, setShown] = useState<boolean | null>(null);
   // One status call at a time: the next poll starts 3 s after the last
   // answer, so a slow Element never piles up calls.
   const inFlight = useRef(false);
@@ -89,7 +92,9 @@ function Content() {
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      setStatus(await getStatus());
+      const [st, sh] = await Promise.all([getStatus(), getShown().catch(() => null)]);
+      setStatus(st);
+      setShown(sh);
     } catch (e) {
       setStatus({ error: `Voice chat status failed: ${e}` });
     } finally {
@@ -124,14 +129,21 @@ function Content() {
   const windowButtons = (
     <PanelSection title="Element">
       <PanelSectionRow>
-        <ButtonItem layout="below" onClick={() => run("show")}>
-          Show Element
-        </ButtonItem>
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <ButtonItem layout="below" onClick={() => run("hide")}>
-          Hide Element
-        </ButtonItem>
+        {shown === null ? (
+          // State not readable: one button that shows the window.
+          <ButtonItem layout="below" onClick={() => run("show")}>
+            Show Element
+          </ButtonItem>
+        ) : (
+          <ToggleField
+            label="Show Element window"
+            checked={shown}
+            onChange={(on) => {
+              setShown(on);
+              run(on ? "show" : "hide");
+            }}
+          />
+        )}
       </PanelSectionRow>
     </PanelSection>
   );
@@ -154,6 +166,10 @@ function Content() {
   if (!status.ready) return <PanelSection title="Connecting to Matrix…" />;
 
   const call = status.call;
+  // Rooms with a call going on (join it) apart from quiet ones (start one).
+  const others = (status.rooms ?? []).filter((r) => r.id !== call?.room);
+  const active = others.filter((r) => r.people.length);
+  const quiet = others.filter((r) => !r.people.length);
   return (
     <>
       {call && (
@@ -172,21 +188,32 @@ function Content() {
           </PanelSectionRow>
         </PanelSection>
       )}
-      <PanelSection title="Rooms">
-        {(status.rooms ?? [])
-          .filter((r) => r.id !== call?.room)
-          .map((r) => (
+      {active.length > 0 && (
+        <PanelSection title="Join a call">
+          {active.map((r) => (
             <PanelSectionRow key={r.id}>
               <ButtonItem
                 layout="below"
-                description={r.people.length ? `In call: ${r.people.join(", ")}` : undefined}
+                description={`In call: ${r.people.join(", ")}`}
                 onClick={() => run("join", r.id)}
               >
-                {r.people.length ? `Join ${r.name}` : `Start call in ${r.name}`}
+                {r.name}
               </ButtonItem>
             </PanelSectionRow>
           ))}
-      </PanelSection>
+        </PanelSection>
+      )}
+      {quiet.length > 0 && (
+        <PanelSection title="Start a call">
+          {quiet.map((r) => (
+            <PanelSectionRow key={r.id}>
+              <ButtonItem layout="below" onClick={() => run("join", r.id)}>
+                {r.name}
+              </ButtonItem>
+            </PanelSectionRow>
+          ))}
+        </PanelSection>
+      )}
       {windowButtons}
     </>
   );
