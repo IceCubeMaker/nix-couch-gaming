@@ -32,6 +32,13 @@ in
       description = "Log installed emulators into RetroAchievements with the account in secrets. Emulators that store only a login token get one derived from the password at rebuild time; leave the secrets empty to turn this off.";
     };
 
+    passwordFile = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "/run/secrets/retroachievements-password";
+      description = "Path to a file holding the RetroAchievements password (first line), read at activation time. Use it instead of gaming.secrets.retroachievementsPassword, which ends up in the world-readable Nix store. The file must be readable by the activating user; takes precedence over the plain option.";
+    };
+
     clients = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -43,7 +50,12 @@ in
   config = lib.mkIf (cfg.enable && secrets.retroachievementsUsername != "") {
     gaming.home.activation.emulationRetroachievements = lib.mkIf (cfg.clients != [ ]) ''
       export RA_USERNAME=${lib.escapeShellArg secrets.retroachievementsUsername}
-      export RA_PASSWORD=${lib.escapeShellArg secrets.retroachievementsPassword}
+      ${
+        if cfg.passwordFile != null then
+          "export RA_PASSWORD_FILE=${lib.escapeShellArg cfg.passwordFile}"
+        else
+          "export RA_PASSWORD=${lib.escapeShellArg secrets.retroachievementsPassword}"
+      }
       export RA_CLIENTS=${lib.escapeShellArg (lib.concatStringsSep " " cfg.clients)}
       export RA_CURL=${pkgs.curl}/bin/curl
       export RA_OPENSSL=${pkgs.openssl}/bin/openssl

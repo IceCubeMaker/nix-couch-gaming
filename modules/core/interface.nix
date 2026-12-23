@@ -74,7 +74,7 @@ in
       retroachievementsPassword = mkOption {
         type = types.str;
         default = "";
-        description = "RetroAchievements.org password, used once per rebuild to fetch login tokens. Ends up in the Nix store.";
+        description = "RetroAchievements.org password, used once per rebuild to fetch login tokens. Ends up in the world-readable Nix store; set gaming.emulation.retroachievements.passwordFile instead to keep it out.";
       };
     };
   };

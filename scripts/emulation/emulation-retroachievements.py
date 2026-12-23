@@ -18,6 +18,8 @@ is left alone rather than blanked.
 Environment:
   RA_USERNAME  RetroAchievements username; empty disables the whole script.
   RA_PASSWORD  RetroAchievements password, used only to fetch the token.
+  RA_PASSWORD_FILE  file holding the password (read at run time, first line);
+               used instead of RA_PASSWORD when set.
   RA_CLIENTS   space-separated client ids to configure.
   RA_CURL      curl binary, used for the login request.
   RA_OPENSSL   openssl binary, needed only for DuckStation's encrypted token.
@@ -30,6 +32,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 
 LOGIN_URL = "https://retroachievements.org/dorequest.php"
 TIMEOUT = 8
@@ -147,14 +150,16 @@ def quoted(value):
 
 def fetch_token(username, password):
     curl = os.environ.get("RA_CURL") or "curl"
+    # POST with the form body on stdin: the password never appears in a URL
+    # (server logs) or on curl's command line (visible in ps).
+    body = urllib.parse.urlencode({"r": "login2", "u": username, "p": password})
     try:
         result = subprocess.run(
             [
-                curl, "-sG", "--max-time", str(TIMEOUT), LOGIN_URL,
-                "--data-urlencode", "r=login2",
-                "--data-urlencode", f"u={username}",
-                "--data-urlencode", f"p={password}",
+                curl, "-s", "--max-time", str(TIMEOUT), "--proto", "=https",
+                "--data-binary", "@-", LOGIN_URL,
             ],
+            input=body.encode("utf-8"),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=False,
@@ -303,6 +308,14 @@ CLIENTS = {
 def main():
     username = os.environ.get("RA_USERNAME", "")
     password = os.environ.get("RA_PASSWORD", "")
+    password_file = os.environ.get("RA_PASSWORD_FILE", "")
+    if password_file:
+        try:
+            with open(password_file, encoding="utf-8") as handle:
+                password = handle.readline().rstrip("\r\n")
+        except OSError as error:
+            sys.stderr.write(f"retroachievements: cannot read password file ({error}); keeping stored tokens\n")
+            password = ""
     clients = os.environ.get("RA_CLIENTS", "").split()
     if not username:
         return 0
