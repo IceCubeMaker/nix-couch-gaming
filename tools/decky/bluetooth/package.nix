@@ -40,8 +40,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p "$out/Bluetooth"
-    cp -r dist plugin.json package.json main.py "$out/Bluetooth/"
+    mkdir -p "$out/Couch Bluetooth"
+    cp -r dist plugin.json package.json main.py "$out/Couch Bluetooth/"
     runHook postInstall
   '';
 })

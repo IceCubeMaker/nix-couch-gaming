@@ -9,6 +9,9 @@
   # Steam appids whose buttons map by position on Nintendo controllers
   # (gaming.decky.positionalButtonApps)
   positionalApps ? [ ],
+  # Steam appid ROM tiles start through for Remote Play Together
+  # (gaming.playTogether.donorAppId), or null
+  playTogetherDonor ? null,
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -40,7 +43,10 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preInstall
     mkdir -p "$out/Couch Settings"
     cp -r dist plugin.json package.json main.py "$out/Couch Settings/"
-    echo ${lib.escapeShellArg (builtins.toJSON { positional_apps = positionalApps; })} > "$out/Couch Settings/config.json"
+    echo ${lib.escapeShellArg (builtins.toJSON {
+      positional_apps = positionalApps;
+      play_together_donor = playTogetherDonor;
+    })} > "$out/Couch Settings/config.json"
     runHook postInstall
   '';
 })

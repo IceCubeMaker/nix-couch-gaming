@@ -38,6 +38,8 @@ let
     text = ''
       export COUCH_VOICE_PORT=${port}
       export COUCH_VOICE_ELEMENT=${cfg.package}/bin/element-desktop
+      export COUCH_VOICE_HIDE_ROOMS=${lib.escapeShellArg (builtins.toJSON cfg.hiddenRooms)}
+      export COUCH_VOICE_ONLY_ROOMS=${lib.escapeShellArg (builtins.toJSON cfg.rooms)}
       exec python3 -I ${../../scripts/voice/couch-voice.py} "$@"
     '';
   };
@@ -53,6 +55,29 @@ in
       description = ''
         The Element Desktop to run. Calls work best when its built-in Element
         Call is as new as the one the other people in the call use.
+      '';
+    };
+
+    hiddenRooms = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [
+        "Server alerts"
+        "!abcdefghijklmnop:example.org"
+      ];
+      description = ''
+        Rooms the Voice Chat panel leaves out, by name or room id: rooms
+        nobody calls in, such as bot or alert rooms.
+      '';
+    };
+
+    rooms = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "Game night" ];
+      description = ''
+        If set, the only rooms the Voice Chat panel lists, by name or room
+        id. Empty: every joined room (minus hiddenRooms).
       '';
     };
 

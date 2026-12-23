@@ -5,9 +5,10 @@
 # SteamGridDB API key the first time). With emulator menu settings it also
 # gets Couch Settings (tools/decky/couch-settings), with gaming.voiceChat the
 # Voice Chat panel (tools/decky/voice-chat), and always a Bluetooth panel
-# (tools/decky/bluetooth) and Time Left (tools/decky/time-left: the home
-# page's Recent Games row lists started games by estimated time left to
-# finish). More plugins install from
+# (tools/decky/bluetooth, named "Couch Bluetooth" so Decky never offers the
+# store's own "Bluetooth" plugin as its update) and Time Left
+# (tools/decky/time-left: the home page's Recent Games row lists started
+# games by estimated time left to finish). More plugins install from
 # Decky's own store in the same menu.
 #
 # Decky talks to Steam's UI through Chromium's remote debugging port
@@ -32,10 +33,15 @@ let
   home = config.users.users.${user}.home;
   group = config.users.users.${user}.group;
   stateDir = "${home}/homebrew"; # where Decky lives on SteamOS too
+  # The stand-in game ROM tiles run as (streaming/play-together.nix); Couch
+  # Settings brings Big Picture back to the tile's page when it ends.
+  donor =
+    if (config.gaming.playTogether.enable or false) then config.gaming.playTogether.donorAppId else null;
 
   decky = pkgs.callPackage ../../packages/decky-loader/package.nix { };
   couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix {
     positionalApps = cfg.positionalButtonApps;
+    playTogetherDonor = donor;
   };
   voiceChat = pkgs.callPackage ../../tools/decky/voice-chat/package.nix { };
   bluetooth = pkgs.callPackage ../../tools/decky/bluetooth/package.nix { };
@@ -105,13 +111,15 @@ in
     builtPlugins = mkOption {
       type = types.listOf types.package;
       default =
-        lib.optional (config.gaming.emulation.menus != { } || cfg.positionalButtonApps != [ ]) couchSettings
+        lib.optional (
+          config.gaming.emulation.menus != { } || cfg.positionalButtonApps != [ ] || donor != null
+        ) couchSettings
         ++ lib.optional config.gaming.voiceChat.enable voiceChat
         ++ [
           bluetooth
           timeLeft
         ];
-      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings or positionalButtonApps is set), Voice Chat (with gaming.voiceChat), Bluetooth, and Time Left";
+      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings, positionalButtonApps is set or Play Together has a donor game), Voice Chat (with gaming.voiceChat), Bluetooth, and Time Left";
       description = ''
         Plugins built by Nix: packages whose top-level folders are Decky
         plugin folders. Copied in fresh at every start, so they always match
@@ -149,6 +157,24 @@ in
             unzip -q "$zip" -d ${stateDir}/plugins
           fi
         done
+        settings=${stateDir}/settings/loader.json
+        mkdir -p "$(dirname "$settings")"
+        [ -s "$settings" ] || echo '{}' > "$settings"
+        # Drop plugins this flake built earlier but no longer builds (renamed
+        # or switched off), recognised by the repository in their package.json,
+        # together with their entry in Decky's menu order.
+        built=$(for pkg in ${lib.escapeShellArgs cfg.builtPlugins}; do
+          for dir in "$pkg"/*/; do basename "$dir"; done
+        done)
+        for dir in ${stateDir}/plugins/*/; do
+          printf '%s\n' "$built" | grep -Fxq "$(basename "$dir")" && continue
+          jq -r '.repository.url // ""' "$dir/package.json" 2>/dev/null \
+            | grep -q 'IceCubeMaker/nix-couch-gaming' || continue
+          old=$(jq -r '.name // ""' "$dir/plugin.json" 2>/dev/null || true)
+          rm -rf "$dir"
+          jq --arg n "$old" '.pluginOrder = ((.pluginOrder // []) | map(select(. != $n)))' \
+            "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
+        done
         for pkg in ${lib.escapeShellArgs cfg.builtPlugins}; do
           for dir in "$pkg"/*/; do
             name=$(basename "$dir")
@@ -156,9 +182,6 @@ in
             cp -r --no-preserve=mode "$dir" "${stateDir}/plugins/$name"
             # Decky's menu lists only the plugins in its saved order, and only
             # its own store adds to it; put a built plugin at the end.
-            settings=${stateDir}/settings/loader.json
-            mkdir -p "$(dirname "$settings")"
-            [ -s "$settings" ] || echo '{}' > "$settings"
             jq --arg n "$(jq -r .name "$dir/plugin.json")" \
               '.pluginOrder = ((.pluginOrder // []) | if any(.[]; . == $n) then . else . + [$n] end)' \
               "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"

@@ -39,27 +39,37 @@ CALL_FRAME = """
 };
 """
 
+# Rooms the panel leaves out (COUCH_VOICE_HIDE_ROOMS) or the only rooms it
+# lists (COUCH_VOICE_ONLY_ROOMS, empty: all): JSON lists of room names or ids.
+HIDE_ROOMS = json.dumps([str(r) for r in json.loads(os.environ.get("COUCH_VOICE_HIDE_ROOMS") or "[]")])
+ONLY_ROOMS = json.dumps([str(r) for r in json.loads(os.environ.get("COUCH_VOICE_ONLY_ROOMS") or "[]")])
+
 STATUS = """
-(() => {""" + CALL_FRAME + """
+((hide, only) => {""" + CALL_FRAME + """
   const c = window.mxMatrixClientPeg && window.mxMatrixClientPeg.get();
   if (!c) return { loggedIn: false };
   if (!c.isInitialSyncComplete()) return { loggedIn: true, ready: false };
   const me = c.getUserId(), device = c.getDeviceId();
+  const listed = (r) => !hide.includes(r.name) && !hide.includes(r.roomId)
+    && (only.length === 0 || only.includes(r.name) || only.includes(r.roomId));
   let call = null;
   const rooms = c.getVisibleRooms()
     .filter((r) => r.getMyMembership() === "join")
     .map((r) => {
       const ms = c.matrixRTC.getRoomSession(r).memberships;
+      // Our own call counts in any room, listed or not.
       if (ms.some((m) => m.sender === me && m.deviceId === device)) call = { room: r.roomId, name: r.name };
+      if (!listed(r)) return null;
       const people = [...new Set(ms.map((m) => m.sender))].map((u) => (r.getMember(u) || {}).name || u);
       return { id: r.roomId, name: r.name, people, last: r.getLastActiveTimestamp() };
     })
+    .filter((r) => r)
     .sort((a, b) => (b.people.length > 0) - (a.people.length > 0) || b.last - a.last)
     .slice(0, 20);
   const mic = callDoc() && callDoc().querySelector('[data-testid="incall_mute"]');
   if (call) call.muted = mic ? mic.getAttribute("aria-checked") !== "true" : null;
   return { loggedIn: true, ready: true, user: me, rooms, call };
-})()
+})(""" + HIDE_ROOMS + ", " + ONLY_ROOMS + """)
 """
 
 JOIN = """

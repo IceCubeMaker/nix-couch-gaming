@@ -727,7 +727,9 @@ Every option this setup declares, with its type and default. Generated from the 
 |---|---|---|---|
 | `gaming.voiceChat.debugPort` | `unsignedInt16` | `9231` | Local port couch-voice uses to talk to the background Element. |
 | `gaming.voiceChat.enable` | `bool` | `false` | Whether to enable voice chat in Matrix rooms from Big Picture (Element in the background, a Quick Access panel). |
+| `gaming.voiceChat.hiddenRooms` | `listOf` | `[]` | Rooms the Voice Chat panel leaves out, by name or room id: rooms nobody calls in, such as bot or alert rooms. |
 | `gaming.voiceChat.package` | `package` | `"/nix/store/a68fpp036rfqmihvyrph35799i9xh630-element-desktop-1.12.36"` | The Element Desktop to run. |
+| `gaming.voiceChat.rooms` | `listOf` | `[]` | If set, the only rooms the Voice Chat panel lists, by name or room id. |
 
 ### gaming.wiimote
 

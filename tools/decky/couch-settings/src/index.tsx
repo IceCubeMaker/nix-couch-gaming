@@ -7,6 +7,7 @@ import {
   PanelSectionRow,
   ToggleField,
   ButtonItem,
+  Navigation,
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
@@ -142,7 +143,7 @@ function Content() {
 // The controllers switched off are remembered (also across a Decky reload)
 // and switched back when the game closes. Steam's controller list can lag
 // behind the change, so the remembered list is what counts, not a re-read.
-const getConfig = callable<[], { positional_apps?: number[] }>("get_config");
+const getConfig = callable<[], { positional_apps?: number[]; play_together_donor?: number | null }>("get_config");
 const RESTORE_KEY = "couch-settings:nintendo-layout-restore";
 function remembered(): number[] {
   try {
@@ -171,15 +172,38 @@ function positionalButtons(on: boolean) {
   }
 }
 
+// ROM tiles run as Steam's Remote Play Together stand-in game
+// (gaming.playTogether.donorAppId): the tile starts, hands off to the
+// stand-in and exits, and Steam opens the stand-in's page. When that session
+// ends, go back to the page of the tile that was started instead.
+function tileReturn(donor: number) {
+  let last = { app: 0, at: 0 }; // the most recent other app to stop
+  let tile = 0;
+  return (n: any) => {
+    if (n.unAppID !== donor) {
+      if (!n.bRunning) last = { app: n.unAppID, at: Date.now() };
+    } else if (n.bRunning) {
+      tile = Date.now() - last.at < 60000 ? last.app : 0;
+    } else if (tile) {
+      const app = tile;
+      tile = 0;
+      setTimeout(() => Navigation.Navigate(`/library/app/${app}`), 1000);
+    }
+  };
+}
+
 export default definePlugin(() => {
   let lifetime: { unregister: () => void } | undefined;
   getConfig().then((cfg) => {
     const apps = new Set(cfg.positional_apps ?? []);
     const running = ((window as any).SteamUIStore?.RunningApps ?? []).some((a: any) => apps.has(a.appid));
     positionalButtons(running);
-    if (!apps.size) return;
+    const donor = cfg.play_together_donor;
+    if (!apps.size && !donor) return;
+    const onTile = donor ? tileReturn(donor) : null;
     lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: any) => {
       if (apps.has(n.unAppID)) positionalButtons(n.bRunning);
+      onTile?.(n);
     });
   });
   return {

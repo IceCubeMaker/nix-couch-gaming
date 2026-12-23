@@ -26,7 +26,7 @@ class Plugin:
     async def status(self):
         rc, show = await bt("show")
         if rc != 0:
-            return {"error": "bluetoothctl show failed"}
+            return {"error": "No Bluetooth adapter found."}
         m = re.search(r"Powered:\s+(\w+)", show)
         powered = m and m.group(1).lower() == "yes"
 
@@ -43,10 +43,13 @@ class Plugin:
             trusted = bool(re.search(r"Trusted:\s+yes", info))
             mi = re.search(r"Icon:\s+(\S+)", info)
             icon = mi.group(1) if mi else "bluetooth"
+            mb = re.search(r"Battery Percentage:\s+\S+\s+\((\d+)\)", info)
+            battery = int(mb.group(1)) if mb else None
             if paired:
                 devices.append({
                     "mac": mac, "name": name,
                     "connected": connected, "trusted": trusted, "icon": icon,
+                    "battery": battery,
                 })
         return {"powered": powered, "devices": devices}
 
