@@ -22,34 +22,52 @@ from pathlib import Path
 MANIFEST = Path(os.environ.get("COUCH_SETTINGS_MANIFEST", "/etc/couch-gaming/settings.json"))
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "couch-gaming"
 OVERRIDES = STATE / "overrides.tsv"
+APPLIED = STATE / "applied.tsv"  # what the applier wrote last (emulation-settings.lua)
 
 
 def load_manifest():
     return json.loads(MANIFEST.read_text())
 
 
-def read_overrides():
+def read_tsv(path):
     picks = {}
-    if OVERRIDES.exists():
-        for line in OVERRIDES.read_text().splitlines():
+    if path.exists():
+        for line in path.read_text().splitlines():
             key, _, value = line.partition("\t")
             if key:
                 picks[key] = value
     return picks
 
 
-def write_overrides(picks):
+def write_tsv(path, picks):
     STATE.mkdir(parents=True, exist_ok=True)
     # A temp name of its own, so a concurrent writer never renames ours away.
-    fd, tmp = tempfile.mkstemp(dir=STATE, prefix="overrides.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=STATE, prefix=path.stem + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write("".join(f"{k}\t{v}\n" for k, v in sorted(picks.items())))
-        os.replace(tmp, OVERRIDES)
+        os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def read_overrides():
+    return read_tsv(OVERRIDES)
+
+
+def write_overrides(picks):
+    write_tsv(OVERRIDES, picks)
+
+
+def forget_applied(setting_id):
+    """The applier skips a setting whose value it already wrote, so that a
+    change made in the emulator's own menu stays. A pick made here is meant to
+    win, even when it is the value written last time: forget that it was."""
+    applied = read_tsv(APPLIED)
+    if applied.pop(setting_id, None) is not None:
+        write_tsv(APPLIED, applied)
 
 
 @contextlib.contextmanager
@@ -109,6 +127,7 @@ def main(argv):
             else:
                 picks[setting["id"]] = json.dumps(value)
             write_overrides(picks)
+            forget_applied(setting["id"])
             apply(manifest, [emulator])
     elif cmd == "reset" and len(argv) == 3:
         emulator, setting = find(manifest, argv[2])
@@ -116,6 +135,7 @@ def main(argv):
             picks = read_overrides()
             picks.pop(setting["id"], None)
             write_overrides(picks)
+            forget_applied(setting["id"])
             apply(manifest, [emulator])
     elif cmd == "apply":
         targets = argv[2:] or list(manifest)

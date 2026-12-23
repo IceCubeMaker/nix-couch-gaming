@@ -29,6 +29,8 @@
 -- or else of the default are written, and only when that value differs from
 -- the one written last time (applied.tsv), so a change made in the
 -- emulator's own menu stays until the setting's value changes here.
+-- couch-settings set/reset drop the id from applied.tsv first, so picking a
+-- value in the menu always writes it, even the one written last time.
 -- COUCH_SETTINGS_FORCE=1 writes them all again.
 --
 -- Files that the emulator needs to bootstrap itself (Ryujinx's Config.json,
