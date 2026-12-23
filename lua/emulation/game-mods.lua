@@ -60,11 +60,24 @@ local function find_game(key)
   return nil
 end
 
+-- A mod by its exact id, or by a prefix that matches exactly one mod.
+-- Returns the mod, or nil and a message.
 local function find_mod(game, want)
+  if not want or want == "" then return nil, "no mod given" end
+  local hits = {}
   for _, m in ipairs(game.mods) do
-    if m.id == want or m.id:sub(1, #want) == want then return m end
+    if m.id == want then return m end
+    if m.id:sub(1, #want) == want then hits[#hits + 1] = m.id end
   end
-  return nil
+  if #hits == 1 then
+    for _, m in ipairs(game.mods) do
+      if m.id == hits[1] then return m end
+    end
+  end
+  if #hits > 1 then
+    return nil, "'" .. want .. "' matches several mods: " .. table.concat(hits, ", ")
+  end
+  return nil, "unknown mod: " .. want
 end
 
 local function variants_of(mod)
@@ -134,8 +147,11 @@ end
 local function cmd_info(game_key, mod_id)
   local key, g = find_game(game_key)
   if not key then return print("unknown game: " .. tostring(game_key)) end
-  local m = mod_id and find_mod(g, mod_id)
-  if mod_id and not m then return print("unknown mod: " .. mod_id) end
+  local m, err
+  if mod_id then
+    m, err = find_mod(g, mod_id)
+    if not m then return print(err) end
+  end
   local list = m and { m } or g.mods
   for _, mod in ipairs(list) do
     print(string.format("%s :: %s  (%s)", g.name, mod.name, mod.id))
@@ -150,8 +166,12 @@ end
 local function cmd_install(game_key, mod_id, variant, rom)
   local key, g = find_game(game_key)
   if not key then return print("unknown game: " .. tostring(game_key)), false end
-  local m = find_mod(g, mod_id)
-  if not m then return print("unknown mod: " .. tostring(mod_id)), false end
+  if not mod_id or mod_id == "" then
+    print("usage: game-mods install <game> <mod> [--variant hd|4k] [--rom FILE]")
+    return false
+  end
+  local m, err = find_mod(g, mod_id)
+  if not m then return print(err), false end
 
   if m.variants and not variant then variant = "hd" end
   local path, err = core.install(key, g, m, { variant = variant })
