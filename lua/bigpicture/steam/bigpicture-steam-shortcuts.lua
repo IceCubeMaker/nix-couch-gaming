@@ -55,8 +55,10 @@ local function shellQuote(s)
 	return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
 end
 
+-- This user's Steam only: another account's Steam (several logins on one
+-- PC) does not hold this user's shortcuts.vdf.
 local function steamIsRunning()
-	local h = io.popen("pgrep -x steam >/dev/null 2>&1; echo $?")
+	local h = io.popen('pgrep -u "$(id -u)" -x steam >/dev/null 2>&1; echo $?')
 	if not h then
 		return false
 	end
