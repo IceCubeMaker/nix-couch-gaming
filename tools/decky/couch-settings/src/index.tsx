@@ -85,7 +85,10 @@ function SettingRow({ s, reload }: { s: Setting; reload: () => void }) {
 
 function Content() {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const reload = () => getSettings().then(setSettings);
+  const reload = () =>
+    getSettings()
+      .then(setSettings)
+      .catch((e) => setSettings({ error: `Could not read the settings: ${e}` } as Settings));
   useEffect(() => {
     reload();
   }, []);
@@ -104,6 +107,12 @@ function Content() {
     );
 
   const emulators = Object.entries(settings).filter(([k]) => k !== "error") as [string, Emulator][];
+  if (!emulators.length)
+    return (
+      <PanelSection title="Couch Settings">
+        <PanelSectionRow>No emulator settings to change on this system.</PanelSectionRow>
+      </PanelSection>
+    );
   return (
     <>
       {emulators.map(([key, emu]) => (
@@ -194,24 +203,40 @@ function tileReturn(donor: number) {
 
 export default definePlugin(() => {
   let lifetime: { unregister: () => void } | undefined;
-  getConfig().then((cfg) => {
-    const apps = new Set(cfg.positional_apps ?? []);
-    const running = ((window as any).SteamUIStore?.RunningApps ?? []).some((a: any) => apps.has(a.appid));
-    positionalButtons(running);
-    const donor = cfg.play_together_donor;
-    if (!apps.size && !donor) return;
-    const onTile = donor ? tileReturn(donor) : null;
-    lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: any) => {
-      if (apps.has(n.unAppID)) positionalButtons(n.bRunning);
-      onTile?.(n);
-    });
-  });
+  let dismounted = false;
+  getConfig()
+    .then((cfg) => {
+      // Decky may unload the plugin before the config arrives: then no listener.
+      if (dismounted) return;
+      const apps = new Set(cfg.positional_apps ?? []);
+      // The positional games running now; the layout comes back only when
+      // the last of them closes, not when any one of them does.
+      const running = new Set<number>(
+        ((window as any).SteamUIStore?.RunningApps ?? [])
+          .map((a: any) => a.appid)
+          .filter((id: number) => apps.has(id)),
+      );
+      positionalButtons(running.size > 0);
+      const donor = cfg.play_together_donor;
+      if (!apps.size && !donor) return;
+      const onTile = donor ? tileReturn(donor) : null;
+      lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n: any) => {
+        if (apps.has(n.unAppID)) {
+          if (n.bRunning) running.add(n.unAppID);
+          else running.delete(n.unAppID);
+          positionalButtons(running.size > 0);
+        }
+        onTile?.(n);
+      });
+    })
+    .catch((e) => console.error("Couch Settings: no config", e));
   return {
     name: "Couch Settings",
     titleView: <div className={staticClasses.Title}>Couch Settings</div>,
     content: <Content />,
     icon: <FaGamepad />,
     onDismount() {
+      dismounted = true;
       lifetime?.unregister();
     },
   };

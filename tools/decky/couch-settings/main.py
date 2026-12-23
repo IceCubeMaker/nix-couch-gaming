@@ -12,37 +12,60 @@ import decky
 COUCH_SETTINGS = "/run/current-system/sw/bin/couch-settings"
 
 
-async def run(*args):
+async def run(*args, timeout=60):
+    """(returncode, stdout, stderr); never raises for a missing or hung command."""
     env = dict(os.environ, HOME=decky.DECKY_USER_HOME)
     env.pop("XDG_STATE_HOME", None)  # Decky's own; the player's default is wanted
-    proc = await asyncio.create_subprocess_exec(
-        COUCH_SETTINGS, *args, env=env,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    out, err = await proc.communicate()
-    return proc.returncode, out.decode(), err.decode()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            COUCH_SETTINGS, *args, env=env,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        return 127, "", "couch-settings is not installed (no emulator has menu settings)"
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return 124, "", f"couch-settings {args[0]} did not finish within {timeout} s"
+    return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+async def change(*args):
+    """"" on success, else the error text for a toast."""
+    try:
+        code, _, err = await run(*args)
+    except Exception as e:
+        decky.logger.exception("couch-settings %s", args)
+        return str(e)
+    if code == 0:
+        return ""
+    decky.logger.error(err)
+    return err.strip() or f"couch-settings {args[0]} failed"
 
 
 class Plugin:
     async def get_settings(self):
-        code, out, err = await run("list")
-        if code != 0:
-            decky.logger.error("couch-settings list failed: %s", err.strip())
+        """{emulator: {title, settings}}, {} when no emulator has menu
+        settings (couch-settings is only installed then), or {error}."""
+        try:
+            if not os.path.exists(COUCH_SETTINGS):
+                return {}
+            code, out, err = await run("list", timeout=20)
+            if code != 0:
+                decky.logger.error(err)
+                return {"error": "Emulator settings couldn't be loaded. Try again after a restart."}
+            return json.loads(out)
+        except Exception as e:
+            decky.logger.exception("get_settings")
             return {"error": "Emulator settings couldn't be loaded. Try again after a restart."}
-        return json.loads(out)
 
     async def set_setting(self, setting_id: str, value_json: str):
-        code, _, err = await run("set", setting_id, value_json)
-        if code != 0:
-            decky.logger.error("couch-settings set %s failed: %s", setting_id, err.strip())
-        # non-empty means failed; the panel shows its own message, this is for its log
-        return (err.strip() or "failed") if code else ""
+        return await change("set", setting_id, value_json)
 
     async def reset_setting(self, setting_id: str):
-        code, _, err = await run("reset", setting_id)
-        if code != 0:
-            decky.logger.error("couch-settings reset %s failed: %s", setting_id, err.strip())
-        return (err.strip() or "failed") if code else ""
+        return await change("reset", setting_id)
 
     async def get_config(self):
         """Settings from the Nix module (config.json next to this file)."""
