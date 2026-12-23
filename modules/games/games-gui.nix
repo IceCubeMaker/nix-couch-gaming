@@ -1,9 +1,9 @@
 # modules/games/games-gui.nix
 # Open-source graphical games — strategy, racing, RPGs, shooters and the
-# like. Independent toggles, all off by default. Distinct from gaming.nix
-# (stores/launchers like Steam and Heroic, which install other people's
-# games) and game-engines.nix (engines and dev tools) — these are actual,
-# complete, open-source games in their own right.
+# like. Independent toggles, all off by default. Distinct from
+# modules/core/gaming.nix (stores/launchers like Steam and Heroic, which
+# install other people's games) — these are actual, complete, open-source
+# games in their own right.
 # Options: gaming.gamesGui.*  — gaming.
 {
   config,

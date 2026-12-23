@@ -16,8 +16,9 @@
 -- The environment (folders, which games are enabled) is set by the wrapper in
 -- modules/emulation/mods.nix.
 
-local SELF_DIR = (debug.getinfo(1, "S").source or ""):match("^@(/.*)/")
-  or "/etc/nixos/gaming/lua"
+-- The catalog sits next to this file; run from its own folder when the
+-- source path has no directory part.
+local SELF_DIR = (debug.getinfo(1, "S").source or ""):match("^@(.*)/") or "."
 
 local catalog = dofile(SELF_DIR .. "/game-mods-catalog.lua")
 

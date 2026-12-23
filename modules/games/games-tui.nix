@@ -1,8 +1,6 @@
 # modules/games/games-tui.nix
-# Open-source terminal (ncurses/text) games — actual games, as opposed to
-# the ncurses novelties in terminal-toys.nix (bastet and nudoku already
-# live there, so aren't repeated here) and the engines/dev tools in
-# game-engines.nix. Independent toggles, all off by default.
+# Open-source terminal (ncurses/text) games — actual games, not novelties or
+# dev tools. Independent toggles, all off by default.
 # Options: gaming.gamesTui.*  — gaming.
 {
   config,

@@ -105,8 +105,8 @@ rec {
   };
 
   # platform -> { label, bundle, dir, emulators = [ { name, pkg, retroarch } ], extensions }
-  # extensions is host-side data (the /etc/nixos filepicker auto-sort and
-  # rom-send match files to platform folders by it); nothing here reads it.
+  # extensions: the file types each platform's ROMs come in, for tools outside
+  # this flake that sort files into platform folders; nothing here reads it.
   platforms = {
     # ── Nintendo ──────────────────────────────────────────────
     nes = {
