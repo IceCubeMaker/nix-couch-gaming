@@ -111,7 +111,21 @@ let
         )
       )
     }
-    exec ${lua}/bin/lua ${luaDir}/bigpicture/steam/bigpicture-steam-shortcuts.lua "$@"
+    # One sync at a time: console mode's pre-start and stop-post passes and
+    # the timer all run this, and two overlapping runs wrote the same
+    # shortcuts.vdf. The pre-start pass waits briefly (Steam is waiting on
+    # it), the others up to 15 min for a full sync with art downloads.
+    lock="''${XDG_RUNTIME_DIR:-/tmp}/bigpicture-steam-shortcuts-$(id -u).lock"
+    wait=900
+    [ "''${1-}" = "--if-changed" ] && wait=30
+    ${pkgs.util-linux}/bin/flock -w "$wait" -E 75 "$lock" \
+      ${lua}/bin/lua ${luaDir}/bigpicture/steam/bigpicture-steam-shortcuts.lua "$@"
+    rc=$?
+    if [ "$rc" = 75 ]; then
+      echo "bigpicture-steam-shortcuts: another sync is still running after ''${wait}s — skipping" >&2
+      exit 0
+    fi
+    exit "$rc"
   '';
 
   # title<TAB>exe<TAB>args<TAB>label<TAB>art, one per line (see the .lua's header).

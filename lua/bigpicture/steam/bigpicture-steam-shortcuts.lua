@@ -65,6 +65,24 @@ local function steamIsRunning()
 	return code == "0"
 end
 
+-- Write to a temp file, flush it to disk and rename it over `path`: a run
+-- killed halfway (shutdown, TimeoutStopSec) leaves the old file, never a
+-- truncated one that Steam would read as "no shortcuts".
+local function writeAtomic(path, data)
+	local tmp = path .. ".tmp"
+	local f = io.open(tmp, "wb")
+	if not f then
+		return false
+	end
+	local ok = f:write(data) and f:close()
+	if not ok then
+		os.remove(tmp)
+		return false
+	end
+	os.execute("sync " .. shellQuote(tmp) .. " 2>/dev/null")
+	return os.rename(tmp, path) == true
+end
+
 -- Every Steam profile on this PC (one per account that has signed in here).
 -- Non-numeric userdata entries ("0", anon/deauthorized placeholders) and
 -- steam's own bookkeeping folders are never a real profile. All of them get
@@ -509,27 +527,21 @@ local function syncProfile(userdataDir)
 		kv[1] = tostring(i - 1)
 	end
 
-	if existing then
-		local bakF = io.open(vdfPath .. ".bak", "wb")
-		if bakF then
-			bakF:write(existing)
-			bakF:close()
-		end
-	end
-
-	local out = io.open(vdfPath, "wb")
-	if not out then
-		log("could not open " .. vdfPath .. " for writing")
+	-- The run can take minutes (art downloads): Steam may have started
+	-- meanwhile, and would overwrite the file on exit anyway.
+	if steamIsRunning() then
+		log("Steam started during the sync — leaving " .. vdfPath .. " untouched")
 		return
 	end
-	out:write(vdf.encode(final))
-	out:close()
-	-- taken before the scan, so a change made during this run still counts
-	local sf = io.open(sigPath, "wb")
-	if sf then
-		sf:write(sig)
-		sf:close()
+	if existing then
+		writeAtomic(vdfPath .. ".bak", existing)
 	end
+	if not writeAtomic(vdfPath, vdf.encode(final)) then
+		log("could not write " .. vdfPath .. " — left as it was")
+		return
+	end
+	-- taken before the scan, so a change made during this run still counts
+	writeAtomic(sigPath, sig)
 
 	log(
 		("wrote %d ROM and %d app shortcut(s), kept %d existing entry(ies) -> %s"):format(#built, #apps, #kept, vdfPath)
