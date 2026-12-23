@@ -1799,7 +1799,7 @@ function Details() {
                 // floor (faded), far enough left that the bar's end, NEXT
                 // and the facts overlap it
                 position: "absolute",
-                right: "max(5vw, calc(100vw - 177.78vh + 5vw))",
+                right: "max(10vw, calc(100vw - 177.78vh + 10vw))",
                 top: "4%",
                 height: "118%",
                 maxWidth: "42%",
@@ -1807,9 +1807,9 @@ function Details() {
                 objectPosition: "right top",
                 zIndex: 0,
                 pointerEvents: "none",
+                // (no drop-shadow: with the mask it shades the whole image box)
                 maskImage: "linear-gradient(to bottom, black 60%, transparent 84%)",
                 WebkitMaskImage: "linear-gradient(to bottom, black 60%, transparent 84%)",
-                filter: "drop-shadow(0 0.5em 1.5em rgba(0,0,0,0.35))",
                 animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftCharacter 0.7s cubic-bezier(0.22, 1, 0.36, 1) both",
               }}
             />
