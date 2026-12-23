@@ -10,7 +10,7 @@ import {
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FaHeadset } from "react-icons/fa";
 
 interface Room {
@@ -60,8 +60,14 @@ function Login({ done }: { done: () => void }) {
           disabled={busy || !user || !password}
           onClick={async () => {
             setBusy(true);
-            const err = await login(user, password);
-            setBusy(false);
+            let err: string;
+            try {
+              err = await login(user, password);
+            } catch (e) {
+              err = String(e);
+            } finally {
+              setBusy(false);
+            }
             if (err) toaster.toast({ title: "Voice Chat", body: err });
             else setPassword("");
             done();
@@ -76,15 +82,41 @@ function Login({ done }: { done: () => void }) {
 
 function Content() {
   const [status, setStatus] = useState<Status | null>(null);
-  const reload = () => getStatus().then(setStatus);
+  // One status call at a time: the next poll starts 3 s after the last
+  // answer, so a slow Element never piles up calls.
+  const inFlight = useRef(false);
+  const reload = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      setStatus(await getStatus());
+    } catch (e) {
+      setStatus({ error: `Voice chat status failed: ${e}` });
+    } finally {
+      inFlight.current = false;
+    }
+  };
   useEffect(() => {
-    reload();
-    const timer = setInterval(reload, 3000);
-    return () => clearInterval(timer);
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      await reload();
+      if (alive) timer = setTimeout(poll, 3000);
+    };
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, []);
 
   const run = async (...args: string[]) => {
-    const err = await command(...args);
+    let err: string;
+    try {
+      err = await command(...args);
+    } catch (e) {
+      err = String(e);
+    }
     if (err) toaster.toast({ title: "Voice Chat", body: err });
     setTimeout(reload, 1500);
   };

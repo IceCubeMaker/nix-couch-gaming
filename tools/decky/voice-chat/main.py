@@ -13,36 +13,60 @@ import decky
 COUCH_VOICE = "/run/current-system/sw/bin/couch-voice"
 
 
-async def run(*args, stdin=None):
+async def run(*args, stdin=None, timeout=30):
+    """(returncode, stdout, stderr); a missing couch-voice or a call that
+    hangs (Element not answering) comes back as an error, never an exception."""
     env = dict(os.environ, HOME=decky.DECKY_USER_HOME)
     env.pop("XDG_STATE_HOME", None)  # Decky's own
     env.setdefault("DISPLAY", ":0")  # for show/hide
-    proc = await asyncio.create_subprocess_exec(
-        COUCH_VOICE, *args, env=env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    out, err = await proc.communicate(stdin.encode() if stdin else None)
-    return proc.returncode, out.decode(), err.decode().strip()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            COUCH_VOICE, *args, env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        return 127, "", "Voice chat is not set up on this system (gaming.voiceChat)."
+    try:
+        out, err = await asyncio.wait_for(
+            proc.communicate(stdin.encode() if stdin else None), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return 124, "", f"couch-voice {args[0]} did not answer within {timeout} s"
+    return proc.returncode, out.decode(errors="replace"), err.decode(errors="replace").strip()
 
 
 class Plugin:
     async def status(self):
-        code, out, err = await run("status")
-        if code != 0:
-            return {"error": err or "couch-voice failed"}
-        return json.loads(out)
+        try:
+            code, out, err = await run("status", timeout=15)
+            if code != 0:
+                return {"error": err or "couch-voice failed"}
+            return json.loads(out)
+        except Exception as e:
+            decky.logger.exception("status")
+            return {"error": f"Voice chat status failed: {e}"}
 
     async def command(self, *args):
-        code, _, err = await run(*args)
+        try:
+            code, _, err = await run(*args)
+        except Exception as e:
+            decky.logger.exception("command %s", args)
+            return str(e)
         if code != 0:
             decky.logger.error(err)
-        return err if code else ""
+        return (err or f"couch-voice {args[0] if args else ''} failed") if code else ""
 
     async def login(self, user: str, password: str):
         # The password goes in on stdin, never on a command line.
-        code, _, err = await run("login", stdin=json.dumps({"user": user, "password": password}))
-        return err if code else ""
+        try:
+            code, _, err = await run(
+                "login", stdin=json.dumps({"user": user, "password": password}), timeout=60)
+        except Exception as e:
+            decky.logger.exception("login")
+            return str(e)
+        return (err or "login failed") if code else ""
 
     async def _main(self):
         decky.logger.info("Voice Chat loaded")
