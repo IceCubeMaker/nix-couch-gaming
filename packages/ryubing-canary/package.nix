@@ -7,7 +7,7 @@
   cctools,
   darwin,
   dotnetCorePackages,
-  fetchFromForgejo,
+  fetchgit,
   libx11,
   libgdiplus,
   moltenvk,
@@ -37,10 +37,12 @@ buildDotnetModule rec {
   pname = "ryubing";
   version = "1.4.4-canary";
 
-  src = fetchFromForgejo {
-    domain = "git.ryujinx.app";
-    owner = "projects";
-    repo = "Ryubing";
+  # A git clone, not Forgejo's archive: git.ryujinx.app answers 404 to the
+  # archive URL for non-browser user agents, so fetchFromForgejo fails on any
+  # machine that doesn't already have the source cached.
+  src = fetchgit {
+    name = "source"; # same store path as the earlier archive fetch: no rebuild
+    url = "https://git.ryujinx.app/projects/Ryubing.git";
     tag = "Canary-1.4.4";
     hash = "sha256-rL6lZYdwVdaU00gK1kUmPsciIexeIXdkjtTDkj0twGM=";
   };
