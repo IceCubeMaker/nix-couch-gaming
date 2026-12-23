@@ -931,8 +931,8 @@ function TitleLogo({ appid, name, lines }: { appid: number; name: string; lines:
       onError={() => setBad(src)}
       style={{
         display: "block",
-        maxHeight: "5.5em",
-        maxWidth: "min(26em, 100%)",
+        maxHeight: "8em",
+        maxWidth: "min(24em, 100%)",
         objectFit: "contain",
         objectPosition: "left bottom",
         filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.55))",
@@ -1455,27 +1455,37 @@ function useAccent(appid?: number): string {
 }
 
 // The game's character art (a transparent cut-out) from the backend, cached.
-const getCharacter = callable<[appid: number], string>("get_character");
+// crop: the figure's box in the image, [left, top, right, bottom] as fractions
+type Character = { url: string; flip: boolean; crop?: number[] | null };
+const getCharacter = callable<[appid: number, key: string], Character>("get_character");
+// a non-Steam game (ROM tile) is looked up by its name in the shared index
+const characterKey = (appid: number) => {
+  const a = appStore.GetAppOverviewByAppID(appid);
+  if (!a || !isShortcut(a)) return "";
+  const name = String(a.display_name ?? "").toLowerCase().replace(/\.(nkit|iso|rvz|xci|nsp)$/, "");
+  return "title:" + name.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+};
 // "none yet" is asked again after a few minutes (art can be added any time)
-const characterCache = new Map<number, { url: string; at: number }>();
+const characterCache = new Map<number, Character & { at: number }>();
 const CHARACTER_RETRY_MS = 5 * 60 * 1000;
-function useCharacter(appid?: number): string | undefined {
+function useCharacter(appid?: number): Character | undefined {
   const [, rerender] = useState(0);
   useEffect(() => {
     const hit = appid ? characterCache.get(appid) : undefined;
     if (!appid || (hit && (hit.url || Date.now() - hit.at < CHARACTER_RETRY_MS))) return;
     let gone = false;
-    getCharacter(appid)
-      .then((url) => {
-        characterCache.set(appid, { url, at: Date.now() });
+    getCharacter(appid, characterKey(appid))
+      .then((c) => {
+        characterCache.set(appid, { url: c?.url ?? "", flip: !!c?.flip, crop: c?.crop, at: Date.now() });
         if (!gone) rerender((n) => n + 1);
       })
-      .catch(() => characterCache.set(appid, { url: "", at: Date.now() }));
+      .catch(() => characterCache.set(appid, { url: "", flip: false, at: Date.now() }));
     return () => {
       gone = true;
     };
   }, [appid]);
-  return (appid && characterCache.get(appid)?.url) || undefined;
+  const hit = appid ? characterCache.get(appid) : undefined;
+  return hit?.url ? hit : undefined;
 }
 
 // Your newest screenshot of this game, only if taken within 3 days of your
@@ -1823,7 +1833,7 @@ function Details() {
           {character && (
             <img
               key={`c${shown}`}
-              src={character}
+              src={character.url}
               style={{
                 // head near the top of the panel, feet running past its
                 // floor (faded), far enough left that the bar's end, NEXT
@@ -1835,6 +1845,14 @@ function Details() {
                 maxWidth: "42%",
                 objectFit: "contain",
                 objectPosition: "right top",
+                // characters face left; art facing right is mirrored (the
+                // `scale` property, so the slide-in's transform still applies)
+                scale: character.flip ? "-1 1" : undefined,
+                // art on a big empty canvas: draw only the figure's box
+                // (object-view-box: in Chromium, not yet in React's style types)
+                ...(character.crop
+                  ? ({ objectViewBox: `inset(${character.crop[1] * 100}% ${(1 - character.crop[2]) * 100}% ${(1 - character.crop[3]) * 100}% ${character.crop[0] * 100}%)` } as any)
+                  : {}),
                 zIndex: 0,
                 pointerEvents: "none",
                 // (no drop-shadow: with the mask it shades the whole image box)

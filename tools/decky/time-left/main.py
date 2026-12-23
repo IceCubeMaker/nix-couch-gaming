@@ -28,6 +28,8 @@ _CACHE_30_DAYS = 30 * 24 * 60 * 60
 # public global unlock percentages; both kept a day per game.
 _LABELS_URL = "https://raw.githubusercontent.com/IceCubeMaker/steam-achievement-labels/main/data/{}.json"
 _STORY_URL = "https://raw.githubusercontent.com/IceCubeMaker/steam-achievement-labels/main/story/{}.json"
+# links to official character art per game (the images stay where they are)
+_CHARACTERS_URL = "https://raw.githubusercontent.com/IceCubeMaker/steam-achievement-labels/main/characters/index.json"
 _GLOBAL_PERCENT_URL = (
     "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid={}"
 )
@@ -1168,16 +1170,82 @@ class Plugin:
         self._write_json(self.extended_path, self.extended)
         return dict(self.extended)
 
-    async def get_character(self, appid: int) -> str:
-        """A game's character art (a transparent PNG cut-out), shown on the
-        home panel's right side in place of the screenshot: characters/
-        <appid>.png in the settings folder, as a data URL ("" if none)."""
-        path = os.path.join(self.settings_dir, "characters", f"{int(appid)}.png")
+    async def get_character(self, appid: int, key: str = "") -> dict:
+        """A game's character art (transparent, facing left once `flip` is
+        applied), shown on the home panel's right side: {"url": data URL,
+        "flip": bool}, url "" if none. Your own characters/<appid>.png wins;
+        otherwise the shared index (image links, steam:<appid> or `key`, the
+        title:<slug> of a non-Steam game) and a downloaded copy in
+        characters/cache/."""
+        return await asyncio.to_thread(self._character, int(appid), key)
+
+    def _character(self, appid, key):
+        folder = os.path.join(self.settings_dir, "characters")
         try:
-            with open(path, "rb") as f:
-                return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+            with open(os.path.join(folder, f"{appid}.png"), "rb") as f:
+                return {"url": "data:image/png;base64," + base64.b64encode(f.read()).decode(), "flip": False}
         except OSError:
-            return ""
+            pass
+        index = self._character_index(folder)
+        entry = index.get(f"steam:{appid}") or (index.get(key) if key else None)
+        if not isinstance(entry, dict) or not str(entry.get("url", "")).startswith("https://"):
+            return {"url": "", "flip": False}
+        cache = os.path.join(folder, "cache")
+        os.makedirs(cache, exist_ok=True)
+        stamp = re.sub(r"[^A-Za-z0-9]", "", base64.urlsafe_b64encode(entry["url"].encode()).decode())[-24:]
+        path = os.path.join(cache, f"{appid}-{stamp}")
+        if not os.path.exists(path):
+            try:
+                request = urllib.request.Request(entry["url"], headers={"User-Agent": "Decky-Time-Left/1.0"})
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    kind = response.headers.get_content_type()
+                    data = response.read(16 * 1024 * 1024 + 1)
+                if not kind.startswith("image/") or len(data) > 16 * 1024 * 1024:
+                    return {"url": "", "flip": False}
+                for old in os.listdir(cache):
+                    if old.startswith(f"{appid}-"):
+                        os.remove(os.path.join(cache, old))
+                with open(path, "wb") as f:
+                    f.write(kind.encode() + b"\n" + data)
+            except (OSError, urllib.error.URLError, ValueError) as error:
+                decky.logger.info(f"character art for {appid}: {error}")
+                return {"url": "", "flip": False}
+        with open(path, "rb") as f:
+            kind, _, data = f.read().partition(b"\n")
+        crop = entry.get("crop")  # [left, top, right, bottom] as fractions: the figure's box
+        if not (isinstance(crop, list) and len(crop) == 4 and all(isinstance(x, (int, float)) for x in crop)):
+            crop = None
+        return {
+            "url": f"data:{kind.decode()};base64," + base64.b64encode(data).decode(),
+            "flip": bool(entry.get("flip")),
+            "crop": crop,
+        }
+
+    def _character_index(self, folder):
+        """The shared character index, fetched at most once a day."""
+        path = os.path.join(folder, "index.json")
+        try:
+            fresh = time.time() - os.path.getmtime(path) < 86400
+        except OSError:
+            fresh = False
+        if not fresh:
+            try:
+                with urllib.request.urlopen(_CHARACTERS_URL, timeout=20) as response:
+                    index = json.loads(response.read())
+                if isinstance(index, dict):
+                    os.makedirs(folder, exist_ok=True)
+                    self._write_json(path, index)
+            except (OSError, urllib.error.URLError, ValueError) as error:
+                decky.logger.info(f"character index: {error}")
+                try:
+                    os.utime(path)  # keep the old copy; retry tomorrow
+                except OSError:
+                    pass
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
 
     def _mark_finished(self, appid, finished=True):
         """Finished (dated, and no longer set aside) or back to unfinished."""
