@@ -106,7 +106,9 @@ def saves_for(platform, rom, games=None):
 
 def set_game(platform, name, screens=None, saves=None, path=None):
     """Change one game's row in the table (added if missing), keeping the rest
-    of the file as it is. A changed row is marked known."""
+    of the file as it is. A changed row is marked known. platform: nds or
+    n3ds (3ds accepted, stored as n3ds like the table's keys)."""
+    platform = _key(platform, "")[0]
     path = Path(path) if path else LIVE_GAMES
     if not path.exists():
         # First edit on this machine: start from the table the system ships.
@@ -560,10 +562,11 @@ def main(argv):
     if argv[:1] == ["set"] and len(argv) >= 3:
         opts = dict(a.split("=", 1) for a in argv[3:] if "=" in a)
         if (
-            opts.get("screens", "map") not in ROLES
+            argv[1] not in ("nds", "n3ds", "3ds")
+            or opts.get("screens", "map") not in ROLES
             or opts.get("saves", "copy") not in SAVES
         ):
-            sys.exit("screens: " + "|".join(ROLES) + ", saves: " + "|".join(SAVES))
+            sys.exit("platform: nds|n3ds, screens: " + "|".join(ROLES) + ", saves: " + "|".join(SAVES))
         set_game(argv[1], argv[2], opts.get("screens"), opts.get("saves"))
         return
     if (
