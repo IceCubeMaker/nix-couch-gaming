@@ -52,6 +52,11 @@ M.expand, M.exists, M.is_dir, M.mkdir_p = expand, exists, is_dir, mkdir_p
 
 -- ------------------------------------------------------------ remote lookup
 
+-- curl with network limits: give up on a dead host after 15 s or a stalled
+-- transfer (< 1 KiB/s for 60 s), and never follow a redirect off https.
+local CURL = "curl --connect-timeout 15 --speed-time 60 --speed-limit 1024"
+  .. " --proto =https --proto-redir =https"
+
 -- [{ name = <asset file name>, url = <download url> }] for the latest release.
 -- An API token in GITHUB_TOKEN / GH_TOKEN lifts the anonymous rate limit.
 local function github_assets(repo)
@@ -60,7 +65,7 @@ local function github_assets(repo)
     and (" -H " .. shq("Authorization: Bearer " .. token)) or ""
   local api = "https://api.github.com/repos/" .. repo .. "/releases/latest"
   local tmp = os.tmpname()
-  if not ok("curl -sSL" .. auth .. " -o " .. shq(tmp) .. " " .. shq(api)) then
+  if not ok(CURL .. " -sSL" .. auth .. " -o " .. shq(tmp) .. " " .. shq(api)) then
     return nil, "could not reach GitHub for " .. repo
   end
   local msg = run("jq -r '.message? // empty' " .. shq(tmp))
@@ -86,7 +91,7 @@ end
 -- public apiv11 needs no key.
 local function gamebanana_assets(id)
   local api = "https://gamebanana.com/apiv11/Mod/" .. tostring(id) .. "?_csvProperties=_aFiles"
-  local out, good = run("curl -fsSL -A game-mods " .. shq(api) ..
+  local out, good = run(CURL .. " -fsSL -A game-mods " .. shq(api) ..
     " | jq -r '._aFiles[]? | [._sFile, ._sDownloadUrl] | @tsv'")
   if not good then return nil, "GameBanana lookup failed for mod " .. tostring(id) end
   local assets = {}
@@ -353,7 +358,7 @@ function M.install(game_id, game, mod, opts)
       -- corrupt archive into extract() with a confusing error, instead of
       -- just downloading it again.
       local tmp = file .. ".part"
-      if not ok("curl -fL --retry 3 --retry-delay 2 -o " .. shq(tmp) .. " " .. shq(a.url)) then
+      if not ok(CURL .. " -fL --retry 3 --retry-delay 2 -o " .. shq(tmp) .. " " .. shq(a.url)) then
         ok("rm -f " .. shq(tmp))
         return nil, "download failed: " .. a.url
       end
