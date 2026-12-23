@@ -48,9 +48,14 @@ end
 -- Same recogniser as bt-controller-trust.lua: icon, then class of device
 -- (major 0x05 peripheral / joystick or gamepad), then a name hint for the pads
 -- that report no class at all.
+-- Same list as bt-controller-trust.lua, bt-gamepad-autoconnect.lua and
+-- pair-controller.lua (keep them in step): Wii Remotes ("Nintendo
+-- RVL-CNT-01") report a class the class check doesn't see as a gamepad, so
+-- only their name finds them.
 local NAME_HINTS = {
   "8bitdo", "xbox", "pro controller", "joy%-con", "dualsense", "dualshock",
   "wireless controller", "gamepad", "sn30", "sf30", "ultimate", "8bit",
+  "nintendo rvl", "wiimote", "wii remote",
 }
 
 local function class_is_gamepad(class)
