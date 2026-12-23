@@ -98,9 +98,16 @@ def parse_value(setting, text):
 
 
 def apply(manifest, emulators):
+    """Run each emulator's applier; exit non-zero if any of them failed (its
+    own messages are already on stderr). The picks stay saved either way."""
+    env = dict(os.environ, COUCH_SETTINGS_STRICT="1")
+    failed = []
     for emulator in emulators:
         menu = manifest[emulator]
-        subprocess.run(["lua", menu["applier"], menu["spec"]], check=False)
+        if subprocess.run(["lua", menu["applier"], menu["spec"]], env=env).returncode != 0:
+            failed.append(menu.get("title", emulator))
+    if failed:
+        sys.exit(f"couch-settings: could not write every setting for {', '.join(failed)}")
 
 
 def main(argv):

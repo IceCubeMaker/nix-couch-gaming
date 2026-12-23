@@ -36,6 +36,12 @@
 -- Files that the emulator needs to bootstrap itself (Ryujinx's Config.json,
 -- Cemu's settings.xml) are only edited when they already exist -- a partial
 -- file would be worse than none. ini/yaml files are created if missing.
+--
+-- A line that could not be written (a tool failed, a bad line) is reported on
+-- stderr. With COUCH_SETTINGS_STRICT=1 (couch-settings sets it) the script
+-- then exits 1; otherwise (home activation) it exits 0 so one bad file does
+-- not stop the rest of the activation. A skipped line (its json/xml file or
+-- xml node does not exist yet) is not a failure: it is written on a later run.
 
 local home = os.getenv("HOME") or ""
 
@@ -116,14 +122,19 @@ local function apply_inilist(file, target, raw)
       .. " " .. shquote(countkey) .. " " .. tostring(count + 1))
 end
 
+-- Each apply_* returns true (written), false (failed) or nil (skipped for now).
 local function apply_json(file, target, json)
   if not exists(file) then
     io.stderr:write("emulation-settings: skipping missing json: " .. file .. "\n")
-    return false
+    return nil
   end
   local tmp = file .. ".emulation-settings.tmp"
-  return run("jq --indent 2 " .. shquote(target .. " = " .. json) .. " " .. shquote(file)
-      .. " > " .. shquote(tmp) .. " && mv " .. shquote(tmp) .. " " .. shquote(file))
+  if run("jq --indent 2 " .. shquote(target .. " = " .. json) .. " " .. shquote(file)
+      .. " > " .. shquote(tmp) .. " && mv " .. shquote(tmp) .. " " .. shquote(file)) then
+    return true
+  end
+  os.remove(tmp)
+  return false
 end
 
 local function apply_yaml(file, target, json)
@@ -135,7 +146,7 @@ end
 local function apply_xml(file, target, raw)
   if not exists(file) then
     io.stderr:write("emulation-settings: skipping missing xml: " .. file .. "\n")
-    return false
+    return nil
   end
   -- Only update nodes Cemu itself created; a missing one is left for Cemu.
   local q = io.popen("xmlstarlet sel -t -v " .. shquote("count(" .. target .. ")")
@@ -146,7 +157,7 @@ local function apply_xml(file, target, raw)
     return run("xmlstarlet ed --inplace -u " .. shquote(target) .. " -v " .. shquote(raw)
         .. " " .. shquote(file))
   end
-  return false
+  return nil
 end
 
 local spec = arg[1]
@@ -155,7 +166,7 @@ if not spec then
   os.exit(2)
 end
 
-local function apply(c)
+local function apply_one(c)
   local tool, file, target = c[1], expand(c[2] or ""), c[3] or ""
   local raw, json = c[4] or "", c[5] or "null"
   if tool == "ini" then return apply_ini(file, target, raw)
@@ -166,6 +177,13 @@ local function apply(c)
   end
   io.stderr:write("emulation-settings: unknown tool: " .. tostring(tool) .. "\n")
   return false
+end
+
+local failed = 0
+local function apply(c)
+  local r = apply_one(c)
+  if r == false then failed = failed + 1 end
+  return r
 end
 
 -- id <TAB> value files in the state dir.
@@ -247,4 +265,10 @@ if next(done) then
     io.stderr:write("emulation-settings: " .. tostring(err) .. "\n")
     os.exit(1)
   end
+end
+
+if failed > 0 then
+  io.stderr:write("emulation-settings: " .. failed .. " setting(s) could not be written ("
+      .. spec .. ")\n")
+  if os.getenv("COUCH_SETTINGS_STRICT") == "1" then os.exit(1) end
 end
