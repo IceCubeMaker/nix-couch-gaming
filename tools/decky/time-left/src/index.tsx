@@ -27,7 +27,15 @@ import { FaHourglassHalf } from "react-icons/fa";
 interface Estimate {
   hltb: number | null;
   playtime: number | null;
-  ra: { earned: number; total: number } | null;
+  ra: {
+    earned: number;
+    total: number;
+    // the set's Progression achievements as story steps (backend _ra_story)
+    story?: {
+      done: number; total: number; next?: string; steps_left: number; finish_rate?: number | null;
+      stretch?: "ahead" | "behind" | null; missable_left: number; missable_soon: number;
+    } | null;
+  } | null;
   momentum?: number; // minutes played in the last 14 days, recent ones weighing more
   review?: number | null; // HowLongToBeat user rating, 0-100
   endless_name?: boolean; // a non-Steam tile named like an endless game (Rocket League, …)
@@ -69,6 +77,8 @@ interface Ranked {
   finishRate?: number; // % of players with the "beat the game" achievement
   stretch?: "ahead" | "behind"; // the biggest player drop-off between story steps
   endingEarned?: boolean; // a lower-confidence "beat the game" achievement earned: finished?
+  missableSoon?: number; // RetroAchievements: missable achievements before the step after next
+  missableLeft?: number;
 }
 
 const getEstimates = callable<
@@ -438,6 +448,27 @@ function labelInfo(appid: number, est: Estimates) {
   };
 }
 
+// The same story facts for a ROM tile from its RetroAchievements set, whose
+// Progression / Win Condition / Missable types come from the set itself (the
+// backend summarises them in _ra_story). Auto-finish on beating the set
+// stays in the backend (_auto_finish).
+function raInfo(e?: Estimate) {
+  const s = e?.ra?.story;
+  if (!s || !s.total) return undefined;
+  return {
+    storyDone: s.done,
+    storyTotal: s.total,
+    storyProgress: s.done / s.total,
+    nextStep: s.next,
+    stepsLeft: s.steps_left,
+    finishRate: s.finish_rate ?? undefined,
+    stretch: s.stretch ?? undefined,
+    endingEarned: false,
+    missableSoon: s.missable_soon,
+    missableLeft: s.missable_left,
+  };
+}
+
 function rank(): { story: Ranked[]; endless: Ranked[] } {
   const est = state.estimates;
   if (!est) return { story: [], endless: [] };
@@ -481,7 +512,8 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
     const timeProgress = hltb > 0 && minutes > 0 ? minutes / 60 / hltb : undefined;
     // Main-story achievements earned (from the labels) count too: the
     // furthest of playtime, all achievements and story steps wins.
-    const lab = isShortcut(a) ? undefined : labelInfo(a.appid, est);
+    const lab: (ReturnType<typeof labelInfo> & { missableSoon?: number; missableLeft?: number }) | undefined =
+      isShortcut(a) ? raInfo(e) : labelInfo(a.appid, est);
     const parts = [timeProgress, achProgress, lab?.storyProgress || undefined].filter((p): p is number => p !== undefined);
     const progress = parts.length ? Math.max(...parts) : undefined;
     if (achProgress !== undefined && achProgress >= 1) continue; // every achievement: done
@@ -513,6 +545,8 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         finishRate: lab?.finishRate,
         stretch: lab?.stretch,
         endingEarned: lab?.endingEarned,
+        missableSoon: lab?.missableSoon,
+        missableLeft: lab?.missableLeft,
       });
     else
       without.push({
@@ -849,6 +883,9 @@ function statsLine(appid: number): string[] {
   if (r?.finishRate !== undefined) parts.push(`${Math.round(r.finishRate)}% of players finish`);
   if (r?.stretch === "ahead") parts.push("Hard part ahead");
   else if (r?.stretch === "behind") parts.push("Past the hardest stretch");
+  // RetroAchievements sets flag missable achievements: warn before they pass
+  if (r?.missableSoon) parts.push(`${r.missableSoon} missable${r.missableSoon === 1 ? "" : "s"} coming up`);
+  else if (r?.missableLeft) parts.push(`${r.missableLeft} missable${r.missableLeft === 1 ? "" : "s"} left`);
   const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
   if (played > 0) parts.push(`${hours(played / 60)} played`);
   const last = a?.rt_last_time_played ?? 0;
