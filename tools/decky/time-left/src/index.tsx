@@ -911,6 +911,36 @@ function logoFor(appid: number): string | undefined {
   }
 }
 
+// The panel's title: the game's logo art, or its name in big type when it has
+// no logo (or the logo fails to load).
+function TitleLogo({ appid, name, lines }: { appid: number; name: string; lines: number }) {
+  const src = logoFor(appid);
+  const [bad, setBad] = useState<string>();
+  if (!src || bad === src)
+    return (
+      <FitText
+        text={name}
+        lines={lines}
+        style={{ fontSize: "2.125em", lineHeight: 1.18, fontWeight: 700, letterSpacing: "-0.02em", color: "#F5F5F5", maxWidth: "26em" }}
+      />
+    );
+  return (
+    <img
+      src={src}
+      alt={name}
+      onError={() => setBad(src)}
+      style={{
+        display: "block",
+        maxHeight: "5.5em",
+        maxWidth: "min(26em, 100%)",
+        objectFit: "contain",
+        objectPosition: "left bottom",
+        filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.55))",
+      }}
+    />
+  );
+}
+
 function heroFor(appid: number): string | undefined {
   const a = appStore.GetAppOverviewByAppID(appid);
   if (!a) return undefined;
@@ -1748,19 +1778,15 @@ function Details() {
             {/* reading order (review-final-2): title, time line, last time, NEXT, bar, odds;
                 each line rises in a moment after the one above it */}
             <div style={rise(0)}>
-              <FitText
-                text={prettyName(a.display_name)}
-                lines={endless ? 2 : 1}
-                style={{ fontSize: "1.625em", lineHeight: 1.23, fontWeight: 700, letterSpacing: "-0.015em", color: "#F5F5F5", maxWidth: "33.8em" }}
-              />
+              <TitleLogo appid={a.appid} name={prettyName(a.display_name)} lines={endless ? 2 : 1} />
             </div>
             {head && (
-              <div style={{ marginTop: "0.6em", ...rise(1) }}>
+              <div style={{ marginTop: "0.8em", ...rise(1) }}>
                 <FitText
                   text={celebrate.stepDone !== undefined && r?.storyTotal
                     ? `Part ${celebrate.stepDone + 1}${(r.storyDone ?? 0) - celebrate.stepDone > 1 ? `–${r.storyDone}` : ""} done · now part ${Math.min((r.storyDone ?? 0) + 1, r.storyTotal)} of ${r.storyTotal}`
                     : head}
-                  style={{ fontSize: "1.25em", lineHeight: 1.3, fontWeight: 600, color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}
+                  style={{ fontSize: "1.4375em", lineHeight: 1.3, fontWeight: 600, color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}
                 />
               </div>
             )}
@@ -1771,7 +1797,7 @@ function Details() {
                   lead={r?.recap ? (away ? "Previously:" : "Last time:") : undefined}
                   text={r?.recap || info!.description!}
                   lines={endless ? 3 : 2}
-                  style={{ fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6" }}
+                  style={{ fontSize: "1.3125em", lineHeight: 1.45, maxWidth: "34em", color: "#D6D6D6" }}
                 />
               </div>
             )}
