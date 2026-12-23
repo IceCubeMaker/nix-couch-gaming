@@ -124,7 +124,16 @@ let
     o.meta.choices
       or (if (o.type.name or "") == "enum" then o.type.functor.payload.values or null else null);
 
+  # Couch Settings' menu labels (menu-setting.nix), by menu id "<section id>.<option>":
+  # [ [ value label ] ... ], so both menus use the same words ("60 FPS (default)").
+  menuLabels = lib.listToAttrs (
+    lib.concatMap (
+      m: map (e: lib.nameValuePair e.id (lib.zipListsWith (v: l: [ v l ]) e.values e.labels)) m.settings
+    ) (lib.attrValues (config.gaming.emulation.menus or { }))
+  );
+
   optionMeta = s: name: o: {
+    labels = menuLabels."${s.id}.${name}" or null;
     key = lib.concatStringsSep "." ([ "gaming" ] ++ s.path ++ [ name ]);
     label = o.label or name;
     description = o.description or "";

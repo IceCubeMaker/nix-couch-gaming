@@ -19,7 +19,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "..", "guikit"))      # in the store the two files sit side by side
 sys.path.insert(0, here)
 import guikit  # noqa: E402
-from guikit import Gtk, GLib  # noqa: E402
+from guikit import Gtk, GLib, Pango  # noqa: E402
 
 
 def log(msg):
@@ -84,6 +84,10 @@ class App:
 
         win = self.win = kit.app_window(app, "Emulator Settings", 1280, 800)
         win.fullscreen()
+        # Fullscreen, the window's own title bar only repeats the header below; its close button
+        # moves into the header (and asks first when there are unsaved changes).
+        win.titlebar.set_no_show_all(True)
+        win.titlebar.hide()
         kit.pad_ui(win)
         kit.keys(win, {"esc": self.back, "tab": self.switch_panel, "space": self.save, "ctrl+q": self.quit,
                        "ctrl+s": self.save})
@@ -121,7 +125,9 @@ class App:
 
         self.save_btn = kit.button("Save & apply", lambda *_: self.save(), "primary")
         self.status = kit.label("", "gk-caption")
-        top = kit.header("Emulator Settings", "Graphics, performance and mods", self.status, self.save_btn)
+        close = kit.button("✕", lambda *_: self.quit(), "ghost icon danger")
+        close.set_tooltip_text("Close")
+        top = kit.header("Emulator Settings", "Graphics, performance and mods", self.status, self.save_btn, close)
         win.box.pack_start(top, False, False, 0)
         win.box.pack_start(kit.split(self.side, self.stack, pos=340), True, True, 0)
         win.box.pack_start(self.toast, False, False, 0)
@@ -168,14 +174,26 @@ class App:
 
     # ---------------------------------------------------------------- pages
 
+    def wrapped(self, row):
+        """A setting() row whose description wraps onto more lines instead of ending in "…"."""
+        sub = row.sub
+        sub.set_ellipsize(Pango.EllipsizeMode.NONE)
+        sub.set_line_wrap(True)
+        sub.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        sub.set_max_width_chars(90)
+        sub.set_xalign(0.0)
+        return row
+
     def control(self, opt):
         k = self.kit
         kind, value, name = opt["kind"], self.current(opt), leaf(opt["key"])
         choices = opt.get("choices")
         if kind == "bool":
             return k.switch(bool(value), lambda on, o=opt: self.change(o, bool(on)))
+        # The same words as Couch Settings: its menu labels (menu-setting.nix) where it has them.
+        labels = {str(v): label for v, label in (opt.get("labels") or [])}
         if choices:
-            keyed = [(str(c), show_value(c)) for c in choices]
+            keyed = [(str(c), labels.get(str(c), show_value(c))) for c in choices]
             by_key = {str(c): c for c in choices}
             return k.dropdown(keyed, str(value), lambda key, o=opt: self.change(o, by_key[key]))
         fkey = ".".join(opt["key"].split(".")[-3:])
@@ -183,7 +201,7 @@ class App:
             opts = FLOAT_CHOICES[fkey]
             if float(value) not in [v for v, _ in opts]:
                 opts = opts + [(float(value), show_value(value))]
-            keyed = [(str(v), label) for v, label in opts]
+            keyed = [(str(v), labels.get(str(v), label)) for v, label in opts]
             by_key = {str(v): v for v, _ in opts}
             return k.dropdown(keyed, str(float(value)), lambda key, o=opt: self.change(o, by_key[key]))
         if kind == "int" and isinstance(value, int):
@@ -196,10 +214,7 @@ class App:
         k = self.kit
         rows = []
         for opt in s["options"]:
-            sub = opt.get("description", "")
-            if len(sub) > 180:
-                sub = sub[:177].rsplit(" ", 1)[0] + "…"
-            rows.append(k.setting(opt["label"], sub, self.control(opt)))
+            rows.append(self.wrapped(k.setting(opt["label"], opt.get("description", ""), self.control(opt))))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=k.token("gap"))
         box.pack_start(k.group(f"{s['title']}  ·  {s['sub']}", rows), False, False, 0)
         sc = k.scrolled(box, 400, 4000)
@@ -328,10 +343,7 @@ class App:
                 else:
                     variant = (m.get("variants") or [None])[-1] if "hd" not in (m.get("variants") or []) else "hd"
                     right = k.button("Install", lambda *_, g=g, m=m, v=variant: self.install(g, m, v), "tonal")
-                sub = why or (m.get("note") or "")
-                if len(sub) > 160:
-                    sub = sub[:157].rsplit(" ", 1)[0] + "…"
-                rows.append(k.setting(m["name"], sub, right))
+                rows.append(self.wrapped(k.setting(m["name"], why or (m.get("note") or ""), right)))
             self.mods_box.pack_start(k.group(f"{g['name']}  ·  {g['platform']}", rows), False, False, 0)
         self.mods_box.show_all()
 
