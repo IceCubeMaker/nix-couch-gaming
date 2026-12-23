@@ -957,6 +957,10 @@ const DRIFT_CSS = `@keyframes timeLeftDrift {
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: scale(0.96) translateY(-4px); }
 }
+@keyframes timeLeftCharacter {
+  from { opacity: 0; transform: translateX(2em) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes timeLeftRise {
   from { opacity: 0; transform: translateY(0.5em); }
   to { opacity: 1; transform: none; }
@@ -1413,6 +1417,27 @@ function useAccent(appid?: number): string {
   return (appid && accentCache.get(appid)) || ACCENT_FALLBACK;
 }
 
+// The game's character art (a transparent cut-out) from the backend, cached.
+const getCharacter = callable<[appid: number], string>("get_character");
+const characterCache = new Map<number, string>();
+function useCharacter(appid?: number): string | undefined {
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (!appid || characterCache.has(appid)) return;
+    let gone = false;
+    getCharacter(appid)
+      .then((url) => {
+        characterCache.set(appid, url);
+        if (!gone) rerender((n) => n + 1);
+      })
+      .catch(() => characterCache.set(appid, ""));
+    return () => {
+      gone = true;
+    };
+  }, [appid]);
+  return (appid && characterCache.get(appid)) || undefined;
+}
+
 // Your newest screenshot of this game, only if taken within 3 days of your
 // last session (an old one says nothing about where you are).
 function useOwnScreenshot(appid?: number, last?: number): string | undefined {
@@ -1609,7 +1634,10 @@ function Details() {
   const endless = shown ? state.endless.find((x) => x.appid === shown) : undefined;
   const accent = useAccent(shown);
   const last = a ? lastPlayed(a) : 0;
-  const shot = useOwnScreenshot(r || endless ? shown : undefined, last);
+  // character art on the right when the game has it, else your screenshot
+  const character = useCharacter(shown);
+  const ownShot = useOwnScreenshot(r || endless ? shown : undefined, last);
+  const shot = character ? undefined : ownShot;
   const head = r
     ? panelHeadline(r)
     : endless?.weekHours
@@ -1702,6 +1730,7 @@ function Details() {
               flex: 1,
               minWidth: 0,
               alignSelf: "flex-end",
+              zIndex: 1, // above the character art, which it partly overlaps
               textShadow: "0 2px 12px rgba(0,0,0,0.6)",
               animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : undefined,
             }}
@@ -1751,10 +1780,35 @@ function Details() {
               </div>
             ) : null}
           </div>
+          {/* the character stands behind the panel on the right, a little
+              taller than its text, fading out at the floor; the bar's end,
+              NEXT and the facts overlap it */}
+          {character && (
+            <img
+              key={`c${shown}`}
+              src={character}
+              style={{
+                position: "absolute",
+                right: "max(1.5vw, calc(100vw - 177.78vh + 1.5vw))",
+                bottom: 0,
+                height: "112%",
+                maxWidth: "46%",
+                objectFit: "contain",
+                objectPosition: "right bottom",
+                zIndex: 0,
+                pointerEvents: "none",
+                maskImage: "linear-gradient(to bottom, black 72%, transparent 100%)",
+                WebkitMaskImage: "linear-gradient(to bottom, black 72%, transparent 100%)",
+                filter: "drop-shadow(0 0.75em 2em rgba(0,0,0,0.45))",
+                animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftCharacter 0.7s cubic-bezier(0.22, 1, 0.36, 1) both",
+              }}
+            />
+          )}
           {(shot || facts.length > 0) && (
             <div
               style={{
                 position: "relative",
+                zIndex: 1,
                 alignSelf: "flex-end",
                 flexShrink: 0,
                 width: "20em",

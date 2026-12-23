@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import http.cookiejar
 import html
 import json
@@ -1166,6 +1167,17 @@ class Plugin:
             self.extended[key] = int(minutes)
         self._write_json(self.extended_path, self.extended)
         return dict(self.extended)
+
+    async def get_character(self, appid: int) -> str:
+        """A game's character art (a transparent PNG cut-out), shown on the
+        home panel's right side in place of the screenshot: characters/
+        <appid>.png in the settings folder, as a data URL ("" if none)."""
+        path = os.path.join(self.settings_dir, "characters", f"{int(appid)}.png")
+        try:
+            with open(path, "rb") as f:
+                return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+        except OSError:
+            return ""
 
     def _mark_finished(self, appid, finished=True):
         """Finished (dated, and no longer set aside) or back to unfinished."""
