@@ -17,7 +17,14 @@
 stdenv.mkDerivation (finalAttrs: {
   pname = "decky-couch-settings";
   version = "0.1.0";
-  src = lib.cleanSource ./.;
+  # A local pnpm install/build leaves node_modules and dist here; keep them
+  # out of the build (they are in .gitignore too).
+  src = lib.cleanSourceWith {
+    src = ./.;
+    filter = path: type: lib.cleanSourceFilter path type
+      && baseNameOf path != "node_modules"
+      && baseNameOf path != "dist";
+  };
 
   pnpmDeps = fetchPnpmDeps {
     inherit (finalAttrs) pname version src;
