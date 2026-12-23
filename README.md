@@ -137,6 +137,14 @@ imports = [ (couch-gaming.lib.settingsFile ./game-settings.json) ];
 After saving it runs `sudo -n nixos-rebuild boot`, so the player needs
 passwordless sudo for `nixos-rebuild` (see `gaming.settingsApp.rebuildCommand`).
 
+The app assumes your configuration lives in `/etc/nixos` and is rebuilt
+from there: in a flake the JSON path is evaluated from a store copy, which
+the app maps back to `/etc/nixos/<same relative path>` to write to, and the
+default `rebuildCommand` runs `nixos-rebuild boot` without `--flake`, i.e.
+on `/etc/nixos` itself. If your config is elsewhere, keep the settings file
+path inside `/etc/nixos` (or a symlink there) and set `rebuildCommand` to
+your own rebuild.
+
 The window itself (`tools/game-settings/game-settings-gui.py`) is built on the
 guikit GTK library, which this flake does not package: install it yourself and
 set `gaming.settingsApp.guiCommand` to its path. Until then the app stays off,

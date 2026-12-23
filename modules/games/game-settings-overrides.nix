@@ -8,6 +8,10 @@
 #   with flakes:    (inputs.gaming.lib.settingsFile ./game-settings.json)
 #   without flakes: ((import (gaming + "/lib.nix")).settingsFile ./game-settings.json)
 #
+# Assumes the config lives in /etc/nixos: a store path is mapped back to
+# /etc/nixos/<same relative path> (livePath below), and the default rebuild
+# is `nixos-rebuild boot` without --flake.
+#
 # The file maps full option paths to values, e.g.
 #   { "gaming.emulation.dolphin.settings.internalResolution": 4 }
 # Each is set with mkOverride 90, one step stronger than a plain

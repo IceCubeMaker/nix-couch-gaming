@@ -63,7 +63,9 @@ in
 ```
 
 `settingsFile` tells the Emulator Settings app which JSON file to write; a
-missing file simply means no overrides. The overlay only adds the two Decky
+missing file simply means no overrides. The app writes to and rebuilds the
+configuration in `/etc/nixos` (see the README's "Emulator Settings app"
+section), so keep the file there. The overlay only adds the two Decky
 plugins as `pkgs` attributes — `gaming.decky` builds them itself, so most
 configurations do not need it.
 
