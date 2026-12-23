@@ -236,13 +236,20 @@ end
 -- the ROM art-fit script; a real file placed by hand is never overwritten.
 function M.wideFromHero(gridId, gridDir)
   local function q(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
-  local hero = gridDir .. "/" .. gridId .. "_hero.jpg"
   local out = gridDir .. "/" .. gridId .. ".jpg"
-  local f = io.open(out, "rb")
-  if f then f:close() return end
-  f = io.open(hero, "rb")
-  if not f then return end
-  f:close()
+  -- a wide capsule of either type already there (by hand, or an earlier run)
+  for _, p in ipairs({ out, gridDir .. "/" .. gridId .. ".png" }) do
+    local f = io.open(p, "rb")
+    if f then f:close() return end
+  end
+  -- fetch() saves the hero as _hero.png; a hand-placed one may be a .jpg
+  local hero
+  for _, ext in ipairs({ "png", "jpg" }) do
+    local p = gridDir .. "/" .. gridId .. "_hero." .. ext
+    local f = io.open(p, "rb")
+    if f then f:close() hero = p break end
+  end
+  if not hero then return end
   local part = out .. ".part.jpg"
   os.execute(
     ("magick %s -strip \\( -clone 0 -resize 92x43^ -gravity center -extent 92x43 -blur 0x2 -resize 920x430! -fill black -colorize 35%% \\) \\( -clone 0 -resize 920x430 \\) -delete 0 -gravity center -composite -quality 88 %s && mv -f %s %s 2>/dev/null")
