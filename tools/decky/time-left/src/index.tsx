@@ -172,13 +172,45 @@ function useAssets() {
 // A picture's natural size once loaded, null if it failed to load.
 const imageSizes = new Map<string, { w: number; h: number } | null>();
 const imageLoads = new Map<string, Promise<void>>();
-function loadImage(src: string): Promise<void> {
+// Logos often sit on a canvas with wide empty margins (Into the Breach's is
+// a thin strip in the middle): their drawn part, [left, top, right, bottom]
+// as fractions, so they are sized and placed by what is visible.
+const imageTrims = new Map<string, number[]>();
+function visibleBox(img: HTMLImageElement): number[] | undefined {
+  try {
+    const w = 128, h = Math.max(1, Math.round((128 * img.naturalHeight) / img.naturalWidth));
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0, w, h);
+    const px = g.getImageData(0, 0, w, h).data;
+    let l = w, t = h, r = -1, b = -1;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (px[(y * w + x) * 4 + 3] > 16) {
+          if (x < l) l = x;
+          if (x > r) r = x;
+          if (y < t) t = y;
+          if (y > b) b = y;
+        }
+    if (r < l || b < t) return undefined;
+    // a pixel's worth of slack on each side (the downscale blurs the edge)
+    return [Math.max(0, (l - 1) / w), Math.max(0, (t - 1) / h), Math.min(1, (r + 2) / w), Math.min(1, (b + 2) / h)];
+  } catch {
+    return undefined; // a picture from another origin can't be read
+  }
+}
+function loadImage(src: string, trim = false): Promise<void> {
   let load = imageLoads.get(src);
   if (!load) {
     load = new Promise<void>((done) => {
       const img = new Image();
       img.onload = () => {
-        imageSizes.set(src, img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null);
+        const box = trim && img.naturalWidth > 0 ? visibleBox(img) : undefined;
+        if (box) imageTrims.set(src, box);
+        const [l, t, r, b] = box ?? [0, 0, 1, 1];
+        imageSizes.set(src, img.naturalWidth > 0 ? { w: img.naturalWidth * (r - l), h: img.naturalHeight * (b - t) } : null);
         done();
       };
       img.onerror = () => {
@@ -916,14 +948,23 @@ function followFocus() {
 
 // No-Intro's "Legend of Zelda, The - The Minish Cap" -> "The Legend of
 // Zelda: The Minish Cap" (ROM tiles keep their file names).
-const prettyName = (name: string) =>
-  name
-    // a ROM file's own extension in its tile name ("Skyward Sword .nkit")
-    .replace(/\s*\.(nkit|iso|rvz|xci|nsp|wbfs|gcm|z64|n64|nds|3ds|gba|gbc|gb|sfc|smc|nes)$/i, "")
+// A ROM file's extension(s) at the end of a tile name ("Skyward Sword
+// .nkit", "… .nkit.iso"). Keep in step with _ROM_SUFFIX in main.py, which
+// strips the same before the HowLongToBeat/Wikipedia/RetroAchievements
+// lookups (the extensions of modules/emulation/platforms.nix, plus .nkit).
+const ROM_SUFFIX =
+  /(\s*\.(nkit|iso|rvz|gcz|ciso|gcm|wbfs|wad|rpx|wua|wud|wux|nsp|xci|nca|nes|unf|unif|sfc|smc|n64|z64|v64|gb|gbc|gba|nds|3ds|cia|cci|zip|7z))+$/i;
+const prettyName = (name: string) => {
+  const clean = name
+    .replace(ROM_SUFFIX, "")
+    .replace(/[™®©]/g, "")
     .replace(/\s*[([][^)\]]*[)\]]/g, "")
     .replace(/^(.*?), (The|A|An)\b/, "$2 $1")
-    .replace(/ - /g, ": ")
     .trim();
+  // the first " - " is the subtitle's colon; later ones stay dashes
+  // ("Pokemon: Yellow Version – Special Pikachu Edition")
+  return clean.replace(" - ", ": ").replace(/ - /g, " – ");
+};
 
 // A story game's headline moves with its progress: early on what's done
 // ("4 h in"), in the middle only the next story step, near the end what's
@@ -933,7 +974,7 @@ const EARLY_PROGRESS = 0.35;
 const LATE_PROGRESS = 0.65;
 function headline(r: Ranked): string | undefined {
   if (r.endingEarned) return "Ending reached · finished?";
-  if (r.overdue) return "Past the estimate · finished?";
+  if (r.overdue) return "Longer than expected · finished?";
   if (r.hoursLeft === undefined) return undefined;
   const p = r.progress ?? 0;
   if (p < EARLY_PROGRESS) return `${hours((r.minutes ?? 0) / 60)} in`;
@@ -978,10 +1019,20 @@ function logoFor(appid: number): string | undefined {
 // The panel's title: the game's logo art (already loaded, see the panel), or
 // its name in big type when it has no logo or the logo stands by the
 // character art instead.
-function TitleLogo({ name, lines, logo, size, shrink = 1 }: {
-  name: string; lines: number; logo?: string; size?: { w: number; h: number } | null; shrink?: number;
+// Draw only a logo's visible part (see imageTrims); its size already is.
+const trimStyle = (src?: string): any => {
+  const t = src ? imageTrims.get(src) : undefined;
+  return t ? { objectViewBox: `inset(${t[1] * 100}% ${(1 - t[2]) * 100}% ${(1 - t[3]) * 100}% ${t[0] * 100}%)` } : {};
+};
+function TitleLogo({ name, lines, logo, size, shrink = 1, fit = 1 }: {
+  name: string; lines: number; logo?: string; size?: { w: number; h: number } | null; shrink?: number; fit?: number;
 }) {
-  if (!logo || !size)
+  // Too small to read (a short page shrank it and the panel's font, or a
+  // very wide logo): the name as text instead; shrink 0 asks for that
+  // outright. In unscaled em (the panel's font times `fit`): under 3.5em,
+  // about 56 px at 720p, logos (often with empty margins) got illegible.
+  const tall = Math.min(8 * shrink, (24 * size?.h!) / (size?.w || 1)) * fit;
+  if (!logo || !size || shrink < 0.5 || tall < 3.5)
     return (
       <FitText
         text={name}
@@ -1002,6 +1053,7 @@ function TitleLogo({ name, lines, logo, size, shrink = 1 }: {
         aspectRatio: `${size.w} / ${size.h}`,
         objectFit: "contain",
         objectPosition: "left bottom",
+        ...trimStyle(logo),
         filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.55))",
       }}
     />
@@ -1573,7 +1625,7 @@ const getCharacter = callable<[appid: number, key: string], Character>("get_char
 const characterKey = (appid: number) => {
   const a = appStore.GetAppOverviewByAppID(appid);
   if (!a || !isShortcut(a)) return "";
-  const name = String(a.display_name ?? "").toLowerCase().replace(/\.(nkit|iso|rvz|xci|nsp)$/, "");
+  const name = String(a.display_name ?? "").toLowerCase().replace(ROM_SUFFIX, "");
   return "title:" + name.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 };
 // "none yet" (url "") is asked again after a few minutes (art can be added any time)
@@ -1599,15 +1651,6 @@ function loadCharacter(appid: number) {
       const url = c?.url ?? "";
       // decoded before it is shown: its size places it (and the logo)
       if (url) await loadImage(url);
-      // at most CHARACTER_KEEP pictures (data URLs, can be MBs each):
-      // a Map keeps insertion order, so the first entry is the oldest
-      while (characterCache.size >= CHARACTER_KEEP) {
-        const [oldest, old] = characterCache.entries().next().value!;
-        characterCache.delete(oldest);
-        forgetPicture(old.url);
-      }
-      // a picture that didn't decode is not kept either
-      if (url && !imageSizes.get(url)) forgetPicture(url);
       characterCache.set(appid, {
         url: url && imageSizes.get(url) ? url : "",
         flip: !!c?.flip,
@@ -1615,6 +1658,16 @@ function loadCharacter(appid: number) {
         layout: c?.layout ?? {},
         at: Date.now(),
       });
+      // a picture that didn't decode is not kept either
+      if (url && !imageSizes.get(url)) forgetPicture(url);
+      // At most CHARACTER_KEEP pictures (data URLs, can be MBs each). A Map
+      // keeps insertion order, so the first entry is the oldest; the new
+      // one is set first, so a picture it shares with an evicted game stays.
+      while (characterCache.size > CHARACTER_KEEP) {
+        const [oldest, old] = characterCache.entries().next().value!;
+        characterCache.delete(oldest);
+        forgetPicture(old.url);
+      }
     })
     .catch(() => characterCache.set(appid, { url: "", flip: false, at: Date.now() }))
     .finally(() => {
@@ -1634,9 +1687,12 @@ function loadAssets(appid: number): Promise<unknown> {
   loadAccent(appid);
   loadCharacter(appid);
   const logo = logoFor(appid);
-  return Promise.all([loadDetails(appid), logo ? loadImage(logo) : null]);
+  return Promise.all([loadDetails(appid), logo ? loadImage(logo, true) : null]);
 }
+// games whose load is scheduled but not started (see Details): not ready
+const assetsScheduled = new Set<number>();
 const assetsReady = (appid: number) => {
+  if (assetsScheduled.has(appid)) return false;
   const logo = logoFor(appid);
   // failed details count as here only while no retry is on its way
   const details = detailsCache.has(appid) || (detailsFailed.has(appid) && !detailsLoads.has(appid));
@@ -1750,12 +1806,13 @@ function StoryBar({ r, accent, notStarted, celebrate }: {
       if (marks.has(i + 1)) parts.push(<div key={`m${i}`} style={{ display: "contents" }}>{diamond(!!marks.get(i + 1))}</div>);
     }
   }
+  // scrolls (FitText) when even the whole width under the bar is too narrow
   const label = odds && (
-    <span style={{ whiteSpace: "nowrap", animation: `timeLeftRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${fillsEnd + 0.15}s both`, display: "inline-block" }}>
-      {celebrate?.milestonePassed && <span style={{ color: "#F5F5F5", fontWeight: 600 }}>Milestone passed · </span>}
-      <span style={{ fontWeight: 700, color: "#F5F5F5" }}>{odds.ratio}</span>
-      {odds.rest}
-    </span>
+    <FitText
+      lead={`${celebrate?.milestonePassed ? "Milestone passed · " : ""}${odds.ratio}`}
+      text={odds.rest.trim()}
+      style={{ animation: `timeLeftRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${fillsEnd + 0.15}s both` }}
+    />
   );
   // the label starts at its diamond on the left half of the bar, ends at it on the right half
   const anchorRight = nextX !== undefined && nextX > 0.5;
@@ -1774,7 +1831,7 @@ function StoryBar({ r, accent, notStarted, celebrate }: {
           // (it stops short of "Credits" at the end, when that is shown)
           <div style={{ position: "absolute", inset: credits ? "0 5em 0 0" : 0, display: "flex", justifyContent: anchorRight ? "flex-end" : "flex-start" }}>
             {nextX !== undefined && !anchorRight && <span style={{ flex: `0 1 calc(${nextX * 100}% - 0.5em)` }} />}
-            <span style={{ flexShrink: 0 }}>{label}</span>
+            <div style={{ flex: "0 1 auto", minWidth: 0 }}>{label}</div>
             {nextX !== undefined && anchorRight && <span style={{ flex: `0 1 calc(${(1 - nextX) * 100}% - 0.5em)` }} />}
           </div>
         )}
@@ -1806,6 +1863,7 @@ type Box = { left: number; top: number; width: number; height: number };
 type PanelSize = { width: number; height: number; em: number; vw: number; vh: number };
 // Waiting longer than this for a game's assets shows it anyway.
 const ASSET_WAIT_MS = 700;
+const ASSET_WAIT_FIRST_MS = 1500;
 function figureBox(c: Character, size: { w: number; h: number }, p: PanelSize): Box {
   const l = c.layout ?? {};
   const [cl, ct, cr, cb] = c.crop ?? [0, 0, 1, 1];
@@ -1892,18 +1950,27 @@ function Details() {
   useEffect(() => {
     if (!appid) return;
     let gone = false;
-    // a moment first, hidden by the leave animation: scrolling along a row
-    // must not fetch every game passed (the focus itself waits 500 ms)
-    const load = setTimeout(
-      () =>
-        loadAssets(appid).then(async () => {
-          for (const id of neighbours(appid)) if (!gone) await loadAssets(id);
-        }),
-      120,
-    );
-    const t = setTimeout(() => setWaited(appid), ASSET_WAIT_MS);
+    // A moment first, inside the leave animation: scrolling along a row
+    // must not fetch every game passed (setFocus already waits for focus to
+    // dwell 500 ms on a tile; this covers focus set any other way). With
+    // reduced motion there is no leave animation to hide it: load at once.
+    const quick = reducedMotion(ref.current);
+    assetsScheduled.add(appid);
+    const start = () => {
+      assetsScheduled.delete(appid);
+      loadAssets(appid).then(async () => {
+        for (const id of neighbours(appid)) if (!gone) await loadAssets(id);
+      });
+    };
+    const load = quick ? undefined : setTimeout(start, 120);
+    if (quick) start();
+    // never asked for its character yet (a first visit, the art may still
+    // be downloading): wait longer for it before showing the game
+    const wait = characterCache.has(appid) ? ASSET_WAIT_MS : ASSET_WAIT_FIRST_MS;
+    const t = setTimeout(() => setWaited(appid), wait);
     return () => {
       gone = true;
+      assetsScheduled.delete(appid);
       clearTimeout(load);
       clearTimeout(t);
     };
@@ -1939,7 +2006,9 @@ function Details() {
   const rise = (i: number) => (leaving || !ready ? {} : { animation: `timeLeftRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) ${i * 0.045}s both` });
   const year = info?.released?.match(/\d{4}/)?.[0];
   const facts = r || endless
-    ? [played > 0 ? `${hours(played / 60)} played` : "", last > 0 ? ago(last) : ""].filter(Boolean)
+    ? played > 0
+      ? [`${hours(played / 60)} played`, last > 0 ? ago(last) : ""].filter(Boolean)
+      : last > 0 ? [`last played ${ago(last)}`] : []
     : [info?.developer ?? "", year ?? ""].filter(Boolean);
   const ref = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
@@ -1953,7 +2022,7 @@ function Details() {
   // a ratio would bounce; stepping only down settles. A new game or a new
   // panel size starts again from 100%.
   const [fit, setFit] = useState(1);
-  // and then the title logo, to 40% of its height
+  // and then the title logo (0: the name as text instead)
   const [titleShrink, setTitleShrink] = useState(1);
   const [panel, setPanel] = useState<PanelSize>();
   const fitKey = useRef("");
@@ -1990,10 +2059,19 @@ function Details() {
   // when it would collide with the text (a narrow screen), and stays there.
   const logoSrc = shown ? logoFor(shown) : undefined;
   const logoSize = logoSrc ? imageSizes.get(logoSrc) : undefined;
+  // Art that arrives after the game was shown (a slow first download):
+  // the character fades in, but the logo stays the title and the text
+  // keeps its width for this visit; the next visit lays it out with art.
+  const [shownBare, setShownBare] = useState<number>();
+  useLayoutEffect(() => setShownBare(undefined), [shown]);
+  useLayoutEffect(() => {
+    if (ready && shown && !hit?.url && shownBare !== shown) setShownBare(shown);
+  });
+  const artLaidOut = !!character && shownBare !== shown;
   const wanted: "head" | "legs" | "title" | "none" =
     !logoSize || layout.logo === "none"
       ? "none"
-      : character && layout.logo !== "title"
+      : artLaidOut && layout.logo !== "title"
         ? layout.logo === "legs" ? "legs" : "head"
         : "title";
   const placeKey = `${shown}|${panelKey}`;
@@ -2001,6 +2079,12 @@ function Details() {
   const spot = (wanted === "head" || wanted === "legs") && placed?.key === placeKey && placed.spot === "title" ? "title" : wanted;
   const figureSize = character ? imageSizes.get(character.url) : undefined;
   const fig = character && figureSize && panel ? figureBox(character, figureSize, panel) : undefined;
+  // The title and the description stop 1em short of the figure (the title
+  // then scrolls, the description wraps): over a busy character they were
+  // hard to read (4:3). NEXT, the bar and the facts may still overlap it.
+  // Never narrower than 14em; the column starts at the 2.8vw padding.
+  const textCap =
+    artLaidOut && fig && panel ? { maxWidth: Math.max(14 * panel.em, fig.left - panel.em - 2.8 * panel.vw) } : {};
   useLayoutEffect(() => {
     const el = ref.current;
     const view = el?.ownerDocument.defaultView as any;
@@ -2017,13 +2101,14 @@ function Details() {
     const room = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     const columns = [...el.children].filter((c) => view.getComputedStyle(c).position !== "absolute");
     const need = Math.max(0, ...columns.map((c) => (c as HTMLElement).scrollHeight));
-    // a title logo gives way first (to 60% of its height), then the font,
-    // then the logo again: a tall logo must not shrink every line of text
+    // a title logo gives way first (to 80% of its height), then the font,
+    // then the logo turns into the name as text: a tall logo must not
+    // shrink every line of text, nor end up too small to read
     const logoTitle = spot === "title" && !!logoSrc;
     if (need <= room + 1) return;
-    if (logoTitle && titleShrink > 0.6) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
+    if (logoTitle && titleShrink > 0.8) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
     else if (fit > 0.7) setFit(Math.max(0.7, Math.round((fit - 0.05) * 100) / 100));
-    else if (logoTitle && titleShrink > 0.4) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
+    else if (logoTitle && titleShrink > 0) setTitleShrink(0); // the name as text instead
   }, [fit, titleShrink, shown, info, shot, panelKey, spot]);
   // Place the logo by the character, measured against the text as laid out
   // (before the first paint of the game, so it never jumps).
@@ -2038,7 +2123,9 @@ function Details() {
     const obstacles: Box[] = [];
     const doc = el.ownerDocument;
     const view = doc.defaultView!;
+    let titleRects = 0;
     for (const child of column.children) {
+      if (child === column.children[1]) titleRects = obstacles.length;
       // where the line will rest: without its rise-in shift (measured
       // mid-entrance, the result would change as it moves)
       const t = view.getComputedStyle(child).transform;
@@ -2060,6 +2147,12 @@ function Details() {
       }
       child.querySelectorAll('img, [role="img"]').forEach((e) => add(e.getBoundingClientRect()));
     }
+    if (column.children.length === 1) titleRects = obstacles.length;
+    // The name as text is the first line: a logo level with it and just to
+    // its right reads as the title twice (Ocarina of Time), so it keeps
+    // 4em more distance sideways (it may sit above it as before).
+    for (const o of obstacles.slice(0, titleRects))
+      obstacles.push({ left: o.left, top: o.top - 0.5 * panel.em, width: o.width + 4 * panel.em, height: o.height + 0.5 * panel.em });
     if (factsRef.current) obstacles.push(local(factsRef.current.getBoundingClientRect()));
     const padLeft = parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).paddingLeft) || 0;
     // over the legs rarely clears the text on a 16:9 panel: then beside the head
@@ -2127,11 +2220,11 @@ function Details() {
           >
             {/* reading order (review-final-2): title, time line, last time, NEXT, bar, odds;
                 each line rises in a moment after the one above it */}
-            <div style={rise(0)}>
-              <TitleLogo name={prettyName(a.display_name)} lines={endless || notStarted ? 2 : 1} logo={spot === "title" ? logoSrc : undefined} size={logoSize} shrink={titleShrink} />
+            <div style={{ ...textCap, ...rise(0) }}>
+              <TitleLogo name={prettyName(a.display_name)} lines={endless || notStarted ? 2 : 1} logo={spot === "title" ? logoSrc : undefined} size={logoSize} shrink={titleShrink} fit={fit} />
             </div>
             {head && (
-              <div style={{ marginTop: "0.8em", ...rise(1) }}>
+              <div style={{ marginTop: "0.8em", ...textCap, ...rise(1) }}>
                 <FitText
                   text={celebrate.stepDone !== undefined && r?.storyTotal
                     ? `Part ${celebrate.stepDone + 1}${(r.storyDone ?? 0) - celebrate.stepDone > 1 ? `–${r.storyDone}` : ""} done · now part ${Math.min((r.storyDone ?? 0) + 1, r.storyTotal)} of ${r.storyTotal}`
@@ -2142,7 +2235,7 @@ function Details() {
             )}
             {/* once started: where you left off; before that, the store blurb */}
             {(r?.recap || info?.description) && (
-              <div style={{ marginTop: "0.7em", ...rise(2) }}>
+              <div style={{ marginTop: "0.7em", ...textCap, ...rise(2) }}>
                 <FitText
                   lead={r?.recap ? (away ? "Previously:" : "Last time:") : undefined}
                   text={r?.recap || info!.description!}
@@ -2191,6 +2284,16 @@ function Details() {
             >
               <img
                 src={character.url}
+                // decoded fine in the plugin's window but not here (a
+                // truncated data URL): no art rather than a broken image
+                onError={() => {
+                  const c = shown && characterCache.get(shown);
+                  if (c) {
+                    characterCache.set(shown!, { ...c, url: "" });
+                    forgetPicture(character.url);
+                    assetsChanged();
+                  }
+                }}
                 style={{
                   display: "block",
                   width: "100%",
@@ -2218,6 +2321,7 @@ function Details() {
                 ...logoBoxNow,
                 zIndex: 2,
                 objectFit: "contain",
+                ...trimStyle(logoSrc),
                 pointerEvents: "none",
                 filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.6))",
                 animation: exit ?? (ready ? "timeLeftFade 0.5s ease-out 0.15s both" : undefined),
@@ -2542,9 +2646,11 @@ function Content() {
       <PanelSection title="Closest to done">
         {state.ranked.slice(0, ROW_SIZE).map((r) => (
           <PanelSectionRow key={r.appid}>
+            // the whole row is the button (named for the game): beside a long
+            // name and description an inline "…" button was pushed off the
+            // panel's right edge
             <ButtonItem
-              layout="inline"
-              label={r.name}
+              layout="below"
               description={
                 headline(r)?.startsWith("Next") && r.nextStep
                   ? `Next: ${r.nextStep} · ~${hours(r.minutesToNext! / 60)}`
@@ -2553,7 +2659,7 @@ function Content() {
               }
               onClick={() => options(r, false)}
             >
-              …
+              {r.name}
             </ButtonItem>
           </PanelSectionRow>
         ))}
@@ -2563,12 +2669,11 @@ function Content() {
           {state.endless.slice(0, ROW_SIZE).map((r) => (
             <PanelSectionRow key={r.appid}>
               <ButtonItem
-                layout="inline"
-                label={r.name}
+                layout="below"
                 description={r.weekHours ? `${hours(r.weekHours)} lately` : undefined}
                 onClick={() => options(r, true)}
               >
-                …
+                {r.name}
               </ButtonItem>
             </PanelSectionRow>
           ))}
@@ -2578,8 +2683,8 @@ function Content() {
         <PanelSection title="Marked finished">
           {finishedNames.map((f) => (
             <PanelSectionRow key={f.appid}>
-              <ButtonItem layout="inline" label={f.name} onClick={() => finishedOptions(f)}>
-                …
+              <ButtonItem layout="below" onClick={() => finishedOptions(f)}>
+                {f.name}
               </ButtonItem>
             </PanelSectionRow>
           ))}
@@ -2589,7 +2694,7 @@ function Content() {
         <PanelSection title="Set aside">
           {asideNames.map((f) => (
             <PanelSectionRow key={f.appid}>
-              <ButtonItem layout="inline" label={f.name} onClick={() => aside(f.appid, false)}>
+              <ButtonItem layout="below" label={f.name} onClick={() => aside(f.appid, false)}>
                 Back on the list
               </ButtonItem>
             </PanelSectionRow>

@@ -47,7 +47,9 @@ def _ra_type(achievement):
 # Records before version 2 lack the review score and searched No-Intro names
 # as they are (so "Legend of Zelda, The - ..." found nothing): looked up again
 # once nothing newer waits.
-_HLTB_RECORD_VERSION = 2
+# 3: names lose a ROM file extension before the search; records without a
+# match from before are asked again once (matched ones are kept)
+_HLTB_RECORD_VERSION = 3
 _TAGS_URL = "https://store.steampowered.com/tagdata/populartags/english"
 # Steam store tags that make a game endless (no story to finish) when among
 # its five most voted. Non-Steam tiles have no tags; _ENDLESS_NAMES covers them.
@@ -94,8 +96,18 @@ _RA_CONSOLES = {
 }
 
 
+# A ROM file's extension(s) at the end of a tile name ("Skyward Sword .nkit",
+# "… .nkit.iso"): the extensions of modules/emulation/platforms.nix plus
+# .nkit. Keep in step with ROM_SUFFIX in src/index.tsx (the shown name).
+_ROM_SUFFIX = re.compile(
+    r"(\s*\.(nkit|iso|rvz|gcz|ciso|gcm|wbfs|wad|rpx|wua|wud|wux|nsp|xci|nca|nes|unf|unif|sfc|smc"
+    r"|n64|z64|v64|gb|gbc|gba|nds|3ds|cia|cci|zip|7z))+$",
+    re.IGNORECASE,
+)
+
+
 def _clean_name(name):
-    name = str(name or "")
+    name = _ROM_SUFFIX.sub("", str(name or ""))
     name = re.sub(r"[™®©]", "", name)
     name = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", name)
     name = re.sub(r"\s+Demo\s*$", "", name, flags=re.IGNORECASE)
@@ -907,7 +919,11 @@ class Plugin:
         """
         appid = int(appid)
         record = self.details.get(str(appid))
-        if isinstance(record, dict) and time.time() - float(record.get("fetched", 0)) < _CACHE_7_DAYS:
+        # ROM tiles' records from before v3 searched Wikipedia with the file
+        # extension in the name, or took an article about something else
+        # (Pikachu for Pokémon Yellow): fetched again
+        current = appid < 2**31 or (isinstance(record, dict) and record.get("v", 1) >= 3)
+        if isinstance(record, dict) and current and time.time() - float(record.get("fetched", 0)) < _CACHE_7_DAYS:
             return record
         try:
             if appid < 2**31:
@@ -947,13 +963,13 @@ class Plugin:
         }
 
     def _fetch_tile_details(self, appid, name):
-        record = {"fetched": time.time()}
+        record = {"fetched": time.time(), "v": 3}
         title = _hltb_query(name)
         if title:
-            try:
-                record["description"] = self._wikipedia_summary(title)
-            except Exception:
-                pass
+            # a failed lookup (Wikipedia's 429 rate limit, offline) is not
+            # kept for a week as "no description": get_details reports it
+            # and the panel asks again on a later visit
+            record["description"] = self._wikipedia_summary(title)
         game = self.ra_cache.get("games", {}).get(str(appid), {})
         game_id = int(game.get("game", 0) or 0) if isinstance(game, dict) else 0
         if game_id and self.ra_key:
@@ -1037,17 +1053,30 @@ class Plugin:
             hits = json.loads(response.read().decode("utf-8")).get("query", {}).get("search", [])
         wanted = _normalize_ra_name(title)
         pages = [hit["title"] for hit in hits if not hit["title"].lower().startswith("list of")]
-        # the article named like the game, else the first that isn't a list
-        page = next((p for p in pages if _normalize_ra_name(re.sub(r"\s*\(.*\)", "", p)) == wanted), None)
-        page = page or (pages[0] if pages else None)
-        if not page:
-            return ""
-        url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(page.replace(" ", "_"), safe="")
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
-            summary = json.loads(response.read().decode("utf-8"))
-        if summary.get("type") == "disambiguation":
-            return ""
-        return str(summary.get("extract") or "").strip()
+        # The article named like the game first, then the hits sharing the
+        # most words with the title, "(video game)" pages ahead of others.
+        # The first whose summary is about one video game wins: the top hit
+        # for Pokémon Yellow was Pikachu (a species), and a series article
+        # describes no game in particular.
+        bare = lambda p: _normalize_ra_name(re.sub(r"\s*\(.*\)", "", p))
+        words = set(wanted.split())
+        pages.sort(key=lambda p: (bare(p) != wanted, -len(words & set(bare(p).split())), "video game" not in p.lower()))
+        for page in pages[:4]:
+            url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(page.replace(" ", "_"), safe="")
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as response:
+                summary = json.loads(response.read().decode("utf-8"))
+            if summary.get("type") == "disambiguation":
+                continue
+            # Wikidata's short description ("1998 video game", "2001
+            # action-adventure game") when there is one; an extract mentions
+            # video games for a character too ("Pokémon species")
+            described = summary.get("description")
+            about = str(described or summary.get("extract") or "").lower()
+            if ("game" if described else "video game") in about and "series" not in about:
+                return str(summary.get("extract") or "").strip()
+        # none: no description (a shorter title found related but different
+        # games, e.g. The Legend of Zelda (1986) for Ocarina of Time)
+        return ""
 
     def _fetch_tags(self):
         request = urllib.request.Request(_TAGS_URL, headers={"User-Agent": "Decky-Time-Left/1.0"})
@@ -1410,7 +1439,8 @@ class Plugin:
             appid = game["appid"]
             record = self.hltb_cache.get(str(appid))
             if isinstance(record, dict) and record.get("v", 1) < _HLTB_RECORD_VERSION:
-                if self.hltb_retries.get(appid, 0) <= now:
+                stale = record.get("v", 1) < 2 or not record.get("hours")
+                if stale and self.hltb_retries.get(appid, 0) <= now:
                     return game
         return None
 
