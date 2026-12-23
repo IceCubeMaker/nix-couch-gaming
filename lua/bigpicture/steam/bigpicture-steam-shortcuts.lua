@@ -522,6 +522,10 @@ local function syncProfile(userdataDir)
 	for _, rom in ipairs(built) do
 		art.fetch(rom.name, rom.gridId, gridDir, API_KEY, rom.platform.key, rom.path)
 	end
+	if art.failed > 0 then
+		log(("art: %d game(s) got no art because a download or lookup failed (network/API error); retried next run"):format(art.failed))
+		art.failed = 0
+	end
 	-- re-index sequentially now that the final order (kept + new) is fixed
 	for i, kv in ipairs(final) do
 		kv[1] = tostring(i - 1)

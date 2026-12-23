@@ -26,32 +26,50 @@ local function urlencode(s)
   end))
 end
 
-local function apiGet(path, apiKey)
-  local h = io.popen(CURL .. " -s -m 15 -H " .. shellQuote("Authorization: Bearer " .. apiKey)
-    .. " " .. shellQuote(API .. path))
-  if not h then return nil end
-  local body = h:read("*a")
-  h:close()
-  if body == nil or body == "" then return nil end
-  return body
+-- HTTP status classes: "ok", "missing" (the server answered that there is
+-- nothing: 404/410), "error" (no answer: network down, DNS, timeout, 5xx,
+-- rate limit, bad key). Only "missing" may leave a .skip marker behind.
+local function statusKind(code)
+  code = tonumber(code) or 0
+  if code >= 200 and code < 300 then return "ok" end
+  if code == 404 or code == 410 then return "missing" end
+  return "error"
 end
 
+-- body, kind
+local function apiGet(path, apiKey)
+  local h = io.popen(CURL .. " -s -m 15 -w '\\n%{http_code}' -H " .. shellQuote("Authorization: Bearer " .. apiKey)
+    .. " " .. shellQuote(API .. path))
+  if not h then return nil, "error" end
+  local out = h:read("*a") or ""
+  h:close()
+  local body, code = out:match("^(.*)\n(%d%d%d)$")
+  local kind = statusKind(code)
+  if kind ~= "ok" then return nil, kind end
+  if body == "" then return nil, "error" end
+  return body, "ok"
+end
+
+-- true, or false plus the kind of failure ("missing" / "error")
 local function download(url, dest)
   -- -f: an HTTP error is a failure, not a file. libretro's 404 page (315
   -- bytes of HTML) used to be kept as "<id>p.png", which Steam can't show,
   -- and since a file existed the game never got art again.
-  local ok = os.execute(CURL .. " -fsL -m 30 -o " .. shellQuote(dest) .. " " .. shellQuote(url))
+  local h = io.popen(CURL .. " -fsL -m 30 -w '%{http_code}' -o " .. shellQuote(dest) .. " " .. shellQuote(url))
+  local code = h and h:read("*a") or ""
+  local ok = h and h:close()
   if ok ~= true then
     os.remove(dest)
-    return false
+    local kind = statusKind(code)
+    return false, kind == "ok" and "error" or kind
   end
   local f = io.open(dest, "rb")
-  if not f then return false end
+  if not f then return false, "error" end
   local head = f:read(4) or ""
   f:close()
   if not (head == "\137PNG" or head:sub(1, 2) == "\255\216") then -- PNG or JPEG only
     os.remove(dest)
-    return false
+    return false, "missing"
   end
   return true
 end
@@ -71,21 +89,23 @@ local function bestUrl(body)
   return bestUrl_
 end
 
+-- Each lookup returns its result (or nil) plus the kind from apiGet.
 local function gameId(name, apiKey)
-  local body = apiGet("/search/autocomplete/" .. urlencode(name), apiKey)
-  return body and body:match('"id":(%d+)')
+  local body, kind = apiGet("/search/autocomplete/" .. urlencode(name), apiKey)
+  return body and body:match('"id":(%d+)'), kind
 end
 
 local function gridUrl(id, apiKey)
   -- 600x900-family portrait covers — the closest equivalent to a cartridge
   -- box scan for a ROM, and what Steam's own library grid uses natively.
-  return bestUrl(apiGet("/grids/game/" .. id .. "?dimensions=600x900,342x482,660x930&types=static", apiKey))
+  local body, kind = apiGet("/grids/game/" .. id .. "?dimensions=600x900,342x482,660x930&types=static", apiKey)
+  return bestUrl(body), kind
 end
 
 local function heroUrl(id, apiKey)
   -- types=static rules out animated/webm heroes, which download fine but
   -- never decode as a still background.
-  return bestUrl(apiGet("/heroes/game/" .. id .. "?types=static", apiKey))
+  return bestUrl((apiGet("/heroes/game/" .. id .. "?types=static", apiKey)))
 end
 
 local function logoUrl(id, apiKey)
@@ -133,18 +153,26 @@ local LIBRETRO_SYSTEMS = {
 
 local function libretroPortrait(platformKey, romPath, dest)
   local system = LIBRETRO_SYSTEMS[platformKey]
-  if not system or not romPath then return false end
+  if not system or not romPath then return false, "missing" end
   local stem = (romPath:match("([^/]+)$") or romPath):gsub("%.[%w]+$", "")
   -- libretro replaces these filename-hostile characters with "_"
   stem = stem:gsub("[&%*/:`<>%?\\|]", "_")
   return download(LIBRETRO .. "/" .. urlencode(system) .. "/Named_Boxarts/" .. urlencode(stem) .. ".png", dest)
 end
 
+-- Lookups that got no answer (network/API errors) in this run. After a few
+-- the rest of the run stops trying: offline, every game would otherwise
+-- wait out its curl timeouts.
+M.failed = 0
+local GIVE_UP_AFTER = 3
+
 -- Fetches grid/hero/logo for one shortcut into gridDir, named the way Steam
 -- expects for a non-Steam game's 64-bit grid id: "<id>p.png" (portrait
 -- grid), "<id>_hero.png", "<id>_logo.png". Skipped entirely (all three) when
 -- any file already exists, or when a lookup previously came back empty —
 -- see the .skip marker below — so a re-run only ever pays for new ROMs.
+-- A lookup that failed (no network yet, SteamGridDB down) writes no marker:
+-- it is retried on the next run instead of a week later.
 function M.fetch(name, gridId, gridDir, apiKey, platformKey, romPath)
   apiKey = apiKey or ""
 
@@ -164,23 +192,42 @@ function M.fetch(name, gridId, gridDir, apiKey, platformKey, romPath)
     skipF:close()
     if age < 7 * 24 * 3600 then return end -- retried at most weekly
   end
-
-  local got = false
-  local id = apiKey ~= "" and gameId(name, apiKey) or nil
-  if id then
-    local gUrl = gridUrl(id, apiKey)
-    if gUrl and download(gUrl, portrait) then got = true end
-    local hUrl = heroUrl(id, apiKey)
-    if hUrl then download(hUrl, hero) end
-    local lUrl = logoUrl(id, apiKey)
-    if lUrl then download(lUrl, logo) end
+  if M.failed >= GIVE_UP_AFTER then
+    M.failed = M.failed + 1
+    return
   end
-  if not got and libretroPortrait(platformKey, romPath, portrait) then got = true end
 
+  local got, errored = false, false
+  local function note(kind)
+    if kind == "error" then errored = true end
+  end
+  if apiKey ~= "" then
+    local id, kind = gameId(name, apiKey)
+    note(kind)
+    if id then
+      local gUrl, gKind = gridUrl(id, apiKey)
+      note(gKind)
+      if gUrl then
+        local ok, why = download(gUrl, portrait)
+        if ok then got = true else note(why) end
+      end
+      local hUrl = heroUrl(id, apiKey)
+      if hUrl then download(hUrl, hero) end
+      local lUrl = logoUrl(id, apiKey)
+      if lUrl then download(lUrl, logo) end
+    end
+  end
   if not got then
-    local w = io.open(skip, "w"); if w then w:write(tostring(os.time())); w:close() end
-  else
+    local ok, why = libretroPortrait(platformKey, romPath, portrait)
+    if ok then got = true else note(why) end
+  end
+
+  if got then
     os.remove(skip)
+  elseif errored then
+    M.failed = M.failed + 1
+  else
+    local w = io.open(skip, "w"); if w then w:write(tostring(os.time())); w:close() end
   end
 end
 
