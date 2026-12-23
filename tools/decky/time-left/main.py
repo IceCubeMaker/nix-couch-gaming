@@ -1206,8 +1206,10 @@ class Plugin:
     #   logoX/logoY logo offset in em (-30..30)
     # Numbers only, clamped; unknown keys and wrong types are ignored. The
     # panel still falls back to the title logo when a spot would collide
-    # with the text (narrow screens), whatever the hints say. The local file
-    # may also set "flip" and "crop" (as in the index) for the art shown.
+    # with the text (narrow screens), whatever the hints say. Local layout
+    # keys override the index's one by one (a key can't be removed, only
+    # set). The local file may also set "flip" (true/false) and "crop" (as
+    # in the index) for the art shown.
     _LAYOUT = {
         "scale": (0.5, 1.6),
         "x": (-30.0, 30.0),
@@ -1254,7 +1256,8 @@ class Plugin:
             local = {}
         found = self._character_art(folder, appid, key)
         entry = found.pop("entry", {})
-        flip = local.get("flip", entry.get("flip"))
+        # a real true/false only ("false" as a string is not a flip)
+        flip = next((v for v in (local.get("flip"), entry.get("flip")) if isinstance(v, bool)), False)
         crop = self._crop(local["crop"]) if "crop" in local else self._crop(entry.get("crop"))
         return {
             **found,
@@ -1292,8 +1295,17 @@ class Plugin:
                 # written whole, then moved in place: a power-off mid-write
                 # must not leave a truncated picture that is served forever
                 with tempfile.NamedTemporaryFile("wb", dir=cache, delete=False) as f:
-                    f.write(kind.encode() + b"\n" + data)
-                os.replace(f.name, path)
+                    temp = f.name
+                    try:
+                        f.write(kind.encode() + b"\n" + data)
+                    except OSError:
+                        os.unlink(temp)
+                        raise
+                try:
+                    os.replace(temp, path)
+                except OSError:
+                    os.unlink(temp)
+                    raise
             except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as error:
                 decky.logger.info(f"character art for {appid}: {error}")
                 return {"url": ""}

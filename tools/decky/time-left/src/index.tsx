@@ -918,6 +918,8 @@ function followFocus() {
 // Zelda: The Minish Cap" (ROM tiles keep their file names).
 const prettyName = (name: string) =>
   name
+    // a ROM file's own extension in its tile name ("Skyward Sword .nkit")
+    .replace(/\s*\.(nkit|iso|rvz|xci|nsp|wbfs|gcm|z64|n64|nds|3ds|gba|gbc|gb|sfc|smc|nes)$/i, "")
     .replace(/\s*[([][^)\]]*[)\]]/g, "")
     .replace(/^(.*?), (The|A|An)\b/, "$2 $1")
     .replace(/ - /g, ": ")
@@ -1128,11 +1130,36 @@ function FitText({ text, lead, lines = 1, style }: { text: string; lead?: string
       ],
       { duration: total, iterations: Infinity },
     );
-    return () => animation.cancel();
+    // the fade moves with it: at the end, not the start, while at rest;
+    // at the start (the text runs out there now), not the end, scrolled
+    const rest = lines === 1 ? "-1.2em 0" : "0 -1.2em";
+    const moved = "0 0";
+    const fades = outer.current
+      ? [
+          outer.current.animate(
+            [
+              { maskPosition: rest, WebkitMaskPosition: rest, offset: 0 },
+              { maskPosition: rest, WebkitMaskPosition: rest, offset: at(SCROLL_REST_MS), easing: "ease-in-out" },
+              { maskPosition: moved, WebkitMaskPosition: moved, offset: at(SCROLL_REST_MS + scroll) },
+              { maskPosition: moved, WebkitMaskPosition: moved, offset: at(SCROLL_REST_MS + scroll + SCROLL_REST_MS), easing: "ease-in-out" },
+              { maskPosition: rest, WebkitMaskPosition: rest, offset: 1 },
+            ] as any,
+            { duration: total, iterations: Infinity },
+          ),
+        ]
+      : [];
+    return () => {
+      animation.cancel();
+      fades.forEach((f) => f.cancel());
+    };
   }, [overflow, lines]);
-  // a soft fade where text runs out of the box, only while it overflows
+  // A soft fade where text runs out of the box, only while it overflows:
+  // one mask 1.2em longer than the box with a fade at each end, shifted so
+  // only the end's fade shows at rest (and only the start's when scrolled).
   const edge = lines === 1 ? "to right" : "to bottom";
-  const fade = `linear-gradient(${edge}, black 0, black calc(100% - 1.2em), transparent 100%)`;
+  const fade = `linear-gradient(${edge}, transparent 0, black 1.2em, black calc(100% - 1.2em), transparent 100%)`;
+  const maskSize = lines === 1 ? "calc(100% + 1.2em) 100%" : "100% calc(100% + 1.2em)";
+  const maskRest = lines === 1 ? "-1.2em 0" : "0 -1.2em";
   const lineHeight = style?.lineHeight ?? 1.3;
   return (
     <div
@@ -1141,7 +1168,14 @@ function FitText({ text, lead, lines = 1, style }: { text: string; lead?: string
         ...style,
         overflow: "hidden",
         ...(lines === 1 ? { whiteSpace: "nowrap" } : { maxHeight: `${lines * lineHeight}em` }),
-        ...(overflow > 2 ? { maskImage: fade, WebkitMaskImage: fade } : {}),
+        ...(overflow > 2
+          ? {
+              maskImage: fade, WebkitMaskImage: fade,
+              maskSize, WebkitMaskSize: maskSize,
+              maskPosition: maskRest, WebkitMaskPosition: maskRest,
+              maskRepeat: "no-repeat", WebkitMaskRepeat: "no-repeat",
+            }
+          : {}),
       }}
     >
       <div ref={inner} style={{ display: lines === 1 ? "inline-block" : "block" }}>
@@ -1556,6 +1590,9 @@ function loadCharacter(appid: number) {
     characterCache.set(appid, hit);
   }
   if (characterLoads.has(appid) || (hit && (hit.url || Date.now() - hit.at < CHARACTER_RETRY_MS))) return;
+  // asking again ("none" a while ago): not ready until it answers, so new
+  // art doesn't arrive after the game is shown (the wait still bounds it)
+  if (hit) characterCache.delete(appid);
   characterLoads.add(appid);
   getCharacter(appid, characterKey(appid))
     .then(async (c) => {
@@ -1567,11 +1604,10 @@ function loadCharacter(appid: number) {
       while (characterCache.size >= CHARACTER_KEEP) {
         const [oldest, old] = characterCache.entries().next().value!;
         characterCache.delete(oldest);
-        if (old.url) {
-          imageSizes.delete(old.url);
-          imageLoads.delete(old.url);
-        }
+        forgetPicture(old.url);
       }
+      // a picture that didn't decode is not kept either
+      if (url && !imageSizes.get(url)) forgetPicture(url);
       characterCache.set(appid, {
         url: url && imageSizes.get(url) ? url : "",
         flip: !!c?.flip,
@@ -1586,6 +1622,13 @@ function loadCharacter(appid: number) {
       assetsChanged();
     });
 }
+// Drop a character picture's size and load, unless another game still uses
+// the same picture (a Steam game and its ROM tile can share an index entry).
+function forgetPicture(url: string) {
+  if (!url || [...characterCache.values()].some((c) => c.url === url)) return;
+  imageSizes.delete(url);
+  imageLoads.delete(url);
+}
 // Start loading all of a game's panel assets.
 function loadAssets(appid: number): Promise<unknown> {
   loadAccent(appid);
@@ -1595,7 +1638,9 @@ function loadAssets(appid: number): Promise<unknown> {
 }
 const assetsReady = (appid: number) => {
   const logo = logoFor(appid);
-  return (detailsCache.has(appid) || detailsFailed.has(appid)) && characterCache.has(appid) && accentCache.has(appid) && (!logo || imageSizes.has(logo));
+  // failed details count as here only while no retry is on its way
+  const details = detailsCache.has(appid) || (detailsFailed.has(appid) && !detailsLoads.has(appid));
+  return details && characterCache.has(appid) && accentCache.has(appid) && (!logo || imageSizes.has(logo));
 };
 
 // Your newest screenshot of this game, only if taken within 3 days of your
@@ -1726,7 +1771,8 @@ function StoryBar({ r, accent, notStarted, celebrate }: {
           // beside its diamond; a spacer that shrinks first moves the label
           // towards the middle when it doesn't fit there (a narrow screen),
           // so it never runs off the bar's start or end
-          <div style={{ position: "absolute", inset: 0, display: "flex", justifyContent: anchorRight ? "flex-end" : "flex-start" }}>
+          // (it stops short of "Credits" at the end, when that is shown)
+          <div style={{ position: "absolute", inset: credits ? "0 5em 0 0" : 0, display: "flex", justifyContent: anchorRight ? "flex-end" : "flex-start" }}>
             {nextX !== undefined && !anchorRight && <span style={{ flex: `0 1 calc(${nextX * 100}% - 0.5em)` }} />}
             <span style={{ flexShrink: 0 }}>{label}</span>
             {nextX !== undefined && anchorRight && <span style={{ flex: `0 1 calc(${(1 - nextX) * 100}% - 0.5em)` }} />}
@@ -1846,12 +1892,19 @@ function Details() {
   useEffect(() => {
     if (!appid) return;
     let gone = false;
-    loadAssets(appid).then(async () => {
-      for (const id of neighbours(appid)) if (!gone) await loadAssets(id);
-    });
+    // a moment first, hidden by the leave animation: scrolling along a row
+    // must not fetch every game passed (the focus itself waits 500 ms)
+    const load = setTimeout(
+      () =>
+        loadAssets(appid).then(async () => {
+          for (const id of neighbours(appid)) if (!gone) await loadAssets(id);
+        }),
+      120,
+    );
     const t = setTimeout(() => setWaited(appid), ASSET_WAIT_MS);
     return () => {
       gone = true;
+      clearTimeout(load);
       clearTimeout(t);
     };
   }, [appid]);
@@ -1946,7 +1999,8 @@ function Details() {
   const placeKey = `${shown}|${panelKey}`;
   const [placed, setPlaced] = useState<{ key: string; spot: "head" | "legs" | "title"; box?: Box }>();
   const spot = (wanted === "head" || wanted === "legs") && placed?.key === placeKey && placed.spot === "title" ? "title" : wanted;
-  const fig = character && panel ? figureBox(character, imageSizes.get(character.url)!, panel) : undefined;
+  const figureSize = character ? imageSizes.get(character.url) : undefined;
+  const fig = character && figureSize && panel ? figureBox(character, figureSize, panel) : undefined;
   useLayoutEffect(() => {
     const el = ref.current;
     const view = el?.ownerDocument.defaultView as any;
@@ -1963,8 +2017,13 @@ function Details() {
     const room = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     const columns = [...el.children].filter((c) => view.getComputedStyle(c).position !== "absolute");
     const need = Math.max(0, ...columns.map((c) => (c as HTMLElement).scrollHeight));
-    if (need > room + 1 && fit > 0.7) setFit(Math.max(0.7, Math.round((fit - 0.05) * 100) / 100));
-    else if (need > room + 1 && titleShrink > 0.4) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
+    // a title logo gives way first (to 60% of its height), then the font,
+    // then the logo again: a tall logo must not shrink every line of text
+    const logoTitle = spot === "title" && !!logoSrc;
+    if (need <= room + 1) return;
+    if (logoTitle && titleShrink > 0.6) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
+    else if (fit > 0.7) setFit(Math.max(0.7, Math.round((fit - 0.05) * 100) / 100));
+    else if (logoTitle && titleShrink > 0.4) setTitleShrink(Math.round((titleShrink - 0.1) * 10) / 10);
   }, [fit, titleShrink, shown, info, shot, panelKey, spot]);
   // Place the logo by the character, measured against the text as laid out
   // (before the first paint of the game, so it never jumps).
@@ -1978,9 +2037,16 @@ function Details() {
     // line's box spans the column, its text often doesn't
     const obstacles: Box[] = [];
     const doc = el.ownerDocument;
+    const view = doc.defaultView!;
     for (const child of column.children) {
-      const clip = child.getBoundingClientRect();
-      const add = (b: DOMRect) => {
+      // where the line will rest: without its rise-in shift (measured
+      // mid-entrance, the result would change as it moves)
+      const t = view.getComputedStyle(child).transform;
+      const shift = t && t !== "none" ? new view.DOMMatrix(t).m42 : 0;
+      const at = (b: DOMRect) => new DOMRect(b.left, b.top - shift, b.width, b.height);
+      const clip = at(child.getBoundingClientRect());
+      const add = (raw: DOMRect) => {
+        const b = at(raw);
         const left = Math.max(b.left, clip.left), right = Math.min(b.right, clip.right);
         const top = Math.max(b.top, clip.top), bottom = Math.min(b.bottom, clip.bottom);
         if (right > left && bottom > top) obstacles.push(local(new DOMRect(left, top, right - left, bottom - top)));
