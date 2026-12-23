@@ -250,7 +250,7 @@ let
     export GAME_SETTINGS_META=${meta}
     export GAME_SETTINGS_APPLY=${apply}/bin/game-settings-apply
     # absolute: a Steam tile starts this with Steam's minimal PATH
-    exec /run/current-system/sw/bin/game-settings-gui "$@"
+    exec ${toString cfg.guiCommand} "$@"
   '';
 
   # The Big Picture tile's own cover, banner, hero, logo and icon, drawn in
@@ -309,6 +309,20 @@ in
       '';
     };
 
+    guiCommand = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "/run/current-system/sw/bin/game-settings-gui";
+      description = ''
+        The program that draws the window (tools/game-settings/game-settings-gui.py,
+        given the settings as GAME_SETTINGS_META). It is built on the guikit GTK
+        library, which this flake does not package, so the app needs you to
+        install that program and give its absolute path here; until then the
+        app stays off (gaming.couchMode leaves it off, enabling it by hand fails
+        with an explanation).
+      '';
+    };
+
     overridesFile = mkOption {
       type = types.str;
       default = "";
@@ -322,6 +336,10 @@ in
       {
         assertion = cfg.overridesFile != "";
         message = "gaming.settingsApp needs the setup to import modules/games/game-settings-overrides.nix with its game-settings.json, so the app knows where to save.";
+      }
+      {
+        assertion = cfg.guiCommand != null;
+        message = "gaming.settingsApp needs gaming.settingsApp.guiCommand: the window (tools/game-settings/game-settings-gui.py) is built on guikit, which this flake does not install.";
       }
     ];
     environment.systemPackages = [

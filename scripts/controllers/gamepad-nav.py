@@ -451,8 +451,15 @@ def fire_chord(chord, kb):
     elif chord["action"] == "quit":
         quit_game()
     elif chord["action"] == "invite":
-        # Remote Play Together guest link popup (gaming/streaming/play-together.nix)
-        subprocess.Popen(["/run/current-system/sw/bin/inviteui"], start_new_session=True,
+        # Remote Play Together guest link popup (modules/streaming/play-together.nix).
+        # A guikit window (tools/play-together/invite-gui.py) the flake does not
+        # install; without it, say so instead of failing silently.
+        inviteui = "/run/current-system/sw/bin/inviteui"
+        if not os.access(inviteui, os.X_OK):
+            print("gamepad-nav: invite chord: inviteui is not installed; "
+                  "run `play-together link` for a guest link", file=sys.stderr, flush=True)
+            return
+        subprocess.Popen([inviteui], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

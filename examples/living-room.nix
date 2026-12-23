@@ -36,7 +36,10 @@
   gaming = {
     steam = true;
     heroic = true;
-    settingsApp.enable = true; # "Emulator Settings" tile in Big Picture
+    # The "Emulator Settings" tile in Big Picture needs its window program
+    # (tools/game-settings, built on guikit), which this flake does not
+    # package. Once you have installed it:
+    #   settingsApp = { enable = true; guiCommand = "/run/current-system/sw/bin/game-settings-gui"; };
     controllers = {
       enable = true;
       chords = {

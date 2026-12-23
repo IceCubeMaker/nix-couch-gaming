@@ -104,7 +104,7 @@ reach emulator windows.
 
 | Option | What it does |
 |---|---|
-| `gaming.couchMode` | one switch for a ready couch console (Steam, every emulator as tiles, controllers, console mode, settings tile) |
+| `gaming.couchMode` | one switch for a ready couch console (Steam, every emulator as tiles, controllers, console mode; the settings tile once it is set up, see below) |
 | `gaming.user` | the account that plays (required) |
 | `gaming.gamesDir` | where games live, default `~/Games`; ROMs go in `ROMs/<platform>` |
 | `gaming.emulation.platforms.<name>.enable` | consoles you play: `nes`, `snes`, `n64`, `gc`, `wii`, `wiiu`, `switch`, `gb`, `gbc`, `gba`, `nds`, `n3ds`, `ps1`, `ps2`, `ps3`, `psp`, `genesis`, ... |
@@ -136,6 +136,14 @@ imports = [ (couch-gaming.lib.settingsFile ./game-settings.json) ];
 
 After saving it runs `sudo -n nixos-rebuild boot`, so the player needs
 passwordless sudo for `nixos-rebuild` (see `gaming.settingsApp.rebuildCommand`).
+
+The window itself (`tools/game-settings/game-settings-gui.py`) is built on the
+guikit GTK library, which this flake does not package: install it yourself and
+set `gaming.settingsApp.guiCommand` to its path. Until then the app stays off,
+and `gaming.couchMode` leaves it off. The split-screen player labels and
+keyboard (`tools/split-screen`) and the play-together invite popup
+(`tools/play-together`) are guikit windows too: without them split screen runs
+without labels or a keyboard, and the invite chord only logs a hint.
 
 ## What is in here
 

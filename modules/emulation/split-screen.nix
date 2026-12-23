@@ -64,9 +64,19 @@ let
     export SPLIT_PREP=${../../scripts/controllers/bigpicture-controller-prep.py}
     export SPLIT_SCREENS=${../../scripts/split-screen/ds-screens.py}
     export DS_GAMES=${../../assets/ds-games.tsv}
-    export SPLIT_LABELS=/run/current-system/sw/bin/split-screen-labels   # gui-apps (guikit)
+    # The name chips and the on-screen keyboard are guikit windows this flake
+    # does not install (tools/split-screen/*-gui.py): use them when the system
+    # has them; without, split-screen runs with no labels (split-screen.py logs
+    # "no labels") and no keyboard.
+    if [ -x /run/current-system/sw/bin/split-screen-labels ]; then
+      export SPLIT_LABELS=/run/current-system/sw/bin/split-screen-labels
+    fi
+    if [ -x /run/current-system/sw/bin/split-screen-keyboard ]; then
+      export SPLIT_KEYBOARD=/run/current-system/sw/bin/split-screen-keyboard
+    else
+      echo "split-screen: split-screen-keyboard is not installed, players cannot type in games" >&2
+    fi
     export SPLIT_RP_GUESTS=${steamRemotePlayGuests}/bin/steam-remote-play-guests
-    export SPLIT_KEYBOARD=/run/current-system/sw/bin/split-screen-keyboard   # gui-apps (guikit)
     export SPLIT_COMBINE=${combine}/bin/split-screen-combine
     exec ${python}/bin/python3 ${../../scripts/split-screen/split-screen.py} "$@"
   '';
