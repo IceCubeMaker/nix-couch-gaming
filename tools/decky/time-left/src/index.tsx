@@ -232,6 +232,13 @@ const SHORT_STEP_MINUTES = 45;
 // fresh-start days (Monday, the 1st) it ranks this much higher.
 const PAUSED_DAYS = 21;
 const COMEBACK_BOOST = 1.3;
+// "Story so far": recap videos for a game, in Steam's own browser (a way back
+// into a story after a break).
+const storyRecap = (name: string) =>
+  (SteamClient.URL as any).ExecuteSteamURL( // present in Steam, missing from Decky's types
+    "steam://openurl/https://www.youtube.com/results?search_query=" +
+      encodeURIComponent(`${prettyName(name)} story so far recap`),
+  );
 const paused = (r: Ranked) => !!r.last && Date.now() / 1000 - r.last >= PAUSED_DAYS * 86400;
 const LATE_HOUR = 22;
 const EARLY_HOUR = 6;
@@ -456,7 +463,10 @@ function labelInfo(appid: number, est: Estimates) {
     storyTotal: ordered.length,
     storyProgress: ordered.length ? done / ordered.length : undefined,
     nextStep: next ? ach.names[next] ?? next : undefined,
-    lastStep: done > 0 ? ach.names[ordered.filter((id) => ach.got.has(id)).pop()!] : undefined,
+    lastStep: (() => {
+      const id = ordered.filter((x) => ach.got.has(x)).pop();
+      return id ? ach.names[id] ?? id : undefined;
+    })(),
     stepsLeft: ordered.length - done + (earnedFinish.length ? 0 : finishIds.length ? 1 : 0),
     finishRate: rates.length ? Math.max(...rates) : undefined,
     chain: lab.story.length && Object.keys(lab.percent).length ? ordered.map(pct) : [],
@@ -911,7 +921,10 @@ function statsLine(appid: number): string[] {
   else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
   // Back after a long break: where you left off, as a welcome, not a reproach.
   if (r && paused(r) && !r.overdue && !r.endingEarned)
-    parts.push(r.lastStep ? `Welcome back · last time: ${r.lastStep}` : `Welcome back · last played ${ago(r.last!)}`);
+    parts.push(
+      (r.lastStep ? `Welcome back · last time: ${r.lastStep}` : `Welcome back · last played ${ago(r.last!)}`) +
+        " · story recap in Time Left's menu",
+    );
   // From the story achievements (labels / RetroAchievements): the story so
   // far (starting it counts as the first step, so nothing reads 0/6), the
   // next step, and the odds. Only encouraging odds are shown: of players who
@@ -1969,6 +1982,9 @@ function Content() {
           <MenuItem onSelected={() => stillPlaying(r)}>Still playing (not finished yet)</MenuItem>
         )}
         {!endless && <MenuItem onSelected={() => aside(r.appid, true)}>Set aside (not for now)</MenuItem>}
+        {!endless && (r.storyDone || r.minutes) ? (
+          <MenuItem onSelected={() => storyRecap(r.name)}>Story so far (recap videos)</MenuItem>
+        ) : null}
         <MenuItem onSelected={() => markEndless(r.appid, !endless)}>
           {endless ? "Has a story to finish" : "Endless (no story to finish)"}
         </MenuItem>
@@ -2027,8 +2043,10 @@ function Content() {
               layout="inline"
               label={r.name}
               description={
-                (headline(r) ?? "No estimate") +
-                (r.nextStep && !r.overdue && !r.endingEarned ? ` · next: ${r.nextStep}` : "")
+                headline(r)?.startsWith("Next") && r.nextStep
+                  ? `Next: ${r.nextStep} · ~${hours(r.minutesToNext! / 60)}`
+                  : (headline(r) ?? "No estimate") +
+                    (r.nextStep && !r.overdue && !r.endingEarned ? ` · next: ${r.nextStep}` : "")
               }
               onClick={() => options(r, false)}
             >
