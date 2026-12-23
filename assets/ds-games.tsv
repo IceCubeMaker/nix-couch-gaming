@@ -1,6 +1,7 @@
 # DS/3DS games: how split screen and single player handle each game. Read at
-# launch by scripts/split-screen/ds-screens.py and scripts/split-screen/split-screen.py (the live copy in
-# /etc/nixos first, so edits need no rebuild); the Emulator Settings tile edits it.
+# launch by scripts/split-screen/ds-screens.py and scripts/split-screen/split-screen.py: the live
+# copy ~/.local/share/nix-couch-gaming/ds-games.tsv first (the Emulator Settings
+# tile edits that one, so edits need no rebuild), this file until a live copy exists.
 # Columns (tab-separated):
 #   platform  nds or n3ds
 #   game      the ROM file name without its (...)/[...] tags and "1234 - "

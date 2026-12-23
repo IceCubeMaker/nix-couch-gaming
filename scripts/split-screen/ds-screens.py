@@ -32,7 +32,7 @@ LIVE_GAMES = Path.home() / ".local/share/nix-couch-gaming/ds-games.tsv"
 GAMES_FILES = [
     str(LIVE_GAMES),
     os.environ.get("DS_GAMES", ""),
-    str(Path(__file__).resolve().parent.parent / "assets" / "ds-games.tsv"),
+    str(Path(__file__).resolve().parent.parent.parent / "assets" / "ds-games.tsv"),   # repo root
 ]
 XDOTOOL = os.environ.get("SPLIT_XDOTOOL", "xdotool")
 HOME = Path.home()
