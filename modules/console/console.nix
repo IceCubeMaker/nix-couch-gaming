@@ -11,6 +11,8 @@
 }:
 
 let
+  # one grid folder for all Steam accounts; runs only while Steam is closed
+  shareGrid = "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-grid-share.py}";
   inherit (lib)
     mkIf
     mkEnableOption
@@ -222,7 +224,7 @@ in
         ExecStartPre =
           lib.optional (!onMango) waitForScreen
           # before the shortcut sync, so it writes its art into the shared folder
-          ++ lib.optional cfg.sharedGridArt "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-grid-share.py}"
+          ++ lib.optional cfg.sharedGridArt shareGrid
           ++ [ "-${shortcutSync} --if-changed" ]
           ++ lib.optional cfg.steamOSMode "-${pkgs.python3}/bin/python3 ${../../scripts/steam/steam-oobe-done.py}"
           ++
@@ -237,9 +239,13 @@ in
         RestartSec = 5;
         # Quit Steam (and no game is running): back to the profile picker, like leaving a console's game mode
         # (modules/desktop/login/profiles.nix). Always retry the shortcut sync here.
-        ExecStopPost = [
-          "-${shortcutSync}"
-        ]
+        # share first here too: a Steam account first signed in during this
+        # session still has its own grid folder, and art the sync wrote into
+        # it would be newer than (and on the next merge replace) the real
+        # SteamGridDB art in the shared folder (happened 2026-12-21).
+        ExecStopPost =
+          lib.optional cfg.sharedGridArt shareGrid
+          ++ [ "-${shortcutSync}" ]
         ++ cfg.steamHooks.exitCommands;
       };
     };
