@@ -43,6 +43,10 @@ interface Estimates {
   endless_tags?: number[]; // Steam tag ids that make a game endless
   finished: number[];
   extended?: Record<string, number>; // "Still playing" past the estimate: minutes then
+  // github.com/IceCubeMaker/steam-achievement-labels, per Steam game
+  labels?: Record<string, { has_story: boolean; finish: Record<string, number>; story: string[]; percent: Record<string, number> }>;
+  label_auto?: number[]; // games already finished from a label once
+  context?: { handheld: boolean; pads: number }; // Switch/3DS stream, physical controllers
 }
 interface Ranked {
   appid: number;
@@ -57,6 +61,14 @@ interface Ranked {
   controller?: boolean;
   vr?: boolean;
   overdue?: boolean; // played past the (pace-adjusted) estimate: finished?
+  // from the achievement labels (Steam games the dataset covers)
+  storyDone?: number; // main-story achievements earned
+  storyTotal?: number;
+  nextStep?: string; // name of the next story achievement most players reach
+  minutesToNext?: number; // hours left / story steps left
+  finishRate?: number; // % of players with the "beat the game" achievement
+  stretch?: "ahead" | "behind"; // the biggest player drop-off between story steps
+  endingEarned?: boolean; // a lower-confidence "beat the game" achievement earned: finished?
 }
 
 const getEstimates = callable<
@@ -68,6 +80,7 @@ const getEstimates = callable<
 const getConfig = callable<[], { default_menu_accounts?: string[] }>("get_config");
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
 const setExtended = callable<[appid: number, minutes: number | null], Record<string, number>>("set_extended");
+const autoFinishLabel = callable<[appid: number], number[]>("auto_finish_label");
 interface Unlock {
   icon: string;
   name: string;
@@ -193,6 +206,11 @@ const PACE_MIN_GAMES = 3;
 // "Still playing" on a game past its estimate stretches it to this many
 // times the playtime at that moment.
 const EXTEND_FACTOR = 1.25;
+// Context (labels): a short next story step on a handheld stream or between
+// LATE_HOUR and EARLY_HOUR is preferred.
+const SHORT_STEP_MINUTES = 45;
+const LATE_HOUR = 22;
+const EARLY_HOUR = 6;
 // Steam achievement counts per game, read from Steam's client and kept this long.
 const ACHIEVEMENTS_TTL_MS = 30 * 60 * 1000;
 // Momentum: hours played in the last 14 days, each counting less the older it
@@ -295,7 +313,12 @@ function isEndless(a: any, e?: Estimate): boolean {
 // at a time and kept ACHIEVEMENTS_TTL_MS: progress like RetroAchievements
 // gives ROMs, so a game you rushed or idled through is placed by the further
 // of playtime and achievements.
-const steamAchievements = new Map<number, { earned: number; total: number; at: number }>();
+// `got` (earned ids) and `names` (in Steam's language) serve the labels:
+// story progress, the next step's name, a "beat the game" achievement earned.
+const steamAchievements = new Map<
+  number,
+  { earned: number; total: number; at: number; got: Set<string>; names: Record<string, string> }
+>();
 async function loadSteamAchievements(appids: number[]): Promise<void> {
   const apps = (window as any).SteamClient?.Apps;
   if (!apps?.GetMyAchievementsForApp) return;
@@ -307,7 +330,13 @@ async function loadSteamAchievements(appids: number[]): Promise<void> {
         const r = await apps.GetMyAchievementsForApp(String(id)).catch(() => null);
         const list = r?.data?.rgAchievements;
         if (Array.isArray(list))
-          steamAchievements.set(id, { earned: list.filter((x: any) => x.bAchieved).length, total: list.length, at: now });
+          steamAchievements.set(id, {
+            earned: list.filter((x: any) => x.bAchieved).length,
+            total: list.length,
+            at: now,
+            got: new Set(list.filter((x: any) => x.bAchieved).map((x: any) => String(x.strID))),
+            names: Object.fromEntries(list.map((x: any) => [String(x.strID), String(x.strName ?? x.strID)])),
+          });
       }),
     );
   }
@@ -369,6 +398,46 @@ const libraryLine = () => {
   return `${s.finished} of ${s.total} finished · ~${Math.round(s.hoursLeft)} h left${s.unknown ? ` (+${s.unknown} unknown)` : ""}${when}`;
 };
 
+// The achievement labels for one Steam game against the achievements earned:
+// story steps done / total, the next step (the unearned one most players
+// have), the "beat the game" achievement's share of players, where the
+// biggest drop-off between story steps lies, and whether a "beat the game"
+// achievement is earned. Games the dataset doesn't cover get undefined.
+const LABEL_AUTO_FINISH = 0.8; // dataset readme: act alone only at >= 0.8
+const DROP_OFF_POINTS = 8; // a fall of this many % of players between two steps
+const autoFinishQueue = new Set<number>();
+function labelInfo(appid: number, est: Estimates) {
+  const lab = est.labels?.[appid];
+  const ach = steamAchievements.get(appid);
+  if (!lab || !ach) return undefined;
+  const pct = (id: string) => lab.percent[id] ?? 0;
+  const finishIds = Object.keys(lab.finish);
+  const earnedFinish = finishIds.filter((id) => ach.got.has(id));
+  const sure = earnedFinish.some((id) => lab.finish[id] >= LABEL_AUTO_FINISH);
+  if (sure && !(est.label_auto ?? []).includes(appid)) autoFinishQueue.add(appid);
+  const ordered = [...lab.story].sort((x, y) => pct(y) - pct(x)); // roughly the order players reach them
+  const done = ordered.filter((id) => ach.got.has(id)).length;
+  const next = ordered.find((id) => !ach.got.has(id));
+  // biggest fall between neighbouring steps; passed once the step after it is earned
+  let at = -1, fall = 0;
+  for (let i = 0; i + 1 < ordered.length; i++)
+    if (pct(ordered[i]) - pct(ordered[i + 1]) > fall) (fall = pct(ordered[i]) - pct(ordered[i + 1])), (at = i);
+  const stretch: Ranked["stretch"] =
+    fall < DROP_OFF_POINTS ? undefined : done >= at + 2 ? "behind" : at + 1 - done <= 1 ? "ahead" : undefined;
+  const rates = finishIds.map(pct).filter((p) => p > 0);
+  return {
+    storyDone: done,
+    storyTotal: ordered.length,
+    storyProgress: ordered.length ? done / ordered.length : undefined,
+    nextStep: next ? ach.names[next] ?? next : undefined,
+    stepsLeft: ordered.length - done + (earnedFinish.length ? 0 : finishIds.length ? 1 : 0),
+    finishRate: rates.length ? Math.max(...rates) : undefined,
+    stretch,
+    // asked until answered: "Finished" removes the game, "Still playing" sets extended
+    endingEarned: earnedFinish.length > 0 && !sure && est.extended?.[appid] === undefined,
+  };
+}
+
 function rank(): { story: Ranked[]; endless: Ranked[] } {
   const est = state.estimates;
   if (!est) return { story: [], endless: [] };
@@ -410,8 +479,11 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
           ? steamAch.earned / steamAch.total
           : undefined;
     const timeProgress = hltb > 0 && minutes > 0 ? minutes / 60 / hltb : undefined;
-    const progress =
-      achProgress === undefined ? timeProgress : timeProgress === undefined ? achProgress : Math.max(achProgress, timeProgress);
+    // Main-story achievements earned (from the labels) count too: the
+    // furthest of playtime, all achievements and story steps wins.
+    const lab = isShortcut(a) ? undefined : labelInfo(a.appid, est);
+    const parts = [timeProgress, achProgress, lab?.storyProgress || undefined].filter((p): p is number => p !== undefined);
+    const progress = parts.length ? Math.max(...parts) : undefined;
     if (achProgress !== undefined && achProgress >= 1) continue; // every achievement: done
     // Past the estimate: kept at the top asking "finished?" (Finished / Still
     // playing in the Quick Access menu). It used to vanish here, right before
@@ -433,6 +505,14 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         controller: isController(a),
         vr: isVrOnly(a),
         installed,
+        storyDone: lab?.storyDone,
+        storyTotal: lab?.storyTotal || undefined,
+        nextStep: lab?.nextStep,
+        minutesToNext:
+          lab && lab.stepsLeft > 0 && !overdue ? (hltb * (1 - progress) * 60) / lab.stepsLeft : undefined,
+        finishRate: lab?.finishRate,
+        stretch: lab?.stretch,
+        endingEarned: lab?.endingEarned,
       });
     else
       without.push({
@@ -450,11 +530,24 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
   // left with 80% done sorts like 2 h (the caption still says 10 h).
   // Played in the last two weeks divides it further (momentum), a
   // multiplayer game gets a little boost, and good reviews pull a game up.
+  // Finish rate (labels): games most players finish pull up a little, ones
+  // few ever finish drop a little. Context: on a Switch/3DS stream or late at
+  // night, games whose next story step is short pull up; with two or more
+  // physical controllers, multiplayer games do. Gentle factors, no filters.
+  const ctx = est.context;
+  const hour = new Date().getHours();
+  const shortSession = !!ctx?.handheld || hour >= LATE_HOUR || hour < EARLY_HOUR;
+  const together = (ctx?.pads ?? 0) >= 2;
+  const fitFactor = (r: Ranked) =>
+    (r.finishRate === undefined ? 1 : r.finishRate >= 50 ? 1 / 1.15 : r.finishRate < 15 ? 1.15 : 1) *
+    (shortSession && r.minutesToNext !== undefined && r.minutesToNext <= SHORT_STEP_MINUTES ? 1 / 1.2 : 1) *
+    (together && r.multiplayer ? 1 / 1.3 : 1);
   const score = (r: Ranked) =>
-    (r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0))) /
-    (1 + Math.min(r.weekHours ?? 0, MOMENTUM_CAP) / MOMENTUM_HOURS) /
-    (r.multiplayer ? MULTIPLAYER_BOOST : 1) /
-    reviewFactor(r.review);
+    ((r.hoursLeft! * (1 - PROGRESS_WEIGHT * (r.progress ?? 0))) /
+      (1 + Math.min(r.weekHours ?? 0, MOMENTUM_CAP) / MOMENTUM_HOURS) /
+      (r.multiplayer ? MULTIPLAYER_BOOST : 1) /
+      reviewFactor(r.review)) *
+    fitFactor(r);
   withEstimate.sort((x, y) => +y.installed - +x.installed || score(x) - score(y));
   without.sort((x, y) => +y.installed - +x.installed || y.last - x.last);
   // endless: most played first
@@ -528,7 +621,18 @@ async function refresh(): Promise<boolean> {
     state.estimates = await getEstimates(playedGames().map(ask));
   showShortcutPlaytime();
   await loadSteamAchievements(playedGames().filter((a: any) => !isShortcut(a)).map((a: any) => a.appid));
-  const { story, endless } = rank();
+  autoFinishQueue.clear();
+  let { story, endless } = rank();
+  // A sure "beat the game" achievement earned: finished (once; the backend
+  // remembers, so "Not finished" sticks), then rank without it.
+  if (autoFinishQueue.size > 0 && state.estimates) {
+    for (const appid of autoFinishQueue) {
+      state.estimates.finished = await autoFinishLabel(appid);
+      state.estimates.label_auto = [...(state.estimates.label_auto ?? []), appid];
+    }
+    autoFinishQueue.clear();
+    ({ story, endless } = rank());
+  }
   heldBack = !listFilled();
   if (heldBack) return true; // keep the last ranking until the list settles
   state.ranked = story;
@@ -614,13 +718,21 @@ const KEYBOARD_TITLE = "Recommended for Keyboard & Mouse";
 const VR_TITLE = "VR Games";
 const ENDLESS_TITLE = "Endless Games";
 
+const storyPlayedToday = () => {
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  return state.ranked.some((r) => (r.last ?? 0) * 1000 >= midnight.getTime());
+};
+
 // The rows added below the home row, each with its games for this ranking.
 let extraRows: { version: number; rows: { title: string; games: number[] }[] } | null = null;
 function extraRowGames() {
   if (extraRows?.version !== state.version) {
     const rows = [
       { title: KEYBOARD_TITLE, games: state.ranked.filter((r) => r.controller === false && !r.vr).map((r) => r.appid) },
-      { title: ENDLESS_TITLE, games: state.endless.filter((r) => !r.vr).map((r) => r.appid) },
+      // Endless games only once a story game was played today, so they don't
+      // win the evening by habit (the Quick Access panel always lists them).
+      { title: ENDLESS_TITLE, games: storyPlayedToday() ? state.endless.filter((r) => !r.vr).map((r) => r.appid) : [] },
       // VR: unfinished story games by the ranking, then endless ones by playtime
       { title: VR_TITLE, games: [...state.ranked, ...state.endless].filter((r) => r.vr).map((r) => r.appid) },
     ]
@@ -725,9 +837,18 @@ function statsLine(appid: number): string[] {
   const e = state.estimates?.games[appid];
   const r = state.ranked.find((x) => x.appid === appid);
   const parts: string[] = [];
-  if (r?.overdue) parts.push("Past the estimate · finished?");
+  if (r?.endingEarned) parts.push("Ending reached · finished?");
+  else if (r?.overdue) parts.push("Past the estimate · finished?");
   else if (r?.hoursLeft !== undefined) parts.push(`About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`);
   else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
+  // From the achievement labels: the story so far, the next step and how
+  // long it should take, how many players ever finish, the hardest stretch.
+  if (r?.storyTotal) parts.push(`Story ${r.storyDone ?? 0}/${r.storyTotal}`);
+  if (r?.nextStep)
+    parts.push(`Next: ${r.nextStep}${r.minutesToNext !== undefined ? ` · ~${hours(r.minutesToNext / 60)}` : ""}`);
+  if (r?.finishRate !== undefined) parts.push(`${Math.round(r.finishRate)}% of players finish`);
+  if (r?.stretch === "ahead") parts.push("Hard part ahead");
+  else if (r?.stretch === "behind") parts.push("Past the hardest stretch");
   const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
   if (played > 0) parts.push(`${hours(played / 60)} played`);
   const last = a?.rt_last_time_played ?? 0;
@@ -1747,7 +1868,9 @@ function Content() {
     showContextMenu(
       <Menu label={r.name}>
         <MenuItem onSelected={() => mark(r.appid, true)}>{endless ? "Not playing it anymore" : "Finished"}</MenuItem>
-        {r.overdue && <MenuItem onSelected={() => stillPlaying(r)}>Still playing (not finished yet)</MenuItem>}
+        {(r.overdue || r.endingEarned) && (
+          <MenuItem onSelected={() => stillPlaying(r)}>Still playing (not finished yet)</MenuItem>
+        )}
         <MenuItem onSelected={() => markEndless(r.appid, !endless)}>
           {endless ? "Has a story to finish" : "Endless (no story to finish)"}
         </MenuItem>
@@ -1799,10 +1922,13 @@ function Content() {
               layout="inline"
               label={r.name}
               description={
-                r.overdue
+                r.endingEarned
+                  ? "Ending reached · finished?"
+                  : r.overdue
                   ? "Past the estimate · finished?"
                   : r.hoursLeft !== undefined
-                    ? `${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`
+                    ? `${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%` +
+                      (r.nextStep ? ` · next: ${r.nextStep}` : "")
                     : "No estimate"
               }
               onClick={() => options(r, false)}

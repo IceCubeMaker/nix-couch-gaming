@@ -22,6 +22,14 @@ _HLTB_USER_AGENT = (
 )
 _RA_BASE = "https://retroachievements.org/API/"
 _CACHE_30_DAYS = 30 * 24 * 60 * 60
+# Achievement labels (which achievement means "beat the game", which are main
+# story steps), github.com/IceCubeMaker/steam-achievement-labels, and Steam's
+# public global unlock percentages; both kept a day per game.
+_LABELS_URL = "https://raw.githubusercontent.com/IceCubeMaker/steam-achievement-labels/main/data/{}.json"
+_GLOBAL_PERCENT_URL = (
+    "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid={}"
+)
+_LABELS_TTL = 24 * 60 * 60
 # Records before version 2 lack the review score and searched No-Intro names
 # as they are (so "Legend of Zelda, The - ..." found nothing): looked up again
 # once nothing newer waits.
@@ -325,6 +333,13 @@ class Plugin:
         self.endless = endless if isinstance(endless, dict) else {}
         extended = self._read_json(self.extended_path, {})
         self.extended = extended if isinstance(extended, dict) else {}
+        # appid -> {fetched, has_story, finish {id: confidence}, story [ids],
+        # percent {id: % of players}}; "_auto": games finished from a label once
+        # (after "Not finished" they stay unfinished).
+        self.labels_path = os.path.join(self.settings_dir, "labels.json")
+        labels = self._read_json(self.labels_path, {})
+        self.labels = labels if isinstance(labels, dict) else {}
+        self.label_task = None
         tags = self._read_json(self.tags_path, {})
         self.tags = tags if isinstance(tags, dict) else {}
         history = self._read_json(self.history_path, {})
@@ -806,7 +821,17 @@ class Plugin:
 
         if self.background_task is None or self.background_task.done():
             self.background_task = asyncio.create_task(self._work_queue())
+        if self.label_task is None or self.label_task.done():
+            self.label_task = asyncio.create_task(self._label_queue())
+        labels = {}
+        for game in self.latest_games:
+            entry = self.labels.get(str(game["appid"]))
+            if not game["shortcut"] and isinstance(entry, dict) and "story" in entry:
+                labels[str(game["appid"])] = {k: entry[k] for k in ("has_story", "finish", "story", "percent")}
         return {
+            "labels": labels,
+            "label_auto": list(self.labels.get("_auto", [])),
+            "context": self._context(),
             "games": results,
             "pending": self._pending_count(self.latest_games, time.time()),
             "ra_enabled": self.ra_enabled,
@@ -993,6 +1018,91 @@ class Plugin:
         self.tags = {"fetched": time.time(), "names": names}
         self._write_json(self.tags_path, self.tags)
 
+    def _fetch_labels(self, appid):
+        """One game's labels plus the global unlock % of its story/finish
+        achievements. A game the dataset doesn't cover is kept as missing."""
+        entry = {"fetched": time.time()}
+        try:
+            with urllib.request.urlopen(_LABELS_URL.format(appid), timeout=20) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                entry["missing"] = True
+                return entry
+            raise
+        achievements = data.get("achievements", {})
+        finish = {
+            aid: float(achievements.get(aid, {}).get("confidence", 0.5)) for aid in data.get("finish", [])
+        }
+        story = [
+            aid for aid, value in achievements.items()
+            if {"story", "finish"} & set(value.get("labels", [])) and aid not in finish
+        ]
+        percent = {}
+        try:
+            with urllib.request.urlopen(_GLOBAL_PERCENT_URL.format(appid), timeout=20) as response:
+                for item in json.load(response)["achievementpercentages"]["achievements"]:
+                    if item["name"] in finish or item["name"] in story:
+                        percent[item["name"]] = float(item["percent"])
+        except Exception:
+            pass
+        entry.update(has_story=bool(data.get("has_story", True)), finish=finish, story=story, percent=percent)
+        return entry
+
+    async def _label_queue(self):
+        """Fetch labels for the asked Steam games whose copy is over a day
+        old, one per second; a failure keeps the old copy and retries in an hour."""
+        try:
+            while True:
+                now = time.time()
+                due = [
+                    game["appid"] for game in self.latest_games
+                    if not game["shortcut"]
+                    and now - float((self.labels.get(str(game["appid"])) or {}).get("fetched", 0)) > _LABELS_TTL
+                ]
+                if not due:
+                    return
+                key = str(due[0])
+                try:
+                    self.labels[key] = await asyncio.to_thread(self._fetch_labels, due[0])
+                except Exception:
+                    old = self.labels.get(key) or {}
+                    self.labels[key] = {**old, "fetched": now - _LABELS_TTL + _RETRY_SECONDS}
+                self._write_json(self.labels_path, self.labels)
+                await asyncio.sleep(1)
+        finally:
+            if self.label_task is asyncio.current_task():
+                self.label_task = None
+
+    def _context(self):
+        """What the player is on right now: a Switch/3DS stream (the
+        stream-small-screen flag ChillPuter's Sunshine hooks set) and how many
+        physical controllers are connected (Steam's and Sunshine's virtual pads
+        live under /devices/virtual and are left out)."""
+        runtime = f"/run/user/{os.stat(self.home).st_uid}"
+        pads = 0
+        try:
+            with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as handle:
+                for block in handle.read().split("\n\n"):
+                    if re.search(r"H: Handlers=.*\bjs\d", block) and "S: Sysfs=/devices/virtual/" not in block:
+                        pads += 1
+        except OSError:
+            pass
+        return {"handheld": os.path.exists(os.path.join(runtime, "stream-small-screen")), "pads": pads}
+
+    async def auto_finish_label(self, appid: int) -> list:
+        """A high-confidence "beat the game" achievement was earned: mark the
+        game finished, once (after "Not finished" it stays unfinished)."""
+        value = int(appid)
+        done = self.labels.setdefault("_auto", [])
+        if value not in done:
+            done.append(value)
+            self._write_json(self.labels_path, self.labels)
+            if value not in self.finished:
+                self.finished = sorted(set(self.finished) | {value})
+                self._write_json(self.finished_path, self.finished)
+        return list(self.finished)
+
     async def set_extended(self, appid: int, minutes) -> dict:
         """"Still playing" on a game past its estimate: remember the minutes
         played now (None forgets it)."""
@@ -1036,14 +1146,15 @@ class Plugin:
         decky.logger.info("Time Left loaded")
 
     async def _unload(self):
-        task = self.background_task
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+        for task in (self.background_task, self.label_task):
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         self.background_task = None
+        self.label_task = None
 
     def _next_hltb_game(self, now):
         for game in self.latest_games:
