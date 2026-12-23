@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """gamepad-nav.py — drive the desktop and terminal TUIs from a gamepad.
 
-Reads every connected gamepad (via evdev) and synthesizes two virtual devices
-through uinput:
+Reads every gamepad (via evdev; virtual ones too, except Steam's mirrors of
+another pad), follows whichever was used last, and
+synthesizes two virtual devices through uinput:
 
   * a keyboard, so any terminal TUI -- the Setup Manager, the Big Picture TUI,
     htop, whatever -- is fully navigable from a controller. D-pad and left stick
@@ -721,19 +722,87 @@ def pad_active(pad):
     return False
 
 
-def open_pads(known):
-    # Only use the first gamepad to avoid input merging when multiple pads are connected
-    if known:
-        return known
+# Virtual pads that mirror another pad: Steam Input's (one per real pad, also
+# for a Wii Remote bridge) would deliver every press a second time.
+MIRROR_PAD_NAMES = ("Microsoft X-Box 360 pad", "Steam Virtual Gamepad")
+
+
+def is_virtual(path, dev):
+    """A uinput device (Steam's pads, Sunshine's, the Wii Remote bridges):
+    under /devices/virtual in sysfs, or without a physical path."""
+    try:
+        real = os.path.realpath(f"/sys/class/input/{os.path.basename(path)}/device")
+        if "/devices/virtual/" in real:
+            return True
+    except OSError:
+        pass
+    return not getattr(dev, "phys", "")
+
+
+_not_pads = {}   # path -> ctime of input nodes already found to be no gamepad
+
+
+def open_pads(known, kb, mouse):
+    """Keep `known` to the pads worth reading: every gamepad, physical or
+    virtual (a Moonlight stream's, Wii Remote bridges), except Steam's
+    mirrors of another pad. Only one of them drives the keyboard and pointer
+    at a time (the one used last, see main), so nothing is typed twice; an
+    idle receiver dongle that counts as a pad never shuts the others out."""
+    physical, virtual = {}, {}
     for path in evdev.list_devices():
-        try:
-            dev = InputDevice(path)
-        except Exception:
-            continue
-        if is_gamepad(dev):
+        if path in known:
+            dev = known[path].dev
+        else:
+            try:
+                stamp = os.stat(path).st_ctime_ns   # a new node (replug) gets a new one
+            except OSError:
+                continue
+            if _not_pads.get(path) == stamp:
+                continue
+            try:
+                dev = InputDevice(path)
+            except Exception:
+                continue
+            if not is_gamepad(dev):
+                _not_pads[path] = stamp
+                dev.close()
+                continue
+        if is_virtual(path, dev):
+            if dev.name.startswith(MIRROR_PAD_NAMES):
+                if path not in known:
+                    _not_pads[path] = stamp
+                    dev.close()
+            else:
+                virtual[path] = dev
+        else:
+            physical[path] = dev
+    wanted = {**physical, **virtual}
+    for path in list(known):
+        if path not in wanted:
+            drop_pad(known, path, kb, mouse)
+    for path, dev in {**physical, **virtual}.items():
+        if path not in wanted:
+            if path not in known:
+                dev.close()
+        elif path not in known:
             known[path] = Pad(dev)
-            break  # only take first gamepad
     return known
+
+
+def significant(pad, ev):
+    """An event that means someone is using this pad (not stick noise or a
+    release): a button press, the D-pad, a stick past the deadzone or a
+    trigger pulled."""
+    if ev.type == e.EV_KEY:
+        return ev.value == 1
+    if ev.type != e.EV_ABS:
+        return False
+    if pad.dpad and ev.code in pad.dpad:
+        return ev.value != 0
+    if ev.code in pad.trigger_abs:
+        return ev.value >= TRIGGER_ON
+    sticks = (pad.left or ()) + (pad.right or ())
+    return ev.code in sticks and abs(ev.value) > DEADZONE
 
 
 def drop_pad(known, path, kb, mouse):
@@ -795,6 +864,7 @@ def main(argv):
               file=sys.stderr)
         return 2
     known = {}
+    active = None   # path of the pad that drives the keyboard and pointer
 
     last_scan = 0.0
     paused = False
@@ -802,8 +872,10 @@ def main(argv):
         while True:
             now = time.monotonic()
             if now - last_scan > 2.0:
-                open_pads(known)
+                open_pads(known, kb, mouse)
                 last_scan = now
+            if active not in known:
+                active = next(iter(known), None)
 
             # No pad: nothing to suppress, so skip the mmsg/loginctl/proc
             # probes in suppressed() entirely and just wait for the next scan.
@@ -848,13 +920,24 @@ def main(argv):
                                 ingame and ev.type == e.EV_KEY
                                 and ev.code in GAME_CHORD_BUTTONS):
                             continue
+                        # One pad at a time: another one taking over (a
+                        # press, a stick pushed) lets go of what the last
+                        # one held; until then its events are ignored.
+                        path = pad.dev.path
+                        if path != active:
+                            if not significant(pad, ev):
+                                continue
+                            if active in known:
+                                release_all([known[active]], kb, mouse)
+                                known[active].axes.clear()
+                            active = path
                         on_event(pad, ev, kb, mouse)
                 except OSError:
                     drop_pad(known, pad.dev.path, kb, mouse)
-            for pad in list(known.values()):
+            if active in known:
                 if not paused:
-                    tick_pad(pad, kb, mouse, now)
-                check_chords(pad, kb, now)
+                    tick_pad(known[active], kb, mouse, now)
+                check_chords(known[active], kb, now)
     finally:
         release_all(list(known.values()), kb, mouse)
         kb.close()
