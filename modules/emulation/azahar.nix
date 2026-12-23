@@ -95,7 +95,13 @@ let
       6
     ];
   };
-  menuSetting = ms.of { prefix = "azahar"; current = az; options = azaharOptions; inherit menuValues; };
+  menuSetting = ms.of {
+    prefix = "azahar";
+    current = az;
+    options = azaharOptions;
+    inherit menuValues;
+    menuLabels.resolutionFactor = ms.scaleLabel;
+  };
 
   spec = pkgs.writeText "azahar-settings.spec" (
     lib.concatStringsSep "\n" (
@@ -120,7 +126,7 @@ in
     graphicsApi = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames graphicsApis);
-      choices = builtins.attrNames graphicsApis;
+      choices = ms.menuOrder (builtins.attrNames graphicsApis);
       default = "OpenGL";
       label = "Graphics backend";
       description = "How Azahar draws the picture. Vulkan is often faster; OpenGL is the safe default.";
@@ -132,7 +138,7 @@ in
       type = types.int;
       default = 1;
       label = "Internal resolution";
-      description = "Render scale. 1 is native; higher numbers look sharper and need a stronger GPU.";
+      description = "Render scale. 1x is native; higher looks sharper and needs a stronger GPU.";
       order = 2;
     };
 
@@ -141,7 +147,7 @@ in
       type = types.bool;
       default = false;
       label = "Integer scaling";
-      description = "Scale only by whole numbers, keeping pixels crisp at the cost of some screen space.";
+      description = "Keep pixels crisp, at the cost of some screen space.";
       order = 3;
     };
 
@@ -157,10 +163,10 @@ in
     textureFilter = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames textureFilters);
-      choices = builtins.attrNames textureFilters;
+      choices = ms.menuOrder (builtins.attrNames textureFilters);
       default = "No Filter";
       label = "Texture filter";
-      description = "Optional texture sharpening filters. No Filter matches the original console.";
+      description = "Smooth or sharpen textures. No Filter looks like the original console.";
       order = 5;
     };
 
@@ -169,7 +175,7 @@ in
       type = types.bool;
       default = false;
       label = "Asynchronous shaders";
-      description = "Build shaders in the background to reduce stutter, at a small risk of visual glitches.";
+      description = "Less stutter, with a small risk of brief visual glitches.";
       order = 6;
     };
 
@@ -212,7 +218,7 @@ in
     audioEmulation = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames audioModes);
-      choices = builtins.attrNames audioModes;
+      choices = ms.menuOrder (builtins.attrNames audioModes);
       default = "HLE";
       label = "Audio emulation";
       description = "How the 3DS sound chip is run. HLE is fast and accurate enough for most games.";
@@ -251,7 +257,7 @@ in
       type = types.bool;
       default = false;
       label = "HD texture packs";
-      description = "Load texture packs from load/textures/<title ID>/ in Azahar's data folder (~/.local/share/azahar-emu), loaded in the background.";
+      description = "Use installed HD texture packs, loaded in the background.";
       order = 15;
     };
   };

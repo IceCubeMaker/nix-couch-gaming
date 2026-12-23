@@ -339,7 +339,7 @@ in
       choices = resolutions;
       default = "2560x1440 (2K)";
       label = "Breath of the Wild: resolution";
-      description = "What the game renders at internally, before it is scaled to the screen. Rendering above the display's own resolution is what removes the shimmer on grass and distant rocks. 2K is a comfortable target for a mid-range GPU; 4K and 5K look better still and cost a lot more.";
+      description = "Render size. Above the screen's own removes shimmer; 4K and 5K cost a lot.";
       order = 1;
     };
 
@@ -358,7 +358,7 @@ in
       ];
       default = "auto";
       label = "Breath of the Wild: anti-aliasing";
-      description = "Edge smoothing. \"auto\" picks the NVIDIA-tuned FXAA on an NVIDIA GPU and the generic one everywhere else, which is what you want unless you are comparing them by eye.";
+      description = "Smooth jagged edges. Auto picks the best kind for your graphics card.";
       order = 2;
     };
 
@@ -367,7 +367,7 @@ in
       choices = shadowLevels;
       default = "High (200%)";
       label = "Breath of the Wild: shadow quality";
-      description = "Shadow map resolution. The single most visible upgrade after resolution -- vanilla shadows are blocky up close. Extreme is marked unstable by the pack's own authors.";
+      description = "Sharper shadows up close. Extreme can be unstable.";
       order = 3;
     };
 
@@ -376,7 +376,7 @@ in
       choices = shadowDistances;
       default = "Very High (Recommended)";
       label = "Breath of the Wild: shadow distance";
-      description = "How far from Link shadows keep being drawn. Low settings make shadows pop in a few metres ahead.";
+      description = "How far away shadows are drawn. Lower makes them pop in.";
       order = 4;
     };
 
@@ -385,7 +385,7 @@ in
       choices = [ "off" ] ++ drawDistances;
       default = "High (1.25x)";
       label = "Breath of the Wild: draw distance";
-      description = "How far away grass, trees, buildings and enemies keep their detailed form. Applied to every category the pack offers. Beyond Ultra the pack needs its Extended Memory companion, so this stops there.";
+      description = "How far away grass, trees and buildings stay detailed.";
       order = 5;
     };
 
@@ -394,7 +394,7 @@ in
       choices = [ "off" ] ++ clarityPresets;
       default = "off";
       label = "Breath of the Wild: colour preset (Clarity)";
-      description = "Colour grading, contrast and sharpening from the Enhancements pack: the community's ReShade-style looks, run inside the game's own shaders. Serfrost's Recommended is the usual pick. Also sets texture filtering to 16x.";
+      description = "Colour and contrast looks made by the community. Serfrost's is the usual pick.";
       order = 7;
     };
 
@@ -403,7 +403,7 @@ in
       choices = [ "off" ] ++ fpsLimits;
       default = "60FPS Limit (Default)";
       label = "Breath of the Wild: frame rate";
-      description = "FPS++ lifts the game's 30fps cap. 60 is the safe choice; the game's physics start misbehaving well above that. \"off\" leaves the cap alone.";
+      description = "60 is the safe choice; much higher can break the game's physics. Off keeps 30.";
       order = 6;
     };
 
@@ -422,7 +422,7 @@ in
       ];
       default = "native";
       label = "Other games: resolution";
-      description = "Render resolution for the Wii U games with a resolution pack besides Breath of the Wild: Bayonetta 2, Mario Kart 8, The Wind Waker HD, Pikmin 3, Pokkén Tournament and Paper Mario: Color Splash. Most run at 720p natively; 4K is easy for a mid-range GPU in these.";
+      description = "Render size for Mario Kart 8, Wind Waker HD, Pikmin 3 and other packs.";
       order = 8;
     };
   };

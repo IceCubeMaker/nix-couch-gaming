@@ -134,7 +134,7 @@ in
     backend = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames backends);
-      choices = builtins.attrNames backends;
+      choices = ms.menuOrder (builtins.attrNames backends);
       default = "OpenGL";
       label = "Graphics backend";
       description = "How PPSSPP draws the picture. Vulkan is often faster; OpenGL is the safe default.";
@@ -198,7 +198,7 @@ in
     textureFiltering = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames textureFilters);
-      choices = builtins.attrNames textureFilters;
+      choices = ms.menuOrder (builtins.attrNames textureFilters);
       default = "Auto";
       label = "Texture filtering";
       description = "How textures are smoothed when scaled up. Auto is a good match for most games.";
@@ -208,7 +208,7 @@ in
     anisotropy = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames aniso);
-      choices = builtins.attrNames aniso;
+      choices = ms.menuOrder (builtins.attrNames aniso);
       default = "4x";
       label = "Anisotropic filtering";
       description = "Sharpen receding textures. Off is fastest; 4x is a good middle ground.";
@@ -245,7 +245,7 @@ in
     cpuCore = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames cpuCores);
-      choices = builtins.attrNames cpuCores;
+      choices = ms.menuOrder (builtins.attrNames cpuCores);
       default = "JIT";
       label = "CPU core";
       description = "How the PSP CPU is run. JIT is fastest; the interpreters are slower but more accurate.";

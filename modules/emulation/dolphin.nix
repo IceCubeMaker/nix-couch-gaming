@@ -191,7 +191,18 @@ let
       8
     ];
   };
-  menuSetting = ms.of { prefix = "dolphin"; current = ds; options = dolphinOptions; inherit menuValues; };
+  # What the menu shows for those values (default: the value itself).
+  menuLabels = {
+    internalResolution = ms.scaleLabel;
+    msaa = v: if v == "1x" then "Off" else v;
+    anisotropy = v: if v == "Default" then "Game decides" else v;
+  };
+  menuSetting = ms.of {
+    prefix = "dolphin";
+    current = ds;
+    options = dolphinOptions;
+    inherit menuValues menuLabels;
+  };
 
   spec = pkgs.writeText "dolphin-settings.spec" (
     lib.concatStringsSep "\n" (
@@ -264,7 +275,7 @@ in
     renderer = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames renderers);
-      choices = builtins.attrNames renderers;
+      choices = ms.menuOrder (builtins.attrNames renderers);
       default = "OpenGL";
       label = "Graphics backend";
       description = "How Dolphin draws the picture. Vulkan is usually fastest on a modern GPU; OpenGL is the safe default.";
@@ -285,7 +296,7 @@ in
       type = types.bool;
       default = false;
       label = "Dual core";
-      description = "Use a second CPU core for faster emulation. A few games are unstable with this on.";
+      description = "Faster emulation on a second CPU core. A few games are unstable with it.";
       order = 3;
     };
 
@@ -314,7 +325,7 @@ in
       type = types.bool;
       default = false;
       label = "VSync";
-      description = "Sync drawing to the monitor to stop screen tearing. Off gives slightly lower input lag.";
+      description = "Stop screen tearing. Off gives slightly lower input lag.";
       order = 5;
     };
 
@@ -323,37 +334,37 @@ in
       type = types.int;
       default = 1;
       label = "Internal resolution";
-      description = "Render scale. 1 is native; 2, 3 and 4 look sharper and cost more. Higher values need a stronger GPU.";
+      description = "Render scale. 1x is native; higher looks sharper and needs a stronger GPU.";
       order = 6;
     };
 
     msaa = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames msaa);
-      choices = builtins.attrNames msaa;
+      choices = ms.menuOrder (builtins.attrNames msaa);
       default = "1x";
       label = "Anti-aliasing";
-      description = "Smooth jagged edges. Off (1x) is fastest; 2x-8x cost progressively more.";
+      description = "Smooth jagged edges. Off is fastest; 2x-8x cost more GPU.";
       order = 7;
     };
 
     aspectRatio = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames aspect);
-      choices = builtins.attrNames aspect;
+      choices = ms.menuOrder (builtins.attrNames aspect);
       default = "Auto";
       label = "Aspect ratio";
-      description = "The shape of the picture. Auto follows the game; 16:9 widescreen and 4:3 are available as overrides.";
+      description = "The shape of the picture. Auto follows the game.";
       order = 8;
     };
 
     anisotropy = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames aniso);
-      choices = builtins.attrNames aniso;
+      choices = ms.menuOrder (builtins.attrNames aniso);
       default = "Default";
       label = "Anisotropic filtering";
-      description = "Sharpen receding textures. Default lets each game decide; 2x-16x force it on.";
+      description = "Sharpen textures seen at an angle. 16x is sharpest.";
       order = 9;
     };
 
@@ -362,7 +373,7 @@ in
       type = types.bool;
       default = false;
       label = "Load custom textures";
-      description = "Use HD texture packs from Dolphin's Load/Textures folder. Without this a pack installed by the mod manager sits there doing nothing. Costs VRAM and some load time; the cache keeps it from stuttering mid-game.";
+      description = "Use installed HD texture packs. Costs some memory and loading time.";
       order = 10;
     };
 
@@ -380,17 +391,17 @@ in
       type = types.bool;
       default = true;
       label = "Fast depth calculation";
-      description = "A speed-up that is correct for nearly every game. Turn off only if a game shows depth glitches.";
+      description = "A safe speed-up. Turn off only if a game shows depth glitches.";
       order = 11;
     };
 
     shaderCompilation = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames shaderModes);
-      choices = builtins.attrNames shaderModes;
+      choices = ms.menuOrder (builtins.attrNames shaderModes);
       default = "Synchronous";
       label = "Shader compilation";
-      description = "How new shaders are built. Synchronous (Dolphin's default) pauses the game until each one is ready, which is the stutter the first time an effect appears. Asynchronous (Ubershaders) draws with a slower catch-all shader meanwhile: no stutter, a little more GPU load.";
+      description = "Asynchronous (Ubershaders) avoids stutter when new effects appear.";
       order = 12;
     };
 
@@ -399,7 +410,7 @@ in
       type = types.bool;
       default = false;
       label = "Compile shaders before starting";
-      description = "Build every shader already known (from the shader cache) while the game loads, so they don't compile mid-game. Longer loading, smoother play.";
+      description = "Longer loading, smoother play: known shaders are built before the game starts.";
       order = 13;
     };
 
@@ -417,7 +428,7 @@ in
       type = types.bool;
       default = false;
       label = "Widescreen hack";
-      description = "Render 4:3 games in 16:9 by widening the camera. Fills a modern screen, but some games show their HUD stretched or objects popping in at the edges.";
+      description = "Show 4:3 games in 16:9. Some games then stretch their HUD.";
       order = 14;
     };
 
@@ -426,7 +437,7 @@ in
       type = types.bool;
       default = false;
       label = "Crop overscan";
-      description = "Cut off the black overscan border many games draw around the picture, so it fills more of the screen.";
+      description = "Cut off the black border many games draw around the picture.";
       order = 15;
     };
   };

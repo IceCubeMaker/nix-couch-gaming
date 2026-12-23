@@ -73,7 +73,12 @@ let
     vsync = v: [ (j ".video.vsync" v) ];
     crt = v: [ (j ".video.crt" v) ];
   };
-  menuSetting = ms.of { prefix = "gopher64"; current = gs; options = gopher64Options; };
+  menuSetting = ms.of {
+    prefix = "gopher64";
+    current = gs;
+    options = gopher64Options;
+    menuLabels.upscale = ms.scaleLabel;
+  };
 
   spec = pkgs.writeText "gopher64-settings.spec" (
     lib.concatStringsSep "\n" (
@@ -98,7 +103,7 @@ in
       ];
       default = 1;
       label = "Resolution";
-      description = "Internal resolution as a multiple of the N64's 320x240: 4x is 1280x960, 8x is 2560x1920 (sharp on a 4K screen). Higher costs more GPU.";
+      description = "Render scale. 8x is sharp even on a 4K screen and costs the most GPU.";
       order = 1;
     };
 
@@ -107,7 +112,7 @@ in
       type = types.bool;
       default = false;
       label = "Supersampling";
-      description = "Render at twice the resolution and scale down, smoothing jagged edges. Doubles the GPU cost again; unnecessary at 8x.";
+      description = "Smoother edges at double the GPU cost. Not needed at 8x.";
       order = 2;
     };
 
@@ -116,7 +121,7 @@ in
       type = types.bool;
       default = false;
       label = "Integer scaling";
-      description = "Only scale the picture by whole numbers, with black borders where it doesn't fill the screen. Mostly useful at 1x.";
+      description = "Keep pixels crisp, with black borders. Mostly useful at 1x.";
       order = 3;
     };
 
@@ -134,7 +139,7 @@ in
       type = types.bool;
       default = false;
       label = "Widescreen hack";
-      description = "Stretch the 3D view to 16:9. Works in some games, distorts or crops others; off shows the original 4:3.";
+      description = "Show the 3D view in 16:9. Distorts some games; off keeps 4:3.";
       order = 5;
     };
 

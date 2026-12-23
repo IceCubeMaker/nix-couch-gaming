@@ -24,7 +24,69 @@ rec {
       throw "menu-setting: list the menu values for an option of type ${type.name}";
 
   # The same for an option, in the order its own choice list gives (if any).
-  valuesOfOption = option: option.meta.choices or (valuesOf option.type);
+  # An enum's own values come back sorted as text ("16x" before "1x",
+  # "No Filter" in the middle), so those are put in menu order instead.
+  valuesOfOption = option: option.meta.choices or (menuOrder (valuesOf option.type));
+
+  # Menu order for text values: the "leave it alone" choice first (Default,
+  # Off, None, ...), then by leading number (1x, 2x, ..., 16x), then by name.
+  firstChoices = [
+    "default"
+    "off"
+    "none"
+    "no filter"
+    "native"
+    "auto"
+  ];
+  menuOrder =
+    values:
+    let
+      key =
+        v:
+        let
+          n = builtins.match "([0-9]+).*" v;
+        in
+        {
+          rank =
+            if lib.elem (lib.toLower v) firstChoices then
+              0
+            else if n != null then
+              1
+            else
+              2;
+          num = if n != null then lib.toIntBase10 (builtins.head n) else 0;
+        };
+      before =
+        a: b:
+        let
+          x = key a;
+          y = key b;
+        in
+        if x.rank != y.rank then
+          x.rank < y.rank
+        else if x.num != y.num then
+          x.num < y.num
+        else
+          a < b;
+    in
+    if lib.all builtins.isString values then lib.sort before values else values;
+
+  # How a value reads in a menu when the setting gives no labels of its own:
+  # On/Off, whole floats without decimals, all-lowercase text ("auto", "off")
+  # with a capital first letter; other text ("xBRZ") as it is.
+  defaultLabel =
+    v:
+    if builtins.isBool v then
+      (if v then "On" else "Off")
+    else if builtins.isFloat v && v == builtins.floor v then
+      toString (builtins.floor v)
+    else if builtins.isString v && v != "" && lib.toLower v == v then
+      lib.toUpper (builtins.substring 0 1 v) + builtins.substring 1 (builtins.stringLength v) v
+    else
+      toString v;
+
+  # Labels for render-scale values: 1 -> "1x (native)", 4 -> "4x".
+  scaleLabel = v: if v == 1 then "1x (native)" else "${toString v}x";
 
   # Spec lines for one menu setting.
   #   id       "<emulator>.<option>", e.g. "dolphin.msaa"
@@ -37,6 +99,7 @@ rec {
       current,
       values,
       lines,
+      ...
     }:
     lib.concatMap (
       v: map (l: "${l}\t${id}\t${builtins.toJSON v}\t${if v == current then "1" else "0"}") (lines v)
@@ -49,25 +112,39 @@ rec {
       option,
       current,
       values,
+      labels ? null,
     }:
+    let
+      all = lib.unique (values ++ [ current ]);
+    in
     {
       inherit id;
       label = option.label or (lib.last option.loc);
       description = option.description or "";
       default = current;
-      values = lib.unique (values ++ [ current ]);
+      values = all;
+      # what the menu shows for each of `values`, in the same order
+      labels = map (if labels != null then labels else defaultLabel) all;
     };
 
   # The per-emulator half of a menu table: id, current value and the values
   # the menu offers for one setting. `menuValues` overrides that last part
-  # (friendly labels, or a subset of an enum).
+  # (friendly labels, or a subset of an enum); `menuLabels` gives a function
+  # value -> shown text for a setting (default: defaultLabel).
   of =
-    { prefix, current, options, menuValues ? { } }:
+    {
+      prefix,
+      current,
+      options,
+      menuValues ? { },
+      menuLabels ? { },
+    }:
     name:
     {
       id = "${prefix}.${name}";
       current = current.${name};
       values = menuValues.${name} or (valuesOfOption options.${name});
+      labels = menuLabels.${name} or null;
     };
 }
 

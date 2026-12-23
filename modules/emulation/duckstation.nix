@@ -145,7 +145,7 @@ in
     msaa = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames msaa);
-      choices = builtins.attrNames msaa;
+      choices = ms.menuOrder (builtins.attrNames msaa);
       default = "Off";
       label = "Anti-aliasing";
       description = "Smooth jagged polygon edges. Off is fastest; 2x-8x cost more.";

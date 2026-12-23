@@ -80,7 +80,17 @@ let
       16.0
     ];
   };
-  menuSetting = ms.of { prefix = "ryujinx"; current = ry; options = ryujinxOptions; inherit menuValues; };
+  # What the menu shows for those values.
+  menuLabels = {
+    resScale = ms.scaleLabel;
+    maxAnisotropy = v: if v < 0 then "Game decides" else "${toString (builtins.floor v)}x";
+  };
+  menuSetting = ms.of {
+    prefix = "ryujinx";
+    current = ry;
+    options = ryujinxOptions;
+    inherit menuValues menuLabels;
+  };
 
   spec = pkgs.writeText "ryujinx-settings.spec" (
     lib.concatStringsSep "\n" (
@@ -127,7 +137,7 @@ in
       type = types.int;
       default = 1;
       label = "Resolution scale";
-      description = "Render scale. 1 is native; 2-4 look sharper and need a stronger GPU.";
+      description = "Render scale. 1x is native; higher looks sharper and needs a stronger GPU.";
       order = 2;
     };
 
@@ -145,7 +155,7 @@ in
       type = types.float;
       default = -1.0;
       label = "Anisotropic filtering";
-      description = "Sharpen receding textures. -1 lets each game decide; 16 is the maximum.";
+      description = "Sharpen textures seen at an angle. 16x is sharpest.";
       order = 4;
     };
 

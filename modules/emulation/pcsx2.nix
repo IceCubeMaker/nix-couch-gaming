@@ -120,7 +120,7 @@ in
     renderer = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames renderers);
-      choices = builtins.attrNames renderers;
+      choices = ms.menuOrder (builtins.attrNames renderers);
       default = "Auto";
       label = "Graphics backend";
       description = "How PCSX2 draws the picture. Auto picks Vulkan on most systems; OpenGL and Software are fallbacks.";
@@ -130,7 +130,7 @@ in
     upscale = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames upscales);
-      choices = builtins.attrNames upscales;
+      choices = ms.menuOrder (builtins.attrNames upscales);
       default = "1x";
       label = "Internal resolution";
       description = "Render scale. 1x is native; 2x-8x look sharper and need a stronger GPU.";
@@ -178,7 +178,7 @@ in
     textureFilter = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames filters);
-      choices = builtins.attrNames filters;
+      choices = ms.menuOrder (builtins.attrNames filters);
       default = "PS2 default";
       label = "Texture filtering";
       description = "How textures are smoothed when scaled up. PS2 default matches the original console.";
@@ -188,7 +188,7 @@ in
     blending = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames blends);
-      choices = builtins.attrNames blends;
+      choices = ms.menuOrder (builtins.attrNames blends);
       default = "Basic";
       label = "Blending accuracy";
       description = "Higher settings fix effects some games get wrong, at a performance cost.";

@@ -133,7 +133,7 @@ in
     graphicApi = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames graphicApis);
-      choices = builtins.attrNames graphicApis;
+      choices = ms.menuOrder (builtins.attrNames graphicApis);
       default = "Vulkan";
       label = "Graphics backend";
       description = "How Cemu draws the picture. Vulkan is fastest on most systems; OpenGL is the fallback.";
@@ -143,7 +143,7 @@ in
     vsync = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames vsyncModes);
-      choices = builtins.attrNames vsyncModes;
+      choices = ms.menuOrder (builtins.attrNames vsyncModes);
       default = "Off";
       label = "VSync";
       description = "How drawing syncs to the monitor. Off is lowest latency; buffering modes reduce tearing.";
@@ -153,7 +153,7 @@ in
     upscaleFilter = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames upsample);
-      choices = builtins.attrNames upsample;
+      choices = ms.menuOrder (builtins.attrNames upsample);
       default = "Bicubic (Hermite)";
       label = "Upscale filter";
       description = "How the picture is enlarged. Bicubic (Hermite) is a sharp, balanced default.";
@@ -163,7 +163,7 @@ in
     downscaleFilter = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames downscale);
-      choices = builtins.attrNames downscale;
+      choices = ms.menuOrder (builtins.attrNames downscale);
       default = "Linear";
       label = "Downscale filter";
       description = "How the picture is shrunk when the window is smaller than the render size.";
@@ -207,7 +207,7 @@ in
     audioApi = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames audioApis);
-      choices = builtins.attrNames audioApis;
+      choices = ms.menuOrder (builtins.attrNames audioApis);
       default = "Cubeb";
       label = "Audio backend";
       description = "How Cemu sends sound to the system. Cubeb is the safe default on Linux.";
@@ -217,7 +217,7 @@ in
     tvChannels = mk {
       kind = "enum";
       type = types.enum (builtins.attrNames channels);
-      choices = builtins.attrNames channels;
+      choices = ms.menuOrder (builtins.attrNames channels);
       default = "Stereo";
       label = "TV channels";
       description = "How many audio channels to output for the TV.";

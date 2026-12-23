@@ -19,6 +19,7 @@ interface Setting {
   label: string;
   description: string;
   values: Value[];
+  labels?: string[]; // what the menu shows for each of `values` (from Nix)
   default: Value;
   value: Value;
   changed: boolean;
@@ -33,30 +34,46 @@ const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[id: string, valueJson: string], string>("set_setting");
 const resetSetting = callable<[id: string], string>("reset_setting");
 
+// Shown text for a value when the manifest has no labels (an older one).
+const fallbackLabel = (v: Value) =>
+  typeof v === "string" && v === v.toLowerCase() ? v.charAt(0).toUpperCase() + v.slice(1) : String(v);
+
+// The raw reason goes to the log; the player gets a plain sentence.
+function failed(what: string, detail: unknown) {
+  console.error(`Couch Settings: ${what}:`, detail);
+  toaster.toast({ title: "Couch Settings", body: `Couldn't change ${what}. Try again.` });
+}
+
 const isToggle = (s: Setting) =>
   s.values.length === 2 && s.values.every((v) => typeof v === "boolean");
 
 function SettingRow({ s, reload }: { s: Setting; reload: () => void }) {
   const change = async (v: Value) => {
-    const err = await setSetting(s.id, JSON.stringify(v));
-    if (err) toaster.toast({ title: "Couch Settings", body: err });
+    try {
+      const err = await setSetting(s.id, JSON.stringify(v));
+      if (err) failed(s.label, err);
+    } catch (e) {
+      failed(s.label, e);
+    }
     reload();
   };
-  const label = s.changed ? `${s.label} •` : s.label;
+  const description = s.changed ? `Changed from default. ${s.description}` : s.description;
   return (
     <PanelSectionRow>
       {isToggle(s) ? (
         <ToggleField
-          label={label}
-          description={s.description}
+          label={s.label}
+          description={description}
           checked={s.value === true}
           onChange={(on) => change(on)}
         />
       ) : (
+        // the list below the label, full width, so long values are never cut off
         <DropdownItem
-          label={label}
-          description={s.description}
-          rgOptions={s.values.map((v) => ({ data: v, label: String(v) }))}
+          layout="below"
+          label={s.label}
+          description={description}
+          rgOptions={s.values.map((v, i) => ({ data: v, label: s.labels?.[i] ?? fallbackLabel(v) }))}
           selectedOption={s.value}
           onChange={(opt) => change(opt.data as Value)}
         />
@@ -72,8 +89,18 @@ function Content() {
     reload();
   }, []);
 
-  if (!settings) return <PanelSection title="Loading…" />;
-  if (settings.error) return <PanelSection title="Couch Settings">{settings.error}</PanelSection>;
+  if (!settings)
+    return (
+      <PanelSection>
+        <PanelSectionRow>Loading emulator settings…</PanelSectionRow>
+      </PanelSection>
+    );
+  if (settings.error)
+    return (
+      <PanelSection>
+        <PanelSectionRow>{settings.error}</PanelSectionRow>
+      </PanelSection>
+    );
 
   const emulators = Object.entries(settings).filter(([k]) => k !== "error") as [string, Emulator][];
   return (
@@ -88,7 +115,14 @@ function Content() {
               <ButtonItem
                 layout="below"
                 onClick={async () => {
-                  for (const s of emu.settings.filter((x) => x.changed)) await resetSetting(s.id);
+                  for (const s of emu.settings.filter((x) => x.changed)) {
+                    try {
+                      const err = await resetSetting(s.id);
+                      if (err) failed(s.label, err);
+                    } catch (e) {
+                      failed(s.label, e);
+                    }
+                  }
                   reload();
                 }}
               >
