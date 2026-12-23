@@ -843,7 +843,12 @@ class Plugin:
         for game in self.latest_games:
             entry = self.labels.get(str(game["appid"]))
             if not game["shortcut"] and isinstance(entry, dict) and "story" in entry:
-                labels[str(game["appid"])] = {k: entry[k] for k in ("has_story", "finish", "story", "percent")}
+                labels[str(game["appid"])] = {
+                    **{k: entry[k] for k in ("has_story", "finish", "story", "percent")},
+                    # the story recaps and next goals (story/ in the dataset)
+                    "recaps": entry.get("recaps", {}),
+                    "next_goals": entry.get("next_goals", {}),
+                }
         return {
             "labels": labels,
             "label_auto": list(self.labels.get("_auto", [])),
