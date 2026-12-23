@@ -97,8 +97,8 @@ example:
 ~/Games/ROMs/GameCube/Wind Waker.rvz
 ```
 
-The folders are created for you. Which folder belongs to which console is in the
-[option reference](../README.md#options-you-will-set).
+The folders are created for you. Which folder belongs to which console is in
+[ROM folders](rom-folders.md).
 
 ## 5. Play
 

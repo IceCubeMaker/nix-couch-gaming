@@ -19,7 +19,7 @@ an optional console mode that boots straight into Steam Big Picture.
 |---|---|
 | **Steam** | Proton tweaks (ntsync, GameMode), Heroic for Epic/GOG; itch, Lutris and others as options |
 | **Emulators** | RetroArch, Dolphin, Cemu, Ryujinx, Azahar, melonDS, Gopher64, DuckStation, PCSX2, PPSSPP, RPCS3, Switch 2 launchers, installed and configured from options |
-| **ROMs as Steam tiles** | every ROM in `~/Games/ROMs/<platform>` becomes a Steam shortcut with art, so the whole library lives in Big Picture |
+| **ROMs as Steam tiles** | every ROM in `~/Games/ROMs/<platform>` ([folders](docs/rom-folders.md)) becomes a Steam shortcut with art, so the whole library lives in Big Picture |
 | **Controllers** | drivers and udev rules, Bluetooth reconnect, wake from sleep with a pad, Wii Remotes as pads, Guide-button chords for the overlay and for quitting emulators |
 | **Console mode** (optional) | log straight into Big Picture, power button sleeps, mouse pointer hidden |
 | **Decky Loader** (optional) | plugins in Big Picture's Quick Access menu: Bluetooth, Time Left, Couch Settings and Voice Chat from this repo, plus the SteamGridDB plugin to pick tile art on the couch |
@@ -106,7 +106,7 @@ reach emulator windows.
 |---|---|
 | `gaming.couchMode` | one switch for a ready couch console (Steam, every emulator as tiles, controllers, console mode; the settings tile once it is set up, see below) |
 | `gaming.user` | the account that plays (required) |
-| `gaming.gamesDir` | where games live, default `~/Games`; ROMs go in `ROMs/<platform>` |
+| `gaming.gamesDir` | where games live, default `~/Games`; ROMs go in `ROMs/<folder>` ([folder per platform](docs/rom-folders.md)) |
 | `gaming.emulation.platforms.<name>.enable` | consoles you play: `nes`, `snes`, `n64`, `gc`, `wii`, `wiiu`, `switch`, `gb`, `gbc`, `gba`, `nds`, `n3ds`, `ps1`, `ps2`, `ps3`, `psp`, `genesis`, ... |
 | `gaming.emulation.bundle` | `"all"` installs every emulator at once |
 | `gaming.emulation.<emulator>.settings` | resolution, renderer, ... per emulator |
@@ -121,7 +121,8 @@ reach emulator windows.
 
 Every option has a description (`nixos-option gaming.console.enable`, for
 example). The complete generated list, with real defaults, is in
-[`docs/options.md`](docs/options.md). Secrets set as options end up in the Nix
+[`docs/options.md`](docs/options.md); `docs/generate.nix` regenerates it and
+[`docs/rom-folders.md`](docs/rom-folders.md) (see the commands at its top). Secrets set as options end up in the Nix
 store.
 
 ### Emulator Settings app
