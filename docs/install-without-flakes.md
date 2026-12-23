@@ -38,7 +38,7 @@ pure, hashed source use `builtins.fetchTarball` with an archive URL and a
 | `inputs.gaming.nixosModules.default` | `couch-gaming + "/default.nix"` |
 | `inputs.gaming.lib.settingsFile` | `(import (couch-gaming + "/lib.nix")).settingsFile` |
 | `inputs.gaming.nixosModules.default` (includes home-manager) | add `<home-manager/nixos>` if you want it; otherwise the module now works without it |
-| `pkgs.decky-couch-settings`, `pkgs.decky-voice-chat` | add `(import (couch-gaming + "/overlay.nix"))` to `nixpkgs.overlays` |
+| `pkgs.decky-bluetooth`, `pkgs.decky-couch-settings`, `pkgs.decky-voice-chat`, `pkgs.decky-time-left` (the flake's `packages` / `overlays.default`) | add `(import (couch-gaming + "/overlay.nix"))` to `nixpkgs.overlays` |
 
 Putting it together:
 
@@ -65,7 +65,7 @@ in
 `settingsFile` tells the Emulator Settings app which JSON file to write; a
 missing file simply means no overrides. The app writes to and rebuilds the
 configuration in `/etc/nixos` (see the README's "Emulator Settings app"
-section), so keep the file there. The overlay only adds the two Decky
+section), so keep the file there. The overlay only adds the four Decky
 plugins as `pkgs` attributes — `gaming.decky` builds them itself, so most
 configurations do not need it.
 

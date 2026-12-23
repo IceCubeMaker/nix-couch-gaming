@@ -22,7 +22,7 @@ an optional console mode that boots straight into Steam Big Picture.
 | **ROMs as Steam tiles** | every ROM in `~/Games/ROMs/<platform>` becomes a Steam shortcut with art, so the whole library lives in Big Picture |
 | **Controllers** | drivers and udev rules, Bluetooth reconnect, wake from sleep with a pad, Wii Remotes as pads, Guide-button chords for the overlay and for quitting emulators |
 | **Console mode** (optional) | log straight into Big Picture, power button sleeps, mouse pointer hidden |
-| **Decky Loader** (optional) | plugins in Big Picture's Quick Access menu; comes with the SteamGridDB plugin to pick tile art on the couch |
+| **Decky Loader** (optional) | plugins in Big Picture's Quick Access menu: Bluetooth, Time Left, Couch Settings and Voice Chat from this repo, plus the SteamGridDB plugin to pick tile art on the couch |
 | **Playing together** | Steam Remote Play Together for emulated games, DS/3DS split screen |
 
 ## Install
@@ -113,7 +113,7 @@ reach emulator windows.
 | `gaming.bigpicture.steamShortcuts.enable` | ROMs as Steam tiles |
 | `gaming.bigpicture.steamShortcuts.romOverrides` | run one ROM through a native recomp/port instead of the emulator |
 | `gaming.console.enable` | Big Picture at login |
-| `gaming.decky.enable` | Decky Loader with the SteamGridDB plugin |
+| `gaming.decky.enable` | Decky Loader with this repo's plugins and the SteamGridDB plugin |
 | `gaming.controllers.*` | navigation, chords, drivers |
 | `gaming.windowManager` | what your session runs: `"openbox"`, ... or `"none"` |
 | `gaming.secrets.steamgriddbApiKey` | art for ROM tiles ([get a key](https://www.steamgriddb.com/profile/preferences/api)) |
@@ -159,10 +159,11 @@ without labels or a keyboard, and the invite chord only logs a hint.
 import chain and what happens when a ROM tile launches.
 
 ```
-flake.nix      nixosModules.default (brings home-manager) / .plain, lib, an example system
+flake.nix      nixosModules.default (brings home-manager) / .plain, lib, the Decky
+               plugins as packages and overlays.default, an example system
 default.nix    the module (imports modules/) — the non-flake entry point
 lib.nix        settingsFile helper, usable with or without flakes
-overlay.nix    the two Decky plugins as pkgs attributes, without flakes
+overlay.nix    the four Decky plugins as pkgs attributes (also overlays.default)
 modules/       NixOS options and config, grouped by feature: core/, games/, stores/,
                voice/, bigpicture/, console/, controllers/, emulation/, streaming/
 lua/           Lua helpers, grouped by feature: bigpicture/steam/,

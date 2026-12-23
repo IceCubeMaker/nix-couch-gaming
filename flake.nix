@@ -39,22 +39,20 @@
       # The same helper is available without flakes in ./lib.nix.
       lib = import ./lib.nix;
 
-      # The Decky plugins (gaming.decky adds them by itself).
-      packages.x86_64-linux.decky-couch-settings =
-        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky/couch-settings/package.nix
-          { };
-
-      packages.x86_64-linux.decky-voice-chat =
-        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky/voice-chat/package.nix
-          { };
-
-      packages.x86_64-linux.decky-bluetooth =
-        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky/bluetooth/package.nix
-          { };
-
-      packages.x86_64-linux.decky-time-left =
-        nixpkgs.legacyPackages.x86_64-linux.callPackage ./tools/decky/time-left/package.nix
-          { };
+      # The four Decky plugins (gaming.decky adds them by itself), by name.
+      overlays.default = import ./overlay.nix;
+      packages.x86_64-linux =
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        in
+        {
+          inherit (import ./overlay.nix pkgs pkgs)
+            decky-bluetooth
+            decky-couch-settings
+            decky-voice-chat
+            decky-time-left
+            ;
+        };
 
       # `nix flake check` evaluates the example console.
       nixosConfigurations.example = nixpkgs.lib.nixosSystem {

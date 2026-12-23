@@ -31,7 +31,7 @@ name. Everything below is internal layout. To use the repo without flakes, see
 ├── scripts/                 CLI helpers, grouped by feature
 │   ├── steam/, controllers/, emulation/, split-screen/, streaming/, voice/
 ├── tools/                   packaged apps
-│   ├── decky/               the three Decky plugins (bluetooth, couch-settings, voice-chat)
+│   ├── decky/               the four Decky plugins (bluetooth, couch-settings, voice-chat, time-left)
 │   ├── game-settings/, play-together/, split-screen/
 ├── packages/                package expressions and patches for upstream software
 ├── assets/                  static data (DS/3DS screen layouts)
@@ -50,7 +50,7 @@ name. Everything below is internal layout. To use the repo without flakes, see
 | change Bluetooth / pad behaviour | `lua/controllers/`, `scripts/controllers/`, `modules/controllers/` |
 | change emulator settings from the couch | `lua/emulation/`, `scripts/emulation/`, `tools/decky/couch-settings/` |
 | add a command-line helper | the matching `scripts/<feature>/` directory |
-| add a Decky plugin | `tools/decky/<name>/`, then register it in `modules/bigpicture/decky.nix` and `flake.nix` |
+| add a Decky plugin | `tools/decky/<name>/`, then register it in `modules/bigpicture/decky.nix` and `overlay.nix` (the flake's packages come from it) |
 | patch an upstream emulator | `packages/<upstream>/`, then reference the patch from `modules/emulation/` |
 | change DS/3DS screen layouts | `assets/ds-games.tsv` |
 

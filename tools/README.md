@@ -7,7 +7,7 @@ Small apps shipped as their own packages, one directory per app. A module in
 
 | Directory | What it is |
 |---|---|
-| [`decky/`](decky/) | The three Decky Loader plugins for Big Picture's Quick Access menu: [`bluetooth/`](decky/bluetooth/) (controller pairing), [`couch-settings/`](decky/couch-settings/) (emulator settings) and [`voice-chat/`](decky/voice-chat/). |
+| [`decky/`](decky/) | The four Decky Loader plugins for Big Picture's Quick Access menu: [`bluetooth/`](decky/bluetooth/) (controller pairing), [`couch-settings/`](decky/couch-settings/) (emulator settings), [`voice-chat/`](decky/voice-chat/) and [`time-left/`](decky/time-left/) (home page with time left per game). |
 | [`game-settings/`](game-settings/) | The fullscreen Emulator Settings app and mod manager (`game-settings-gui.py`), plus `tile-art.py` for its Big Picture tile. |
 | [`play-together/`](play-together/) | `invite-gui.py`: the Remote Play Together invite QR window. |
 | [`split-screen/`](split-screen/) | `combine.c` (one window showing both screens), `labels-gui.py` (player names), `keyboard-gui.py` (on-screen keyboard). |
