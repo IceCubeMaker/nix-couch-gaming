@@ -230,6 +230,10 @@ class Plugin:
         self.hltb_path = os.path.join(self.settings_dir, "hltb.json")
         self.ra_path = os.path.join(self.settings_dir, "ra.json")
         self.finished_path = os.path.join(self.settings_dir, "finished.json")
+        # appid -> unix time it was marked finished (from now on; older ones have none)
+        self.finished_at_path = os.path.join(self.settings_dir, "finished-at.json")
+        # appid -> unix time it was set aside: not finished, not for now
+        self.set_aside_path = os.path.join(self.settings_dir, "set-aside.json")
         self.history_path = os.path.join(self.settings_dir, "playtime-history.json")
         self.endless_path = os.path.join(self.settings_dir, "endless.json")
         # appid -> minutes played when "Still playing" was picked for a game
@@ -341,6 +345,10 @@ class Plugin:
         self.endless = endless if isinstance(endless, dict) else {}
         extended = self._read_json(self.extended_path, {})
         self.extended = extended if isinstance(extended, dict) else {}
+        finished_at = self._read_json(self.finished_at_path, {})
+        self.finished_at = finished_at if isinstance(finished_at, dict) else {}
+        set_aside = self._read_json(self.set_aside_path, {})
+        self.set_aside = set_aside if isinstance(set_aside, dict) else {}
         # appid -> {fetched, has_story, finish {id: confidence}, story [ids],
         # percent {id: % of players}}; "_auto": games finished from a label once
         # (after "Not finished" they stay unfinished).
@@ -420,8 +428,7 @@ class Plugin:
         done.append(appid)
         self._save_ra()
         if appid not in self.finished:
-            self.finished = sorted(set(self.finished) | {appid})
-            self._write_json(self.finished_path, self.finished)
+            self._mark_finished(appid)
             decky.logger.info("all achievements earned: %s marked finished", appid)
 
     def _save_hltb(self):
@@ -824,7 +831,6 @@ class Plugin:
             result["momentum"] = self._momentum_minutes(
                 appid_key, today, steam_two_weeks.get(int(appid_key))
             )
-            result["recent28"] = self._recent_minutes(appid_key, now)
         if self._history_dirty:
             self._write_json(self.history_path, self.history)
 
@@ -850,6 +856,8 @@ class Plugin:
             "endless": dict(self.endless),
             "endless_tags": self._endless_tag_ids(),
             "finished": list(self.finished),
+            "finished_at": dict(self.finished_at),
+            "set_aside": dict(self.set_aside),
         }
 
     async def set_endless(self, appid: int, endless) -> dict:
@@ -1108,8 +1116,7 @@ class Plugin:
             done.append(value)
             self._write_json(self.labels_path, self.labels)
             if value not in self.finished:
-                self.finished = sorted(set(self.finished) | {value})
-                self._write_json(self.finished_path, self.finished)
+                self._mark_finished(value)
         return list(self.finished)
 
     async def set_extended(self, appid: int, minutes) -> dict:
@@ -1123,31 +1130,39 @@ class Plugin:
         self._write_json(self.extended_path, self.extended)
         return dict(self.extended)
 
-    def _recent_minutes(self, appid, now, days=28):
-        """Minutes one game was played over the last `days` days, from its
-        playtime samples (growth since its last sample before the window, or
-        since its first sample inside it). The frontend adds up the story
-        games for the finish-line projection, leaving endless ones out."""
-        start = now - days * 86400
-        good = [
-            s for s in self.history.get(str(appid), []) if isinstance(s, list) and len(s) == 2
-        ]
-        if not good:
-            return 0
-        before = [m for t, m in good if t <= start]
-        base = before[-1] if before else good[0][1]
-        return max(0, good[-1][1] - base)
-
-    async def set_finished(self, appid: int, finished: bool) -> list:
-        value = int(appid)
+    def _mark_finished(self, appid, finished=True):
+        """Finished (dated, and no longer set aside) or back to unfinished."""
+        value, key = int(appid), str(int(appid))
         current = set(self.finished)
         if finished:
             current.add(value)
+            self.finished_at.setdefault(key, int(time.time()))
+            if self.set_aside.pop(key, None) is not None:
+                self._write_json(self.set_aside_path, self.set_aside)
         else:
             current.discard(value)
+            self.finished_at.pop(key, None)
         self.finished = sorted(current)
         self._write_json(self.finished_path, self.finished)
+        self._write_json(self.finished_at_path, self.finished_at)
+
+    async def set_finished(self, appid: int, finished: bool) -> list:
+        self._mark_finished(appid, finished)
         return list(self.finished)
+
+    async def set_aside_game(self, appid: int, aside: bool) -> dict:
+        """Set a game aside (not finished, just not for now) or bring it back.
+        Setting aside a game marked finished unmarks it: that's what
+        "finished" meant for games dropped after a look."""
+        key = str(int(appid))
+        if aside:
+            self.set_aside[key] = int(time.time())
+            if int(appid) in self.finished:
+                self._mark_finished(appid, False)
+        else:
+            self.set_aside.pop(key, None)
+        self._write_json(self.set_aside_path, self.set_aside)
+        return dict(self.set_aside)
 
     async def _main(self):
         self._load_caches()
@@ -1449,7 +1464,7 @@ class Plugin:
         Left already fetches: Progression achievements in the set's own order
         are the story steps, Win Condition ones the end. Also how many players
         beat it, each step's share of players, and the Missable achievements
-        still ahead. None when the set isn't typed."""
+        coming up before the step after next. None when the set isn't typed."""
         items = [a for a in (progress.get("Achievements") or {}).values() if isinstance(a, dict)]
         order = lambda a: (int(a.get("DisplayOrder") or 0), int(a.get("ID") or 0))
         earned = lambda a: bool(a.get("DateEarned") or a.get("DateEarnedHardcore"))
@@ -1469,13 +1484,14 @@ class Plugin:
             "done": done,
             "total": len(steps),
             "next": (nxt or {}).get("Title"),
+            # the latest story step reached, for "welcome back" after a break
+            "last": ([a for a in steps if earned(a)] or [{}])[-1].get("Title"),
             "steps_left": len(ahead) + (0 if won or not wins else 1),
             "finish_rate": round(max(share(a) for a in wins), 1) if wins and players else None,
             # % of the set's players with each story step, in order: the
             # frontend's storyOdds works out "of players who got this far" and
             # where most players who quit stop, as for Steam games
             "chain": [round(share(a), 1) for a in steps] if players else [],
-            "missable_left": len(missables),
             "missable_soon": sum(1 for a in missables if order(a) < soon_until),
         }
 

@@ -32,14 +32,13 @@ interface Estimate {
     total: number;
     // the set's Progression achievements as story steps (backend _ra_story)
     story?: {
-      done: number; total: number; next?: string; steps_left: number; finish_rate?: number | null;
-      chain?: number[]; missable_left: number; missable_soon: number;
+      done: number; total: number; next?: string; last?: string; steps_left: number; finish_rate?: number | null;
+      chain?: number[]; missable_soon: number;
     } | null;
   } | null;
   momentum?: number; // minutes played in the last 14 days, recent ones weighing more
   review?: number | null; // HowLongToBeat user rating, 0-100
   endless_name?: boolean; // a non-Steam tile named like an endless game (Rocket League, …)
-  recent28?: number; // minutes played over the last 28 days
 }
 interface Estimates {
   games: Record<string, Estimate>;
@@ -50,6 +49,8 @@ interface Estimates {
   endless?: Record<string, boolean>; // marked by hand: endless (true) or story (false)
   endless_tags?: number[]; // Steam tag ids that make a game endless
   finished: number[];
+  finished_at?: Record<string, number>; // unix time marked finished (newer ones only)
+  set_aside?: Record<string, number>; // not finished, not for now: unix time set aside
   extended?: Record<string, number>; // "Still playing" past the estimate: minutes then
   // github.com/IceCubeMaker/steam-achievement-labels, per Steam game
   labels?: Record<string, { has_story: boolean; finish: Record<string, number>; story: string[]; percent: Record<string, number> }>;
@@ -78,12 +79,12 @@ interface Ranked {
   // storyOdds, from each story step's share of players:
   finishChance?: number; // % of players with your latest story step who finish
   aheadOf?: number; // % of players without your latest story step
-  nextReach?: number; // % of players with the next step
+  nextReach?: number; // % of players with your latest step who get the next one
   quitHours?: number; // by about this many hours half of the players who quit have stopped
   pastQuit?: boolean; // you're past that point
   endingEarned?: boolean; // a lower-confidence "beat the game" achievement earned: finished?
   missableSoon?: number; // RetroAchievements: missable achievements before the step after next
-  missableLeft?: number;
+  lastStep?: string; // the latest story step reached, for "welcome back" after a break
 }
 
 const getEstimates = callable<
@@ -94,6 +95,7 @@ const getEstimates = callable<
 );
 const getConfig = callable<[], { default_menu_accounts?: string[] }>("get_config");
 const setFinished = callable<[appid: number, finished: boolean], number[]>("set_finished");
+const setAside = callable<[appid: number, aside: boolean], Record<string, number>>("set_aside_game");
 const setExtended = callable<[appid: number, minutes: number | null], Record<string, number>>("set_extended");
 const autoFinishLabel = callable<[appid: number], number[]>("auto_finish_label");
 interface Unlock {
@@ -213,8 +215,8 @@ declare const SP_REACT: any;
 const PROGRESS_WEIGHT = 1; // sorted as hours left x share of the game left (0 = hours left only)
 // Your pace: the median of playtime / HowLongToBeat (main story) over the
 // story games you marked finished scales every estimate (1.4 = you take 40%
-// longer). "Finished" also gets used for games set aside after a look
-// (Supraland at 0.1 h of 12.9), so only games played at least half their
+// longer). "Finished" was also used for games dropped after a look
+// (Supraland at 0.1 h of 12.9) before "Set aside" existed, so only games played at least half their
 // main-story time count, at most 4x (idled); needs PACE_MIN_GAMES of them,
 // and the result is kept within 0.75-2.
 const PACE_MIN_GAMES = 3;
@@ -224,6 +226,13 @@ const EXTEND_FACTOR = 1.25;
 // Context (labels): a short next story step on a handheld stream or between
 // LATE_HOUR and EARLY_HOUR is preferred.
 const SHORT_STEP_MINUTES = 45;
+// A started story game untouched this long is paused: its card says
+// "Welcome back" with the latest story step (a pause that never ends is the
+// usual way games get dropped; skills and story fade over months), and on
+// fresh-start days (Monday, the 1st) it ranks this much higher.
+const PAUSED_DAYS = 21;
+const COMEBACK_BOOST = 1.3;
+const paused = (r: Ranked) => !!r.last && Date.now() / 1000 - r.last >= PAUSED_DAYS * 86400;
 const LATE_HOUR = 22;
 const EARLY_HOUR = 6;
 // Steam achievement counts per game, read from Steam's client and kept this long.
@@ -359,8 +368,9 @@ async function loadSteamAchievements(appids: number[]): Promise<void> {
 
 // Your pace (see PACE_MIN_GAMES): 1 until enough story games are finished.
 let pace = 1;
-// Off for now: "Finished" is also how games get set aside ("don't want to
-// play it"), so the marked games say nothing about pace. It returns once
+// Off for now: before "Set aside" (2026-12-23), "Finished" was also how games
+// got dropped ("don't want to play it"), so older markings say nothing
+// about pace. It returns once
 // games count as finished from their "beat the game" achievement
 // (github.com/IceCubeMaker/steam-achievement-labels).
 const PACE_FROM_FINISHED = false;
@@ -382,36 +392,19 @@ function yourPace(est: Estimates): number {
   return Math.min(2, Math.max(0.75, median));
 }
 
-// The finish line: story games finished vs still to finish, hours left at
-// your pace, and how long that takes at the rate you played story games over
-// the last 4 weeks (endless games left out of both).
-function libraryStats(): { finished: number; total: number; hoursLeft: number; unknown: number; weeks?: number } | null {
+// What you finished this year (story games, from the dates kept since
+// 2026-12-23), looking back, never "how much is left": quantifying the whole
+// backlog as remaining work makes play feel like a chore (Etkin 2016), so
+// the "18 of 70 · ~410 h left" finish line is gone. Quick Access menu only.
+function finishedThisYear(): number {
   const est = state.estimates;
-  if (!est) return null;
-  const finished = est.finished.filter((id) => {
-    const a = appStore.GetAppOverviewByAppID(id);
-    return a && !isEndless(a, est.games[id]);
-  });
-  const hoursLeft = state.ranked.reduce((sum, r) => sum + (r.hoursLeft ?? 0), 0);
-  const unknown = state.ranked.filter((r) => r.hoursLeft === undefined).length;
-  const storyIds = new Set([...finished, ...state.ranked.map((r) => r.appid)]);
-  const recentHours = [...storyIds].reduce((sum, id) => sum + (est.games[id]?.recent28 ?? 0), 0) / 60;
-  const perWeek = recentHours / 4;
-  return {
-    finished: finished.length,
-    total: finished.length + state.ranked.length,
-    hoursLeft,
-    unknown,
-    weeks: perWeek > 0.25 ? hoursLeft / perWeek : undefined,
-  };
+  if (!est) return 0;
+  const start = new Date(new Date().getFullYear(), 0, 1).getTime() / 1000;
+  return Object.entries(est.finished_at ?? {}).filter(([id, at]) => {
+    const a = appStore.GetAppOverviewByAppID(Number(id));
+    return at >= start && est.finished.includes(Number(id)) && a && !isEndless(a, est.games[id]);
+  }).length;
 }
-const libraryLine = () => {
-  const s = libraryStats();
-  if (!s || s.total === 0) return undefined;
-  const when =
-    s.weeks === undefined ? "" : s.weeks < 8 ? ` · about ${Math.ceil(s.weeks)} weeks at your pace` : ` · about ${Math.round(s.weeks / 4.35)} months at your pace`;
-  return `${s.finished} of ${s.total} finished · ~${Math.round(s.hoursLeft)} h left${s.unknown ? ` (+${s.unknown} unknown)` : ""}${when}`;
-};
 
 // The achievement labels for one Steam game against the achievements earned:
 // story steps done / total, the next step (the unearned one most players
@@ -431,7 +424,8 @@ function storyOdds(chain: number[], done: number, finish: number | undefined, ho
   const out: Pick<Ranked, "finishChance" | "aheadOf" | "nextReach" | "quitHours" | "pastQuit"> = {
     finishChance: here && finish ? Math.min(100, (100 * finish) / here) : undefined,
     aheadOf: here !== undefined ? 100 - here : undefined,
-    nextReach: done < chain.length ? chain[done] : undefined,
+    // of the players with your latest step, the share with the next one
+    nextReach: here && done < chain.length ? Math.min(100, (100 * chain[done]) / here) : undefined,
   };
   const points = finish !== undefined ? [...chain, finish] : chain;
   const drop = points[0] - points[points.length - 1];
@@ -462,6 +456,7 @@ function labelInfo(appid: number, est: Estimates) {
     storyTotal: ordered.length,
     storyProgress: ordered.length ? done / ordered.length : undefined,
     nextStep: next ? ach.names[next] ?? next : undefined,
+    lastStep: done > 0 ? ach.names[ordered.filter((id) => ach.got.has(id)).pop()!] : undefined,
     stepsLeft: ordered.length - done + (earnedFinish.length ? 0 : finishIds.length ? 1 : 0),
     finishRate: rates.length ? Math.max(...rates) : undefined,
     chain: lab.story.length && Object.keys(lab.percent).length ? ordered.map(pct) : [],
@@ -482,12 +477,12 @@ function raInfo(e?: Estimate) {
     storyTotal: s.total,
     storyProgress: s.done / s.total,
     nextStep: s.next,
+    lastStep: s.last,
     stepsLeft: s.steps_left,
     finishRate: s.finish_rate ?? undefined,
     chain: s.chain ?? [],
     endingEarned: false,
     missableSoon: s.missable_soon,
-    missableLeft: s.missable_left,
   };
 }
 
@@ -500,7 +495,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
   const withEstimate: (Ranked & { installed: boolean })[] = [];
   const without: (Ranked & { installed: boolean; last: number })[] = [];
   for (const a of playedGames()) {
-    if (finished.has(a.appid)) continue;
+    if (finished.has(a.appid) || est.set_aside?.[a.appid] !== undefined) continue;
     const e = est.games[a.appid];
     const played = isShortcut(a) ? e?.playtime ?? 0 : a.minutes_playtime_forever;
     const earned = (e?.ra?.earned ?? 0) > 0;
@@ -534,7 +529,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
     const timeProgress = hltb > 0 && minutes > 0 ? minutes / 60 / hltb : undefined;
     // Main-story achievements earned (from the labels) count too: the
     // furthest of playtime, all achievements and story steps wins.
-    const lab: (ReturnType<typeof labelInfo> & { missableSoon?: number; missableLeft?: number }) | undefined =
+    const lab: (ReturnType<typeof labelInfo> & { missableSoon?: number }) | undefined =
       isShortcut(a) ? raInfo(e) : labelInfo(a.appid, est);
     const parts = [timeProgress, achProgress, lab?.storyProgress || undefined].filter((p): p is number => p !== undefined);
     const progress = parts.length ? Math.max(...parts) : undefined;
@@ -568,7 +563,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         ...(lab ? storyOdds(lab.chain, lab.storyDone, lab.finishRate, hltb, minutes / 60) : {}),
         endingEarned: lab?.endingEarned,
         missableSoon: lab?.missableSoon,
-        missableLeft: lab?.missableLeft,
+        lastStep: lab?.lastStep,
       });
     else
       without.push({
@@ -589,12 +584,17 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
   // Finish rate (labels): games most players finish pull up a little, ones
   // few ever finish drop a little. Context: on a Switch/3DS stream or late at
   // night, games whose next story step is short pull up; with two or more
-  // physical controllers, multiplayer games do. Gentle factors, no filters.
+  // physical controllers, multiplayer games do. On a Monday or the 1st,
+  // games paused for weeks pull up (fresh start, a way back in). Gentle
+  // factors, no filters.
   const ctx = est.context;
   const hour = new Date().getHours();
   const shortSession = !!ctx?.handheld || hour >= LATE_HOUR || hour < EARLY_HOUR;
   const together = (ctx?.pads ?? 0) >= 2;
+  const today = new Date();
+  const freshStart = today.getDay() === 1 || today.getDate() === 1;
   const fitFactor = (r: Ranked) =>
+    (freshStart && paused(r) ? 1 / COMEBACK_BOOST : 1) *
     (r.finishRate === undefined ? 1 : r.finishRate >= 50 ? 1 / 1.15 : r.finishRate < 15 ? 1.15 : 1) *
     (shortSession && r.minutesToNext !== undefined && r.minutesToNext <= SHORT_STEP_MINUTES ? 1 / 1.2 : 1) *
     (together && r.multiplayer ? 1 / 1.3 : 1);
@@ -774,23 +774,18 @@ const KEYBOARD_TITLE = "Recommended for Keyboard & Mouse";
 const VR_TITLE = "VR Games";
 const ENDLESS_TITLE = "Endless Games";
 
-const storyPlayedToday = () => {
-  const midnight = new Date();
-  midnight.setHours(0, 0, 0, 0);
-  return state.ranked.some((r) => (r.last ?? 0) * 1000 >= midnight.getTime());
-};
-
 // The rows added below the home row, each with its games for this ranking.
 let extraRows: { version: number; rows: { title: string; games: number[] }[] } | null = null;
 function extraRowGames() {
   if (extraRows?.version !== state.version) {
     const rows = [
       { title: KEYBOARD_TITLE, games: state.ranked.filter((r) => r.controller === false && !r.vr).map((r) => r.appid) },
-      // Endless games only once a story game was played today, so they don't
-      // win the evening by habit (the Quick Access panel always lists them).
-      { title: ENDLESS_TITLE, games: storyPlayedToday() ? state.endless.filter((r) => !r.vr).map((r) => r.appid) : [] },
       // VR: unfinished story games by the ranking, then endless ones by playtime
       { title: VR_TITLE, games: [...state.ranked, ...state.endless].filter((r) => r.vr).map((r) => r.appid) },
+      // Endless games last, below the story games: an order, not a gate (it
+      // was hidden until a story game was played that day, which made the
+      // story game a toll to pay, the kind of reward that spoils the fun).
+      { title: ENDLESS_TITLE, games: state.endless.filter((r) => !r.vr).map((r) => r.appid) },
     ]
       .map((row) => ({ ...row, games: row.games.slice(0, ROW_SIZE) }))
       .filter((row) => row.games.length > 0);
@@ -888,38 +883,60 @@ const prettyName = (name: string) =>
     .replace(/ - /g, ": ")
     .trim();
 
+// A story game's headline moves with its progress: early on what's done
+// ("4 h in"), in the middle only the next story step, near the end what's
+// left ("About 3 h left"). Motivation dips mid-way and looking back helps at
+// the start, looking ahead near the end (Bonezzi et al. 2011; goal gradient).
+const ENCOURAGING = 50; // players' odds shown only from this % up (see statsLine)
+const EARLY_PROGRESS = 0.35;
+const LATE_PROGRESS = 0.65;
+function headline(r: Ranked): string | undefined {
+  if (r.endingEarned) return "Ending reached · finished?";
+  if (r.overdue) return "Past the estimate · finished?";
+  if (r.hoursLeft === undefined) return undefined;
+  const p = r.progress ?? 0;
+  if (p < EARLY_PROGRESS) return `${hours((r.minutes ?? 0) / 60)} in`;
+  if (p < LATE_PROGRESS)
+    return r.minutesToNext !== undefined ? `Next story step in ~${hours(r.minutesToNext / 60)}` : `${Math.round(p * 100)}% through`;
+  return `About ${hours(r.hoursLeft)} left`;
+}
+
 function statsLine(appid: number): string[] {
   const a = appStore.GetAppOverviewByAppID(appid);
   const e = state.estimates?.games[appid];
   const r = state.ranked.find((x) => x.appid === appid);
   const parts: string[] = [];
-  if (r?.endingEarned) parts.push("Ending reached · finished?");
-  else if (r?.overdue) parts.push("Past the estimate · finished?");
-  else if (r?.hoursLeft !== undefined) parts.push(`About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`);
+  const head = r && headline(r);
+  if (head) parts.push(head);
   else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
+  // Back after a long break: where you left off, as a welcome, not a reproach.
+  if (r && paused(r) && !r.overdue && !r.endingEarned)
+    parts.push(r.lastStep ? `Welcome back · last time: ${r.lastStep}` : `Welcome back · last played ${ago(r.last!)}`);
   // From the story achievements (labels / RetroAchievements): the story so
-  // far, the next step (how long, how many players reach it), and the odds:
-  // of players who got this far, how many finish; how far ahead you are;
-  // where most players who quit stop.
-  if (r?.storyTotal) parts.push(`Story ${r.storyDone ?? 0}/${r.storyTotal}`);
+  // far (starting it counts as the first step, so nothing reads 0/6), the
+  // next step, and the odds. Only encouraging odds are shown: of players who
+  // got as far as you, how many go on (the share of all owners is low because
+  // it counts people who barely played, and a low "most people quit" number
+  // pulls toward quitting, Cialdini 2006). The raw numbers stay out.
+  if (r?.storyTotal) parts.push(`Story ${(r.storyDone ?? 0) + 1}/${r.storyTotal + 1}`);
   if (r?.nextStep)
     parts.push(
       `Next: ${r.nextStep}` +
-        (r.minutesToNext !== undefined ? ` · ~${hours(r.minutesToNext / 60)}` : "") +
-        (r.nextReach !== undefined ? ` · ${Math.round(r.nextReach)}% reach it` : ""),
+        (r.minutesToNext !== undefined && !head?.startsWith("Next") ? ` · ~${hours(r.minutesToNext / 60)}` : "") +
+        (r.nextReach !== undefined && r.nextReach >= ENCOURAGING ? ` · ${Math.round(r.nextReach)}% at your step reach it` : ""),
     );
-  if (r?.finishChance !== undefined) parts.push(`${Math.round(r.finishChance)}% who got this far finish`);
-  else if (r?.finishRate !== undefined) parts.push(`${Math.round(r.finishRate)}% of players finish`);
-  if (r?.aheadOf !== undefined && r.aheadOf >= 1) parts.push(`Further than ${Math.round(r.aheadOf)}% of players`);
+  if (r?.finishChance !== undefined && r.finishChance >= ENCOURAGING)
+    parts.push(`${Math.round(r.finishChance)}% who got this far finish`);
+  if (r?.aheadOf !== undefined && r.aheadOf >= ENCOURAGING) parts.push(`Further than ${Math.round(r.aheadOf)}% of players`);
   if (r?.quitHours !== undefined)
     parts.push(
       r.pastQuit
         ? `Most who quit stop by ~${hours(r.quitHours)} · you're past it`
         : `Most who quit stop before ~${hours(r.quitHours)}`,
     );
-  // RetroAchievements sets flag missable achievements: warn before they pass
+  // RetroAchievements sets flag missable achievements: warn only when one
+  // comes up before the step after next (not a standing checklist)
   if (r?.missableSoon) parts.push(`${r.missableSoon} missable${r.missableSoon === 1 ? "" : "s"} coming up`);
-  else if (r?.missableLeft) parts.push(`${r.missableLeft} missable${r.missableLeft === 1 ? "" : "s"} left`);
   const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
   if (played > 0) parts.push(`${hours(played / 60)} played`);
   const last = a?.rt_last_time_played ?? 0;
@@ -1522,7 +1539,9 @@ function Details() {
   const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
   const extra = [info?.genres?.join(", "), info?.developer, prettyDate(info?.released)].filter(Boolean).join("  ·  ");
   const pictures = info?.screenshots?.length ? info.screenshots : shown && heroFor(shown) ? [heroFor(shown)!] : [];
-  const stats = shown ? statsLine(shown).filter((p) => !p.startsWith("About ")) : [];
+  // the headline sits under the progress bar already
+  const underBar = r?.hoursLeft !== undefined ? headline(r) : undefined;
+  const stats = shown ? statsLine(shown).filter((p) => p !== underBar) : [];
   // With the achievements column shown, its heading carries the count.
   const achCount = stats.find((p) => p.endsWith(" achievements"))?.replace(" achievements", "");
   const pills = unlocks.length ? stats.filter((p) => !p.endsWith(" achievements")) : stats;
@@ -1635,7 +1654,7 @@ function Details() {
                 <div style={{ fontSize: "0.95em", fontWeight: 600 }}>
                   {r.overdue
                     ? "Past the estimate · finished? (Quick Access → Time Left)"
-                    : `About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`}
+                    : headline(r)}
                 </div>
               </div>
             )}
@@ -1687,9 +1706,6 @@ function Details() {
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
-            {libraryLine() && (
-              <div style={{ marginTop: "0.35em", fontSize: "0.75em", color: "#7fd1ff" }}>{libraryLine()}</div>
-            )}
           </div>
           {!!unlocks.length && (
             <div
@@ -1810,15 +1826,21 @@ function withGameMenuItems(children: any[], jsx: any) {
     await refresh();
   };
   const finished = est.finished.includes(id);
+  const aside = est.set_aside?.[id] !== undefined;
   const endless = isEndless(app, est.games[id]);
   const items = finished
     ? [jsx(item, { key: "tl-unfinish", onSelected: () => after(setFinished(id, false)), children: "Mark as not finished" })]
+    : aside
+    ? [jsx(item, { key: "tl-unaside", onSelected: () => after(setAside(id, false)), children: "Back on the list" })]
     : [
         jsx(item, {
           key: "tl-finish",
           onSelected: () => after(setFinished(id, true)),
           children: endless ? "Not playing it anymore" : "Mark as finished",
         }),
+        ...(endless
+          ? []
+          : [jsx(item, { key: "tl-aside", onSelected: () => after(setAside(id, true)), children: "Set aside (not for now)" })]),
         jsx(item, {
           key: "tl-endless",
           onSelected: () => after(setEndless(id, !endless)),
@@ -1931,6 +1953,10 @@ function Content() {
     await setEndless(appid, endless);
     await refresh();
   };
+  const aside = async (appid: number, on: boolean) => {
+    await setAside(appid, on);
+    await refresh();
+  };
   const stillPlaying = async (r: Ranked) => {
     await setExtended(r.appid, r.minutes ?? 0);
     await refresh();
@@ -1942,15 +1968,24 @@ function Content() {
         {(r.overdue || r.endingEarned) && (
           <MenuItem onSelected={() => stillPlaying(r)}>Still playing (not finished yet)</MenuItem>
         )}
+        {!endless && <MenuItem onSelected={() => aside(r.appid, true)}>Set aside (not for now)</MenuItem>}
         <MenuItem onSelected={() => markEndless(r.appid, !endless)}>
           {endless ? "Has a story to finish" : "Endless (no story to finish)"}
         </MenuItem>
       </Menu>,
     );
-  const finishedNames = (est?.finished ?? []).map((id) => ({
-    appid: id,
-    name: appStore.GetAppOverviewByAppID(id)?.display_name ?? String(id),
-  }));
+  const named = (id: number) => ({ appid: id, name: appStore.GetAppOverviewByAppID(id)?.display_name ?? String(id) });
+  const finishedNames = (est?.finished ?? []).map(named);
+  const asideNames = Object.keys(est?.set_aside ?? {}).map((id) => named(Number(id)));
+  // a game marked finished: really finished, or only set aside after a look?
+  const finishedOptions = (f: { appid: number; name: string }) =>
+    showContextMenu(
+      <Menu label={f.name}>
+        <MenuItem onSelected={() => aside(f.appid, true)}>Set aside instead (not finished)</MenuItem>
+        <MenuItem onSelected={() => mark(f.appid, false)}>Not finished (back on the list)</MenuItem>
+      </Menu>,
+    );
+  const thisYear = finishedThisYear();
 
   return (
     <>
@@ -1976,12 +2011,11 @@ function Content() {
           />
         </PanelSectionRow>
       </PanelSection>
-      {libraryLine() && (
-        <PanelSection title="Finish line">
+      {thisYear > 0 && (
+        <PanelSection>
           <PanelSectionRow>
-            <div style={{ fontSize: "0.9em", lineHeight: 1.4 }}>
-              {libraryLine()}
-              {pace !== 1 && <div style={{ opacity: 0.7 }}>Estimates × {pace.toFixed(2)}: your pace on finished games</div>}
+            <div style={{ fontSize: "0.9em" }}>
+              {thisYear} finished this year
             </div>
           </PanelSectionRow>
         </PanelSection>
@@ -1993,14 +2027,8 @@ function Content() {
               layout="inline"
               label={r.name}
               description={
-                r.endingEarned
-                  ? "Ending reached · finished?"
-                  : r.overdue
-                  ? "Past the estimate · finished?"
-                  : r.hoursLeft !== undefined
-                    ? `${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%` +
-                      (r.nextStep ? ` · next: ${r.nextStep}` : "")
-                    : "No estimate"
+                (headline(r) ?? "No estimate") +
+                (r.nextStep && !r.overdue && !r.endingEarned ? ` · next: ${r.nextStep}` : "")
               }
               onClick={() => options(r, false)}
             >
@@ -2029,8 +2057,19 @@ function Content() {
         <PanelSection title="Marked finished">
           {finishedNames.map((f) => (
             <PanelSectionRow key={f.appid}>
-              <ButtonItem layout="inline" label={f.name} onClick={() => mark(f.appid, false)}>
-                Not finished
+              <ButtonItem layout="inline" label={f.name} onClick={() => finishedOptions(f)}>
+                …
+              </ButtonItem>
+            </PanelSectionRow>
+          ))}
+        </PanelSection>
+      )}
+      {asideNames.length > 0 && (
+        <PanelSection title="Set aside">
+          {asideNames.map((f) => (
+            <PanelSectionRow key={f.appid}>
+              <ButtonItem layout="inline" label={f.name} onClick={() => aside(f.appid, false)}>
+                Back on the list
               </ButtonItem>
             </PanelSectionRow>
           ))}
