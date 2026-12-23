@@ -7,7 +7,7 @@ import {
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin, toaster } from "@decky/api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FaBluetooth } from "react-icons/fa";
 
 interface Device {
@@ -65,17 +65,44 @@ function Content() {
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const reload = () => getStatus().then(setStatus);
+  // One status call at a time: the next poll starts 4 s after the last
+  // answer, so a slow bluetoothctl never piles up calls.
+  const inFlight = useRef(false);
+  const reload = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      setStatus(await getStatus());
+    } catch (e) {
+      setStatus({ error: `Bluetooth status failed: ${e}` });
+    } finally {
+      inFlight.current = false;
+    }
+  };
   useEffect(() => {
-    reload();
-    const timer = setInterval(reload, 4000);
-    return () => clearInterval(timer);
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      await reload();
+      if (alive) timer = setTimeout(poll, 4000);
+    };
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, []);
 
   const run = async (fn: () => Promise<string>, mac?: string) => {
     setBusy(mac ?? "power");
-    const err = await fn();
-    setBusy(null);
+    let err: string;
+    try {
+      err = await fn();
+    } catch (e) {
+      err = String(e);
+    } finally {
+      setBusy(null);
+    }
     if (err) toaster.toast({ title: "Bluetooth", body: err });
     setTimeout(reload, 1500);
   };
