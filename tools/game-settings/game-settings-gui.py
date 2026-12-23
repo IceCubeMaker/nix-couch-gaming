@@ -21,6 +21,12 @@ sys.path.insert(0, here)
 import guikit  # noqa: E402
 from guikit import Gtk, GLib  # noqa: E402
 
+
+def log(msg):
+    """Raw failure detail goes to stderr (the journal); the screen gets a plain sentence."""
+    print(f"game-settings-gui: {msg}", file=sys.stderr, flush=True)
+
+
 META = os.environ.get("GAME_SETTINGS_META", "")
 APPLY = os.environ.get("GAME_SETTINGS_APPLY", "game-settings-apply")
 GAME_MODS = "/run/current-system/sw/bin/game-mods"
@@ -115,7 +121,7 @@ class App:
 
         self.save_btn = kit.button("Save & apply", lambda *_: self.save(), "primary")
         self.status = kit.label("", "gk-caption")
-        top = kit.header("Emulator Settings", "graphics, performance and mods", self.status, self.save_btn)
+        top = kit.header("Emulator Settings", "Graphics, performance and mods", self.status, self.save_btn)
         win.box.pack_start(top, False, False, 0)
         win.box.pack_start(kit.split(self.side, self.stack, pos=340), True, True, 0)
         win.box.pack_start(self.toast, False, False, 0)
@@ -233,8 +239,10 @@ class App:
             games = [g for g in json.loads(out) if g["platform"] == DS_PAGES[key][0]] if code == 0 else []
         except ValueError:
             games = []
+        if code != 0:
+            log(f"ds-screens list failed ({code}): {out.strip()}")
         if not games:
-            box.pack_start(k.empty("▣", "No games in the table" if code == 0 else "ds-screens didn't answer"), True, True, 0)
+            box.pack_start(k.empty("▣", "No games in the table" if code == 0 else "Screen layouts couldn't be loaded"), True, True, 0)
             box.show_all()
             return
         intro = k.label("Screen layout picks where the two screens go (alone and in split screen). Guest saves: "
@@ -271,7 +279,8 @@ class App:
             if code == 0:
                 self.toast.say(f"{g['name']}: saved", "ok")
             else:
-                self.toast.say(f"Couldn't save: {out.strip()[:160]}", "error")
+                log(f"ds-screens set failed ({code}): {out.strip()}")
+                self.toast.say(f"Couldn't save {g['name']}. Try again.", "error")
         guikit.bg(lambda: guikit.sh(DS_SCREENS, "set", g["platform"], g["name"], f"{field}={value}", timeout=10), done)
 
     # ---------------------------------------------------------------- mods
@@ -289,7 +298,7 @@ class App:
         if target.startswith("retroarch") and game.get("platform") == "N64" and self.n64_emulator not in ("", "RetroArch (Mupen64Plus-Next)"):
             return f"For RetroArch's N64 core; N64 games here run in {self.n64_emulator}"
         if target == "port-mods" and not self.native_ports:
-            return "For the native PC port, which isn't installed (mods.nativePorts)"
+            return "For the native PC port, which isn't installed"
         return None
 
     def show_mods(self, r):
@@ -301,8 +310,10 @@ class App:
             games = json.loads(out) if code == 0 else None
         except ValueError:
             games = None
+        if code != 0:
+            log(f"game-mods list failed ({code}): {out.strip()}")
         if not games:
-            self.mods_box.pack_start(k.empty("✦", "No mods available" if code == 0 else "The mod manager didn't answer"),
+            self.mods_box.pack_start(k.empty("✦", "No mods available" if code == 0 else "Mods couldn't be loaded"),
                                      True, True, 0)
             self.mods_box.show_all()
             return
@@ -341,7 +352,8 @@ class App:
             if code == 0:
                 self.toast.say(f"{mod['name']} installed", "ok")
             else:
-                self.toast.say((last[-1] if last else "Install failed")[:160], "error")
+                log(f"game-mods install {mod['id']} failed ({code}): {last[-1] if last else ''}")
+                self.toast.say(f"Couldn't install {mod['name']}. Try again.", "error")
             self.load_mods()
         guikit.stream(argv, line, done)
 
@@ -359,7 +371,8 @@ class App:
                 f.write("\n")
             os.replace(tmp, self.overrides_file)
         except OSError as e:
-            self.toast.say(f"Couldn't save: {e}", "error")
+            log(f"writing {self.overrides_file} failed: {e}")
+            self.toast.say("Couldn't save the settings. Try again.", "error")
             return True
         self.saved, self.pending = data, {}
         self.applying = True
