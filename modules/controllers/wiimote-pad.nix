@@ -49,18 +49,26 @@ in
       "uinput"
     ];
 
-    # First line: the remote's own input nodes are no joystick or keyboard
-    # to anyone else. Steam made each remote a second, dead player next to
-    # its bridge pad (tested with a fake remote), and the desktop read its
-    # D-pad as arrow keys; wiimote-pad finds them by name.
-    # The others: Dolphin talks to a paired remote through its hidraw node,
-    # and the game-devices rules only match USB-style vendor attributes,
-    # which a Bluetooth remote's hidraw parent doesn't have.
+    # The remote's own input nodes are no joystick or keyboard to anyone
+    # else. Steam made each remote a second, dead player next to its bridge
+    # pad (tested with a fake remote), and the desktop read its D-pad as
+    # arrow keys; wiimote-pad finds them by name.
     services.udev.extraRules = ''
       SUBSYSTEM=="input", ATTRS{name}=="Nintendo Wii Remote*", ENV{ID_INPUT_JOYSTICK}="", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_KEYBOARD}=""
-      SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0306.*", TAG+="uaccess"
-      SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0330.*", TAG+="uaccess"
     '';
+
+    # Dolphin talks to a paired remote through its hidraw node, and the
+    # game-devices rules only match USB-style vendor attributes, which a
+    # Bluetooth remote's hidraw parent doesn't have. The uaccess tag has to be
+    # set before 73-seat-late applies the ACL (in 99-local a remote that
+    # connects mid-session got no ACL), hence its own 72-zz file, like the
+    # Bigben rule in modules/controllers/udev.nix.
+    services.udev.packages = [
+      (pkgs.writeTextDir "lib/udev/rules.d/72-zz-wiimote-hidraw.rules" ''
+        ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0306.*", TAG+="uaccess"
+        ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0330.*", TAG+="uaccess"
+      '')
+    ];
 
     systemd.user.services.wiimote-pad = {
       description = "Wii Remotes as Xbox pads (Steam Input can't read them)";
