@@ -907,84 +907,6 @@ function logoFor(appid: number): string | undefined {
   }
 }
 
-// Logos come in every shape, often with transparent margins. Each is cropped
-// to its visible pixels and sized to the same area (wide ones lower, compact
-// ones taller) within a box, so they look equally big.
-const LOGO_AREA = 0.018; // share of the screen's area
-const LOGO_MAX_W = 0.32; // of the screen's width
-const LOGO_MAX_H = 0.16; // of its height
-const logoBoxes = new Map<string, { w: number; h: number; crop?: string }>();
-
-function measureLogo(img: HTMLImageElement) {
-  let w = img.naturalWidth;
-  let h = img.naturalHeight;
-  let crop: string | undefined;
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(img, 0, 0);
-    const data = ctx.getImageData(0, 0, w, h).data;
-    let top = h, left = w, right = -1, bottom = -1;
-    for (let y = 0; y < h; y++)
-      for (let x = 0; x < w; x++)
-        if (data[(y * w + x) * 4 + 3] > 24) {
-          if (y < top) top = y;
-          if (y > bottom) bottom = y;
-          if (x < left) left = x;
-          if (x > right) right = x;
-        }
-    if (right >= 0 && (top > 0 || left > 0 || right < w - 1 || bottom < h - 1)) {
-      crop = `inset(${top}px ${w - 1 - right}px ${h - 1 - bottom}px ${left}px)`;
-      w = right - left + 1;
-      h = bottom - top + 1;
-    }
-  } catch {
-    // a cross-origin picture can't be read: keep it whole
-  }
-  return { w, h, crop };
-}
-
-function Logo({ src, alt, onFail }: { src: string; alt: string; onFail: () => void }) {
-  const [shape, setShape] = useState(logoBoxes.get(src));
-  const view = (globalThis as any).SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow;
-  const screenW = view?.innerWidth ?? 1920;
-  const screenH = view?.innerHeight ?? 1080;
-  let size: { width: number; height: number } | undefined;
-  if (shape) {
-    const ratio = shape.w / shape.h;
-    let height = Math.sqrt((LOGO_AREA * screenW * screenH) / ratio);
-    let width = height * ratio;
-    const scale = Math.min(1, (LOGO_MAX_W * screenW) / width, (LOGO_MAX_H * screenH) / height);
-    size = { width: width * scale, height: height * scale };
-  }
-  return (
-    <img
-      src={src}
-      alt={alt}
-      crossOrigin="anonymous"
-      onError={onFail}
-      onLoad={(e) => {
-        if (logoBoxes.has(src)) return;
-        const measured = measureLogo(e.currentTarget);
-        logoBoxes.set(src, measured);
-        setShape(measured);
-      }}
-      style={{
-        display: "block",
-        width: size?.width ?? 1,
-        height: size?.height ?? 1,
-        opacity: size ? 1 : 0,
-        objectFit: "contain",
-        objectPosition: "left bottom",
-        ...(shape?.crop ? ({ objectViewBox: shape.crop } as any) : {}),
-        filter: "drop-shadow(0 4px 14px rgba(0,0,0,0.6))",
-      }}
-    />
-  );
-}
-
 function heroFor(appid: number): string | undefined {
   const a = appStore.GetAppOverviewByAppID(appid);
   if (!a) return undefined;
@@ -1327,11 +1249,11 @@ function panelHeadline(r: Ranked): string | undefined {
   const n = r.storyTotal ?? 0;
   const part = Math.min((r.storyDone ?? 0) + 1, n);
   if (r.overdue)
-    return n ? `Almost through part ${part} of ${n} · finished?` : "Longer than a typical playthrough · finished?";
+    return n ? `Part ${part} of ${n} · almost through · finished?` : "Longer than a typical playthrough · finished?";
   if (n && r.minutesToNext !== undefined)
     return part >= n
-      ? `About ${roughTime(r.minutesToNext)} to the credits`
-      : `About ${roughTime(r.minutesToNext)} left in part ${part} of ${n}`;
+      ? `Last part · about ${roughTime(r.minutesToNext)} to the credits`
+      : `Part ${part} of ${n} · about ${roughTime(r.minutesToNext)} left`;
   if (r.hoursLeft !== undefined) return `About ${roughTime(r.hoursLeft * 60)} left to beat`;
   return undefined;
 }
@@ -1401,75 +1323,119 @@ function useOwnScreenshot(appid?: number, last?: number): string | undefined {
   return url;
 }
 
-// The story bar: one segment per story step (done in the accent, the current
-// one filled by time, at most 90%), milestone diamonds in widened gaps (the
-// next one solid, later ones hollow). Over 40 steps it is one continuous
-// track with gaps only at milestones.
-function StoryBar({ r, accent }: { r: Ranked; accent: string }) {
-  const n = r.storyTotal ?? 0;
-  const done = Math.min(r.storyDone ?? 0, n);
-  const frac = Math.max(0, Math.min(0.9, (r.progress ?? 0) * n - done));
-  const gap = n > 24 ? "0.19em" : "0.375em";
-  const marks = new Map((r.milestones ?? []).map((m, i) => [m.after, i === 0]));
-  const track = "rgba(255,255,255,0.26)";
+// The story bar (review-final-2 §4): 824 px wide, one segment per story step
+// (done in the accent, the current one filled by time up to 90%, a white
+// "now" tick on its edge), milestone diamonds in 20 px gaps (next solid,
+// later hollow). Under it, the odds line next to the next diamond and
+// "Credits" at the end. 31-50 steps: thinner gaps; over 50: one continuous
+// track split only at milestones. `total` 0: one continuous bar by hours.
+const TRACK = "rgba(255,255,255,0.26)";
+function StoryBar({ r, accent, notStarted }: { r?: Ranked; accent: string; notStarted?: number }) {
+  const n = notStarted ?? r?.storyTotal ?? 0;
+  const done = r ? Math.min(r.storyDone ?? 0, n) : 0;
+  const frac = r ? Math.max(0, Math.min(0.9, n ? (r.progress ?? 0) * n - done : r.progress ?? 0)) : 0;
+  const thin = n > 30;
+  const gap = thin ? "0.19em" : "0.375em";
+  const milestoneGap = thin ? "0.75em" : "1.25em";
+  const size = thin ? "0.5em" : "0.75em";
+  const marks = notStarted ? new Map<number, boolean>() : new Map((r?.milestones ?? []).map((m, i) => [m.after, i === 0]));
+  const odds = r && !notStarted ? oddsLine(r) : undefined;
+  const nextAt = r?.milestones?.[0]?.after;
+  // where the next diamond sits along the bar, to put its label beside it
+  const nextX = nextAt !== undefined && n ? nextAt / n : undefined;
+  // the white "now" tick, kept just inside its segment
+  const tickAt = (fraction: number) => (
+    <div style={{ position: "absolute", top: "-0.375em", left: `${Math.min(Math.max(fraction * 100, 4), 96)}%`, width: "0.25em", height: "1.25em", borderRadius: "0.125em", background: "#F5F5F5", transform: "translateX(-50%)" }} />
+  );
   const diamond = (next: boolean) => (
-    <div style={{ flex: `0 0 ${gap}`, position: "relative" }}>
+    <div style={{ flex: `0 0 calc(${milestoneGap} - 2 * ${gap})`, position: "relative" }}>
       <div
         style={{
-          position: "absolute", left: "50%", top: "50%", width: "0.625em", height: "0.625em", borderRadius: "0.125em",
+          position: "absolute", left: "50%", top: "50%", width: size, height: size, borderRadius: "0.125em",
           transform: "translate(-50%, -50%) rotate(45deg)",
-          ...(next ? { background: accent } : { boxShadow: "inset 0 0 0 2px rgba(255,255,255,0.75)" }),
+          ...(next ? { background: accent } : { boxShadow: "inset 0 0 0 0.125em rgba(255,255,255,0.75)" }),
         }}
       />
     </div>
   );
-  const segment = (i: number) => (
-    <div style={{ flex: 1, borderRadius: "0.31em", background: i < done ? accent : track, overflow: "hidden" }}>
-      {i === done && frac > 0 && (
-        <div style={{ width: `${Math.round(frac * 100)}%`, height: "100%", borderRadius: "0.31em", background: accent }} />
-      )}
-    </div>
+  const fill = (width: number) => (
+    <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${width * 100}%`, borderRadius: "0.25em", background: accent }} />
   );
   const parts: any[] = [];
-  if (n > 40) {
-    // continuous: split only where milestones sit
-    const cuts = [0, ...[...marks.keys()].sort((x, y) => x - y), n];
+  if (!n || n > 50) {
+    // continuous: by hours (no story data), or split only where milestones sit
+    const cuts = n ? [0, ...[...marks.keys()].sort((x, y) => x - y), n] : [0, 1];
+    const at = n ? done + frac : frac;
     for (let k = 0; k + 1 < cuts.length; k++) {
       const [s, e] = [cuts[k], cuts[k + 1]];
-      const filled = Math.max(0, Math.min(e, done + frac) - s) / (e - s);
+      const filled = Math.max(0, Math.min(e, at) - s) / (e - s);
       parts.push(
-        <div key={`c${k}`} style={{ flex: e - s, borderRadius: "0.31em", background: track, overflow: "hidden" }}>
-          <div style={{ width: `${filled * 100}%`, height: "100%", background: accent }} />
+        <div key={`c${k}`} style={{ flex: e - s, position: "relative", borderRadius: "0.25em", background: TRACK }}>
+          {fill(filled)}
+          {r && at >= s && at < e && tickAt(filled)}
         </div>,
       );
       if (k + 2 < cuts.length) parts.push(<div key={`m${k}`} style={{ display: "contents" }}>{diamond(!!marks.get(e))}</div>);
     }
   } else {
     for (let i = 0; i < n; i++) {
-      parts.push(<div key={`s${i}`} style={{ display: "contents" }}>{segment(i)}</div>);
+      const current = r && i === done;
+      parts.push(
+        <div key={`s${i}`} style={{ flex: 1, position: "relative", borderRadius: "0.25em", background: i < done ? accent : notStarted && i === 0 ? accent : TRACK, opacity: notStarted && i === 0 ? 0.35 : 1 }}>
+          {current && frac > 0 && fill(frac)}
+          {current && tickAt(frac)}
+        </div>,
+      );
       if (marks.has(i + 1)) parts.push(<div key={`m${i}`} style={{ display: "contents" }}>{diamond(!!marks.get(i + 1))}</div>);
     }
   }
+  const label = odds && (
+    <span style={{ whiteSpace: "nowrap" }}>
+      <span style={{ fontWeight: 700, color: "#F5F5F5" }}>{odds.ratio}</span>
+      {odds.rest}
+    </span>
+  );
+  // the label starts at its diamond on the left half of the bar, ends at it on the right half
+  const anchorRight = nextX !== undefined && nextX > 0.5;
+  const credits = n > 0 && !anchorRight;
   return (
-    <div
-      role="img"
-      aria-label={`Part ${Math.min(done + 1, n)} of ${n}`}
-      style={{ display: "flex", gap, width: "38.75em", maxWidth: "100%", height: "0.625em", marginTop: "1.1em" }}
-    >
-      {parts}
+    <div style={{ width: "51.5em", maxWidth: "100%", marginTop: "1em" }}>
+      <div role="img" aria-label={n ? `Part ${Math.min(done + 1, n)} of ${n}` : "Progress"} style={{ display: "flex", gap, height: "0.5em" }}>
+        {parts}
+      </div>
+      <div style={{ position: "relative", height: "1.5em", marginTop: "0.6em", fontSize: "1.125em", lineHeight: 1.33, fontWeight: 500, color: "#D6D6D6", fontVariantNumeric: "tabular-nums" }}>
+        {notStarted ? <span style={{ position: "absolute", left: 0 }}>Start here</span> : null}
+        {label && (
+          <span
+            style={{
+              position: "absolute",
+              ...(nextX === undefined
+                ? { left: 0 }
+                : anchorRight
+                  ? { right: `calc(${(1 - nextX) * 100}% - 0.5em)` }
+                  : { left: `calc(${nextX * 100}% - 0.5em)` }),
+            }}
+          >
+            {label}
+          </span>
+        )}
+        {credits && (
+          <span style={{ position: "absolute", right: 0, ...(n - done <= 1 && r ? { color: "#F5F5F5", fontWeight: 600 } : {}) }}>Credits</span>
+        )}
+      </div>
     </div>
   );
 }
 
 // The line under the bar: the next milestone, or once all are behind you how
 // many who get this far finish (only from 2 in 3 up).
-function oddsLine(r: Ranked): { ratio: string; rest: string; glyph: boolean } | undefined {
+function oddsLine(r: Ranked): { ratio: string; rest: string } | undefined {
   const next = r.milestones?.[0];
-  if (next) return { ratio: next.ratio, rest: ` players who reach part ${next.after + 1} finish the story`, glyph: true };
+  if (next) return { ratio: next.ratio, rest: ` players who reach part ${next.after + 1} finish the story` };
   const c = r.finishChance;
   if (c === undefined || c < 66) return undefined;
   const ratio = c >= 90 ? "9 in 10" : c >= 80 ? "4 in 5" : c >= 75 ? "3 in 4" : "2 in 3";
-  return { ratio, rest: " players who get this far finish the story", glyph: false };
+  return { ratio, rest: " players who get this far finish the story" };
 }
 
 function Details() {
@@ -1484,7 +1450,6 @@ function Details() {
     return () => clearTimeout(t);
   }, [appid, shown]);
   const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
-  const [noLogo, setNoLogo] = useState<Record<number, boolean>>({});
   useEffect(() => {
     const f = () => setAppid(focus.appid);
     focus.listeners.add(f);
@@ -1518,7 +1483,6 @@ function Details() {
     : endless?.weekHours
       ? `${roughTime(endless.weekHours * 60)} in the last 2 weeks`
       : undefined;
-  const odds = r ? oddsLine(r) : undefined;
   const away = last > 0 && Date.now() / 1000 - last >= 7 * 86400;
   const played = a ? (isShortcut(a) ? state.estimates?.games[shown!]?.playtime ?? 0 : a.minutes_playtime_forever ?? 0) : 0;
   const facts = r || endless
@@ -1572,7 +1536,8 @@ function Details() {
         top: 0,
         zIndex: 5,
         height: DETAILS_HEIGHT,
-        fontSize: `${Math.round(fit * 100)}%`,
+        // 1em = 16 px at 720p, 24 px at 1080p (review-final-2), stepped down by `fit`
+        fontSize: `calc(2.2222vh * ${fit})`,
         boxSizing: "border-box",
         padding: "1.5em 2.8vw 1.2em",
         display: "flex",
@@ -1605,64 +1570,38 @@ function Details() {
                 : "timeLeftFade 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
-            {logoFor(shown!) && !noLogo[shown!] ? (
-              <Logo
-                key={logoFor(shown!)}
-                src={logoFor(shown!)!}
-                alt={prettyName(a.display_name)}
-                onFail={() => setNoLogo((old) => ({ ...old, [shown!]: true }))}
-              />
-            ) : (
-              <div style={{ fontSize: "2.5em", fontWeight: 700, lineHeight: 1.1, letterSpacing: "-0.025em", color: "#F5F5F5", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {prettyName(a.display_name)}
-              </div>
-            )}
+            {/* reading order (review-final-2): title, time line, last time, NEXT, bar, odds */}
+            <div style={{ fontSize: "1.625em", lineHeight: 1.23, fontWeight: 700, letterSpacing: "-0.015em", color: "#F5F5F5", maxWidth: "33.8em", ...(endless ? { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }) }}>
+              {prettyName(a.display_name)}
+            </div>
             {head && (
-              <div style={{ marginTop: "0.6em", fontSize: "1.625em", lineHeight: 1.23, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}>
+              <div style={{ marginTop: "0.6em", fontSize: "1.25em", lineHeight: 1.3, fontWeight: 600, color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}>
                 {head}
               </div>
             )}
-            {r?.storyTotal ? (
-              <StoryBar r={r} accent={accent} />
-            ) : r?.hoursLeft !== undefined ? (
-              <div style={{ width: "38.75em", maxWidth: "100%", height: "0.625em", marginTop: "1.1em", borderRadius: "0.31em", background: "rgba(255,255,255,0.26)", overflow: "hidden" }}>
-                <div style={{ width: `${Math.round(Math.min(0.9, r.progress ?? 0) * 100)}%`, height: "100%", borderRadius: "0.31em", background: accent }} />
-              </div>
-            ) : null}
-            {odds && (
-              <div style={{ marginTop: "0.75em", display: "flex", alignItems: "center", fontSize: "1.19em", lineHeight: 1.37, fontWeight: 500, color: "#D6D6D6", fontVariantNumeric: "tabular-nums" }}>
-                {odds.glyph && (
-                  <span style={{ display: "inline-block", width: "0.53em", height: "0.53em", borderRadius: "0.1em", background: accent, transform: "rotate(45deg)", margin: "0 0.65em 0 0.1em", flexShrink: 0 }} />
-                )}
-                <span>
-                  <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{odds.ratio}</span>
-                  {odds.rest}
-                </span>
-              </div>
-            )}
-            {/* once started: where you left off and what to do next; before that, the store blurb */}
-            {r?.recap || r?.nextGoal ? (
-              <div style={{ marginTop: "1.05em", fontSize: "1.19em", lineHeight: 1.47, maxWidth: "32.6em" }}>
-                {r.recap && (
-                  <div style={{ color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                    <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{away ? "Previously: " : "Last time: "}</span>
-                    {r.recap}
-                  </div>
-                )}
-                {r.nextGoal && (
-                  <div style={{ marginTop: "0.3em", color: "#F5F5F5", fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    <span style={{ fontWeight: 600 }}>Next: </span>
-                    {r.nextGoal}
-                  </div>
-                )}
+            {/* once started: where you left off; before that, the store blurb */}
+            {r?.recap ? (
+              <div style={{ marginTop: "0.7em", fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{away ? "Previously: " : "Last time: "}</span>
+                {r.recap}
               </div>
             ) : (
               info?.description && (
-                <div style={{ marginTop: "1.05em", fontSize: "1.19em", lineHeight: 1.47, maxWidth: "32.6em", color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: r || endless ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                <div style={{ marginTop: "0.7em", fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: endless ? 3 : 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
                   {info.description}
                 </div>
               )
             )}
+            {/* the one big line: what to do now */}
+            {r?.nextGoal && (
+              <div style={{ marginTop: "0.6em", display: "flex", alignItems: "baseline", gap: "0.75em", maxWidth: "50em" }}>
+                <span style={{ fontSize: "1em", fontWeight: 800, letterSpacing: "0.1em", color: accent, flexShrink: 0 }}>NEXT</span>
+                <span style={{ fontSize: "1.875em", lineHeight: 1.27, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+                  {r.nextGoal}
+                </span>
+              </div>
+            )}
+            {r && (r.storyTotal || r.hoursLeft !== undefined) ? <StoryBar r={r} accent={accent} /> : null}
           </div>
           {(shot || facts.length > 0) && (
             <div
