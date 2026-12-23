@@ -42,6 +42,7 @@ let
   couchSettings = pkgs.callPackage ../../tools/decky/couch-settings/package.nix {
     positionalApps = cfg.positionalButtonApps;
     playTogetherDonor = donor;
+    inherit (cfg.couchSettings) platformCollections;
   };
   voiceChat = pkgs.callPackage ../../tools/decky/voice-chat/package.nix { };
   bluetooth = pkgs.callPackage ../../tools/decky/bluetooth/package.nix { };
@@ -108,17 +109,35 @@ in
       '';
     };
 
+    couchSettings.platformCollections = mkOption {
+      type = types.bool;
+      default = false;
+      example = true;
+      description = ''
+        Couch Settings keeps one Steam collection per system ("SNES",
+        "Game Boy Advance", "Apps", ...) holding exactly the shortcuts the
+        shortcut sync labelled with it, so the library can be browsed by
+        system instead of one long Non-Steam list. Updated when the plugin
+        loads and when shortcuts.vdf changes. Only collections the plugin
+        made itself are changed; your own collections are left alone, also
+        one with the same name as a system.
+      '';
+    };
+
     builtPlugins = mkOption {
       type = types.listOf types.package;
       default =
         lib.optional (
-          config.gaming.emulation.menus != { } || cfg.positionalButtonApps != [ ] || donor != null
+          config.gaming.emulation.menus != { }
+          || cfg.positionalButtonApps != [ ]
+          || donor != null
+          || cfg.couchSettings.platformCollections
         ) couchSettings
         ++ lib.optional config.gaming.voiceChat.enable voiceChat
         # The panel drives bluetoothctl, which only exists with NixOS's Bluetooth.
         ++ lib.optional config.hardware.bluetooth.enable bluetooth
         ++ [ timeLeft ];
-      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings, positionalButtonApps is set or Play Together has a donor game), Voice Chat (with gaming.voiceChat), Bluetooth (with hardware.bluetooth.enable), and Time Left";
+      defaultText = lib.literalMD "Couch Settings (when an emulator has menu settings, positionalButtonApps is set, Play Together has a donor game or couchSettings.platformCollections is on), Voice Chat (with gaming.voiceChat), Bluetooth (with hardware.bluetooth.enable), and Time Left";
       description = ''
         Plugins built by Nix: packages whose top-level folders are Decky
         plugin folders. Copied in fresh at every start, so they always match

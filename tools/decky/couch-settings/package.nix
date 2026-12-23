@@ -12,6 +12,9 @@
   # Steam appid ROM tiles start through for Remote Play Together
   # (gaming.playTogether.donorAppId), or null
   playTogetherDonor ? null,
+  # One Steam collection per shortcut label
+  # (gaming.decky.couchSettings.platformCollections)
+  platformCollections ? false,
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -53,6 +56,7 @@ stdenv.mkDerivation (finalAttrs: {
     echo ${lib.escapeShellArg (builtins.toJSON {
       positional_apps = positionalApps;
       play_together_donor = playTogetherDonor;
+      platform_collections = platformCollections;
     })} > "$out/Couch Settings/config.json"
     runHook postInstall
   '';

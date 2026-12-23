@@ -2,15 +2,71 @@
 
 Settings and their values come from `couch-settings list`; a change is
 `couch-settings set <id> <json value>`, written into the emulator's config at once.
+It also reads the player's shortcuts.vdf for the platform collections.
 """
 import asyncio
 import json
 import os
 import signal
+import struct
 
 import decky
 
 COUCH_SETTINGS = "/run/current-system/sw/bin/couch-settings"
+# The tag the shortcut sync (bigpicture-steam-shortcuts.lua) puts on every
+# tile it writes, next to the tile's label ("SNES", "Apps", ...).
+MANAGED_TAG = "bigpicture-rom"
+
+
+def parse_vdf(buf, i=0):
+    """Binary VDF (shortcuts.vdf) -> ([(key, value)], end); maps nest as lists."""
+    out = []
+    while True:
+        kind = buf[i]
+        i += 1
+        if kind == 8:
+            return out, i
+        end = buf.index(b"\0", i)
+        key = buf[i:end].decode("utf-8", "replace")
+        i = end + 1
+        if kind == 0:
+            value, i = parse_vdf(buf, i)
+        elif kind == 1:
+            end = buf.index(b"\0", i)
+            value = buf[i:end].decode("utf-8", "replace")
+            i = end + 1
+        elif kind == 2:
+            value = struct.unpack_from("<I", buf, i)[0]  # unsigned: Steam's appid
+            i += 4
+        elif kind == 7:
+            value = struct.unpack_from("<Q", buf, i)[0]
+            i += 8
+        else:
+            raise ValueError(f"unknown VDF field type {kind}")
+        out.append((key, value))
+
+
+def shortcut_labels(path):
+    """{label: [appid, ...]} for the tiles the shortcut sync wrote."""
+    with open(path, "rb") as f:
+        root, _ = parse_vdf(f.read())
+    labels = {}
+    for key, shortcuts in root:
+        if key.lower() != "shortcuts" or not isinstance(shortcuts, list):
+            continue
+        for _, entry in shortcuts:
+            if not isinstance(entry, list):
+                continue
+            fields = {k.lower(): v for k, v in entry}
+            tags = fields.get("tags")
+            tags = [v for _, v in tags] if isinstance(tags, list) else []
+            appid = fields.get("appid")
+            if MANAGED_TAG not in tags or not isinstance(appid, int):
+                continue
+            for tag in tags:
+                if isinstance(tag, str) and tag and tag != MANAGED_TAG:
+                    labels.setdefault(tag, []).append(appid)
+    return labels
 
 
 def kill_tree(proc):
@@ -84,6 +140,25 @@ class Plugin:
                 return json.load(f)
         except (OSError, ValueError):
             return {"positional_apps": []}
+
+    async def shortcut_collections(self, account_id: int, known_mtime: float = 0):
+        """The shortcut sync's labels for one Steam account:
+        {mtime, labels: {label: [appid]}}; {mtime} alone when shortcuts.vdf
+        has not changed since known_mtime; {error} when it can't be read."""
+        try:
+            path = os.path.join(
+                decky.DECKY_USER_HOME, ".local/share/Steam/userdata",
+                str(int(account_id)), "config/shortcuts.vdf",
+            )
+            mtime = os.path.getmtime(path)
+            if known_mtime and mtime == known_mtime:
+                return {"mtime": mtime}
+            return {"mtime": mtime, "labels": shortcut_labels(path)}
+        except FileNotFoundError:
+            return {"mtime": 0, "labels": {}}
+        except Exception as e:
+            decky.logger.exception("shortcut_collections")
+            return {"error": str(e)}
 
     async def _main(self):
         decky.logger.info("Couch Settings loaded")

@@ -13,6 +13,7 @@ import {
 import { callable, definePlugin, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
 import { FaGamepad } from "react-icons/fa";
+import { keepPlatformCollections } from "./collections";
 
 type Value = string | number | boolean;
 interface Setting {
@@ -152,7 +153,10 @@ function Content() {
 // The controllers switched off are remembered (also across a Decky reload)
 // and switched back when the game closes. Steam's controller list can lag
 // behind the change, so the remembered list is what counts, not a re-read.
-const getConfig = callable<[], { positional_apps?: number[]; play_together_donor?: number | null }>("get_config");
+const getConfig = callable<
+  [],
+  { positional_apps?: number[]; play_together_donor?: number | null; platform_collections?: boolean }
+>("get_config");
 const RESTORE_KEY = "couch-settings:nintendo-layout-restore";
 function remembered(): number[] {
   try {
@@ -203,11 +207,13 @@ function tileReturn(donor: number) {
 
 export default definePlugin(() => {
   let lifetime: { unregister: () => void } | undefined;
+  let stopCollections: (() => void) | undefined;
   let dismounted = false;
   getConfig()
     .then((cfg) => {
       // Decky may unload the plugin before the config arrives: then no listener.
       if (dismounted) return;
+      if (cfg.platform_collections) stopCollections = keepPlatformCollections();
       const apps = new Set(cfg.positional_apps ?? []);
       // The positional games running now; the layout comes back only when
       // the last of them closes, not when any one of them does.
@@ -238,6 +244,7 @@ export default definePlugin(() => {
     onDismount() {
       dismounted = true;
       lifetime?.unregister();
+      stopCollections?.();
     },
   };
 });
