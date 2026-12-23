@@ -711,6 +711,18 @@ def toml_dump(data, prefix=""):
     return "\n".join(line for line in lines if line is not None)
 
 
+def wait_instance(proc, i, present, timeout=15):
+    """Wait until melonDS instance i (0-based; its windows are "[p<i+1>:w...]")
+    has a window (present) or none left; False on timeout or exit."""
+    deadline = time.time() + timeout
+    while time.time() < deadline and proc.poll() is None:
+        found = xdo("search", "--all", "--onlyvisible", "--pid", str(proc.pid), "--name", rf"^\[p{i + 1}:w")
+        if bool(found) == present:
+            return True
+        time.sleep(0.15)
+    return False
+
+
 def run_nds(rom, n, prep):
     """DS session that follows the pads: a guest joining gets another melonDS
     instance in the running process (SIGUSR1) and everyone's screens move to
@@ -814,10 +826,17 @@ def run_nds(rom, n, prep):
                     write_instance(i, names[i])
                 # SIGUSR1 re-reads Instance<N> from disk before booting the new screen
                 cfg_path.write_text(toml_dump(cfg) + "\n")
-                for _ in range(n_new - n_old):
+                # One signal at a time: melonDS only raises a flag per signal
+                # and handles it on its next 100 ms tick, so signals sent
+                # together count as one. Wait for each new player's window.
+                for i in range(n_old, n_new):
                     proc.send_signal(signal.SIGUSR1)
-            for i in range(n_new, n_old):   # closes the highest instance, player i + 1
+                    if not wait_instance(proc, i, True):
+                        log(f"melonDS instance {i + 1} did not appear")
+            for i in reversed(range(n_new, n_old)):   # SIGUSR2 closes the highest instance, player i + 1
                 proc.send_signal(signal.SIGUSR2)
+                if not wait_instance(proc, i, False):
+                    log(f"melonDS instance {i + 1} did not close")
                 dst, own = guest_files.pop(i, (None, None))
                 if own and dst and dst.exists():
                     own.parent.mkdir(parents=True, exist_ok=True)
