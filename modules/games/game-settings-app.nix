@@ -335,9 +335,13 @@ in
     # drives the window (kit.pad_ui). Guide still reaches Steam. The tile's
     # appid is Steam's crc32 of the quoted exe + name, as in
     # bigpicture-steam-shortcuts-vdf.lua. Before Big Picture starts, after the
-    # shortcuts are written.
+    # shortcuts are written. Console mode only: it defines that unit.
     systemd.user.services.steam-bigpicture-autostart.serviceConfig.ExecStartPre =
-      lib.mkIf (config.gaming.bigpicture.steamShortcuts.apps ? "Emulator Settings")
+      lib.mkIf
+        (
+          (config.gaming.console.enable or false)
+          && config.gaming.bigpicture.steamShortcuts.apps ? "Emulator Settings"
+        )
         (
           lib.mkAfter [
             "-${pkgs.writeShellScript "game-settings-steam-input" ''

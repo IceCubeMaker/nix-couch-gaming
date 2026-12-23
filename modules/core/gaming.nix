@@ -283,9 +283,11 @@ in
       PY
     '';
 
-    # Steam Input on for Heroic tiles (see heroicSteamInputPin above).
+    # Steam Input on for Heroic tiles (see heroicSteamInputPin above). Only
+    # where console mode defines the unit: otherwise this alone made a
+    # unit with ExecStartPre but no ExecStart, which systemd rejects.
     systemd.user.services.steam-bigpicture-autostart.serviceConfig.ExecStartPre = lib.mkIf (
-      cfg.heroic && heroicTiles != { }
+      cfg.heroic && heroicTiles != { } && (cfg.console.enable or false)
     ) (lib.mkAfter [ "-${heroicSteamInputPin}" ]);
   };
 }
