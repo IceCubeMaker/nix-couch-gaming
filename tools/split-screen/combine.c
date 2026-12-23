@@ -92,8 +92,13 @@ static void release(Source *s) {
 /* (Re)binds a window's off-screen pixmap after it was mapped or resized. */
 static int attach(Source *s) {
     XWindowAttributes a;
+    XSync(dpy, False);   /* errors of earlier requests land now, not below */
     x_error = 0;
-    if (!XGetWindowAttributes(dpy, s->id, &a) || x_error || a.map_state != IsViewable) return 0;
+    if (!XGetWindowAttributes(dpy, s->id, &a) || x_error || a.map_state != IsViewable) {
+        /* destroyed or unmapped: drop the old pixmap so its last frame isn't drawn on */
+        release(s);
+        return 0;
+    }
     int rx = 0, ry = 0;
     Window child;
     XTranslateCoordinates(dpy, s->id, root, 0, 0, &rx, &ry, &child);
@@ -265,6 +270,7 @@ int main(int argc, char **argv) {
             glTexCoord2f(0, t1); glVertex2i(s->x, s->y + s->h);
             glEnd();
             release_tex(dpy, s->glx, GLX_FRONT_LEFT_EXT);
+            XSync(dpy, False);   /* so x_error is this source's */
             if (x_error) s->dirty = 1;
         }
         glXSwapBuffers(dpy, win);
