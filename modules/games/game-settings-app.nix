@@ -174,10 +174,28 @@ let
       out=$(${cfg.rebuildCommand} 2>&1)
       log=$(printf '%s\n' "$out" | sed -n 's/^log: //p' | head -1)
       [ -n "$log" ] || { echo "error: the build did not start: $out"; exit 1; }
-      until result=$(grep -aoE '=== REBUILD (OK|FAILED[^=]*) ===' "$log" | tail -1) && [ -n "$result" ]; do
+      # optional "pid: <n>" from the rebuild command: the process to watch
+      pid=$(printf '%s\n' "$out" | sed -n 's/^pid: //p' | head -1)
+      marker() { grep -aoE '=== REBUILD (OK|FAILED[^=]*) ===' "$log" 2>/dev/null | tail -1 || true; }
+      # A rebuild that dies without writing its marker (killed, OOM, a custom
+      # command that crashed) must not leave the window at "Saving..." forever.
+      deadline=$(( $(date +%s) + 3 * 3600 ))
+      until result=$(marker) && [ -n "$result" ]; do
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+          result=$(marker) # it may have finished between the two checks
+          [ -n "$result" ] && break
+          echo "error: the build stopped without finishing, see $log"
+          tail -20 "$log" 2>/dev/null | sed 's/^/log: /' || true
+          exit 1
+        fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+          echo "error: the build is still not done after 3 hours, see $log"
+          exit 1
+        fi
         sleep 3
-        line=$(grep -aE 'building|copying|evaluat' "$log" | tail -1 | cut -c1-120)
-        [ -n "$line" ] && echo "progress: $line"
+        # || true: under errexit+pipefail a log with no such line yet ended the script
+        line=$(grep -aE 'building|copying|evaluat' "$log" 2>/dev/null | tail -1 | cut -c1-120 || true)
+        [ -z "$line" ] || echo "progress: $line"
       done
       case "$result" in
         *OK*) ;;
@@ -261,11 +279,15 @@ in
           else echo "=== REBUILD FAILED $? ===" >>"$log"
           fi
         ) </dev/null >/dev/null 2>&1 &
+        echo "pid: $!"
       ''}";
       defaultText = lib.literalMD "`sudo -n nixos-rebuild boot` in the background";
       description = ''
         Starts the rebuild after the app saved: prints `log: <file>` and returns
         at once; the log ends with `=== REBUILD OK ===` or `=== REBUILD FAILED <n> ===`.
+        It may also print `pid: <n>`, the background process doing the rebuild:
+        the app then reports an error as soon as that process is gone without
+        a marker, instead of waiting out its 3-hour limit.
         The default needs passwordless sudo for nixos-rebuild, e.g.
         `security.sudo.extraRules = [{ users = [ "alex" ]; commands = [{ command = "/run/current-system/sw/bin/nixos-rebuild"; options = [ "NOPASSWD" ]; }]; }];`
       '';
