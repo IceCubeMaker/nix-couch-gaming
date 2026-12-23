@@ -98,6 +98,9 @@ interface Ranked {
   lastStep?: string; // the latest story step reached, for "welcome back" after a break
   recap?: string; // "story so far" up to the latest story step (achievement labels dataset)
   nextGoal?: string; // what to do next to reach the next story step (same dataset)
+  // milestones still ahead: after story step `after`, `ratio` of the players
+  // who get there finish the story (see milestonesAhead)
+  milestones?: { after: number; ratio: string }[];
 }
 
 const getEstimates = callable<
@@ -111,47 +114,6 @@ const setFinished = callable<[appid: number, finished: boolean], number[]>("set_
 const setAside = callable<[appid: number, aside: boolean], Record<string, number>>("set_aside_game");
 const setExtended = callable<[appid: number, minutes: number | null], Record<string, number>>("set_extended");
 const autoFinishLabel = callable<[appid: number], number[]>("auto_finish_label");
-interface Unlock {
-  icon: string;
-  name: string;
-  who: string;
-  when: number;
-}
-const getRaUnlocks = callable<[appid: number], { mine: Unlock[]; friends: Unlock[] }>("get_ra_unlocks");
-
-// Recent unlocks in a game: yours and your friends', newest first, three each.
-// Steam games from Steam's client, non-Steam tiles from RetroAchievements.
-async function recentUnlocks(appid: number): Promise<Unlock[]> {
-  const a = appStore.GetAppOverviewByAppID(appid);
-  if (isShortcut(a)) {
-    const ra = await getRaUnlocks(appid).catch(() => ({ mine: [], friends: [] }));
-    return [...ra.mine, ...ra.friends];
-  }
-  const apps = (window as any).SteamClient?.Apps;
-  const achieved = (r: any, who: string): Unlock[] =>
-    (r?.data?.rgAchievements ?? [])
-      .filter((x: any) => x.bAchieved && x.rtUnlocked)
-      .map((x: any) => ({ icon: x.strImage, name: x.strName, who, when: x.rtUnlocked }));
-  const byTime = (x: Unlock, y: Unlock) => y.when - x.when;
-  const [myResult, friendIds] = await Promise.all([
-    apps?.GetMyAchievementsForApp(String(appid)).catch(() => null),
-    apps?.GetFriendsWhoPlay(appid).catch(() => []) as Promise<string[]>,
-  ]);
-  const mine = achieved(myResult, "You").sort(byTime);
-  const big = (globalThis as any).BigInt;
-  // all friends at once: one after another took a second or more
-  const perFriend = await Promise.all(
-    (friendIds ?? []).slice(0, 10).map(async (sid) => {
-      const account = Number(big(sid) - big("76561197960265728"));
-      const f = (window as any).friendStore?.allFriends?.find((x: any) => x.m_unAccountID === account);
-      const who = f?.m_strNickname || f?.m_persona?.m_strPlayerName || "A friend";
-      return achieved(await apps.GetFriendAchievementsForApp(String(appid), sid).catch(() => null), who);
-    }),
-  );
-  const friends = perFriend.flat();
-  return [...mine.slice(0, 3), ...friends.sort(byTime).slice(0, 3)];
-}
-
 // Details of the games next to the focused one, loaded ahead so moving along
 // a row doesn't make the panel's text and pictures pop in late.
 function neighbours(appid: number): number[] {
@@ -161,14 +123,6 @@ function neighbours(appid: number): number[] {
   return [row[i + 1], row[i - 1], row[i + 2]].filter((id): id is number => typeof id === "number" && id > 0);
 }
 
-async function loadUnlocks(appid: number): Promise<Unlock[]> {
-  const hit = unlockCache.get(appid);
-  if (hit) return hit;
-  const list = await recentUnlocks(appid).catch(() => []);
-  unlockCache.set(appid, list);
-  return list;
-}
-
 async function loadDetails(appid: number): Promise<StoreDetails> {
   const hit = detailsCache.get(appid);
   if (hit) return hit;
@@ -176,32 +130,6 @@ async function loadDetails(appid: number): Promise<StoreDetails> {
   const details = await getDetails(appid, name).catch(() => ({}));
   detailsCache.set(appid, details);
   return details;
-}
-
-// One line per achievement: friends who earned the same one join its "who"
-// (the newest unlock's date), instead of repeating it per person.
-function mergeUnlocks(list: Unlock[]): Unlock[] {
-  const out: Unlock[] = [];
-  for (const u of list) {
-    const same = out.find((x) => x.name === u.name && x.icon === u.icon);
-    if (!same) out.push({ ...u });
-    else {
-      if (!same.who.split(", ").includes(u.who)) same.who = `${same.who}, ${u.who}`;
-      same.when = Math.max(same.when, u.when);
-    }
-  }
-  return out;
-}
-
-// Release dates come as "1996-03-09" (ROM databases) or "26 Mar, 2020"
-// (Steam's store): show both the way the rest of the panel writes dates.
-function prettyDate(text?: string): string | undefined {
-  if (!text) return text;
-  const iso = /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T12:00:00` : text;
-  const d = new Date(iso);
-  return isNaN(d.getTime())
-    ? text
-    : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
 function ago(when: number): string {
@@ -438,6 +366,25 @@ const QUIT_MIN_POINTS = 10; // below this drop from first step to the end, no qu
 // got as far as you, how many finish; how far ahead of everyone you are;
 // and by about how many hours half of the players who quit have stopped
 // (steps assumed evenly spread over HowLongToBeat's length).
+// Milestones for the home panel's bar: the first story steps after which
+// 2 in 3, 4 in 5 and 9 in 10 of the players who got there finish the story.
+// Two on one step merge (the higher ratio is quoted); passed ones are left
+// out; at most 3. Only encouraging ratios, never "1 in 2".
+const MILESTONES: [number, number][] = [[2, 3], [4, 5], [9, 10]];
+function milestonesAhead(chain: number[], finish: number | undefined, done: number) {
+  const out: { after: number; ratio: string }[] = [];
+  if (!finish || chain.length < 3) return out;
+  for (const [a, b] of MILESTONES) {
+    const j = chain.findIndex((p) => p > 0 && finish / p >= a / b);
+    const after = j + 1; // marker in the gap after this many steps
+    if (j < 0 || after >= chain.length) continue;
+    const same = out.find((m) => m.after === after);
+    if (same) same.ratio = `${a} in ${b}`;
+    else out.push({ after, ratio: `${a} in ${b}` });
+  }
+  return out.filter((m) => m.after > done).slice(0, 3);
+}
+
 function storyOdds(chain: number[], done: number, finish: number | undefined, hours: number, played: number) {
   if (!chain.length) return {};
   const here = done > 0 ? chain[done - 1] : undefined;
@@ -586,6 +533,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
           lab && lab.stepsLeft > 0 && !overdue ? (hltb * (1 - progress) * 60) / lab.stepsLeft : undefined,
         finishRate: lab?.finishRate,
         ...(lab ? storyOdds(lab.chain, lab.storyDone, lab.finishRate, hltb, minutes / 60) : {}),
+        milestones: lab ? milestonesAhead(lab.chain, lab.finishRate, lab.storyDone) : [],
         endingEarned: lab?.endingEarned,
         missableSoon: lab?.missableSoon,
         lastStep: lab?.lastStep,
@@ -840,7 +788,6 @@ const focus: { appid?: number; listeners: Set<() => void> } = ((shared as any).f
 let mainRowIds: number[] = [];
 let mainDisplayed: number[] = [];
 const detailsCache = new Map<number, StoreDetails>();
-const unlockCache = new Map<number, Unlock[]>();
 
 // Steam marks the focused tile with `gpfocus`. Read the focused game from
 // the DOM: onItemFocus callbacks fire for the wrong row when moving between
@@ -914,7 +861,6 @@ const prettyName = (name: string) =>
 // ("4 h in"), in the middle only the next story step, near the end what's
 // left ("About 3 h left"). Motivation dips mid-way and looking back helps at
 // the start, looking ahead near the end (Bonezzi et al. 2011; goal gradient).
-const ENCOURAGING = 50; // players' odds shown only from this % up (see statsLine)
 const EARLY_PROGRESS = 0.35;
 const LATE_PROGRESS = 0.65;
 function headline(r: Ranked): string | undefined {
@@ -926,61 +872,6 @@ function headline(r: Ranked): string | undefined {
   if (p < LATE_PROGRESS)
     return r.minutesToNext !== undefined ? `Next story step in ~${hours(r.minutesToNext / 60)}` : `${Math.round(p * 100)}% through`;
   return `About ${hours(r.hoursLeft)} left`;
-}
-
-function statsLine(appid: number): string[] {
-  const a = appStore.GetAppOverviewByAppID(appid);
-  const e = state.estimates?.games[appid];
-  const r = state.ranked.find((x) => x.appid === appid);
-  const parts: string[] = [];
-  const head = r && headline(r);
-  if (head) parts.push(head);
-  else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
-  // Back after a long break: where you left off, as a welcome, not a reproach.
-  if (r && paused(r) && !r.overdue && !r.endingEarned)
-    parts.push(
-      (r.lastStep ? `Welcome back · last time: ${r.lastStep}` : `Welcome back · last played ${ago(r.last!)}`) +
-        (r.recap ? "" : " · story recap in Time Left's menu"),
-    );
-  // From the story achievements (labels / RetroAchievements): the story so
-  // far (starting it counts as the first step, so nothing reads 0/6), the
-  // next step, and the odds. Only encouraging odds are shown: of players who
-  // got as far as you, how many go on (the share of all owners is low because
-  // it counts people who barely played, and a low "most people quit" number
-  // pulls toward quitting, Cialdini 2006). The raw numbers stay out.
-  if (r?.storyTotal) parts.push(`Story ${(r.storyDone ?? 0) + 1}/${r.storyTotal + 1}`);
-  if (r?.nextStep)
-    parts.push(
-      `Next: ${r.nextStep}` +
-        (r.minutesToNext !== undefined && !head?.startsWith("Next") ? ` · ~${hours(r.minutesToNext / 60)}` : "") +
-        (r.nextReach !== undefined && r.nextReach >= ENCOURAGING ? ` · ${Math.round(r.nextReach)}% at your step reach it` : ""),
-    );
-  if (r?.finishChance !== undefined && r.finishChance >= ENCOURAGING)
-    parts.push(`${Math.round(r.finishChance)}% who got this far finish`);
-  if (r?.aheadOf !== undefined && r.aheadOf >= ENCOURAGING) parts.push(`Further than ${Math.round(r.aheadOf)}% of players`);
-  if (r?.quitHours !== undefined)
-    parts.push(
-      r.pastQuit
-        ? `Most who quit stop by ~${hours(r.quitHours)} · you're past it`
-        : `Most who quit stop before ~${hours(r.quitHours)}`,
-    );
-  // RetroAchievements sets flag missable achievements: warn only when one
-  // comes up before the step after next (not a standing checklist)
-  if (r?.missableSoon) parts.push(`${r.missableSoon} missable${r.missableSoon === 1 ? "" : "s"} coming up`);
-  const played = isShortcut(a) ? e?.playtime ?? 0 : a?.minutes_playtime_forever ?? 0;
-  if (played > 0) parts.push(`${hours(played / 60)} played`);
-  const last = a?.rt_last_time_played ?? 0;
-  if (last > 0) parts.push(`Last played ${ago(last)}`);
-  const lately = isShortcut(a) ? 0 : a?.minutes_playtime_last_two_weeks ?? 0;
-  if (lately > 0) parts.push(`${hours(lately / 60)} in the last 2 weeks`);
-  if (e?.hltb) parts.push(`${hours(e.hltb)} to beat`);
-  const review = (isShortcut(a) ? undefined : a?.review_percentage_without_bombs) || e?.review;
-  if (review) parts.push(`${review}% reviews`);
-  const ach = isShortcut(a)
-    ? e?.ra && e.ra.total > 0 && { nAchieved: e.ra.earned, nTotal: e.ra.total }
-    : (window as any).appDetailsStore?.GetAppDetails?.(appid)?.achievements;
-  if (ach?.nTotal) parts.push(`${ach.nAchieved}/${ach.nTotal} achievements`);
-  return parts;
 }
 
 // The page background: the focused game's art blurred into its colours, in
@@ -1316,8 +1207,6 @@ function Ambient() {
   );
 }
 
-// The panel's picture: the game's screenshots one after another, crossfading.
-const SLIDE_SECONDS = 6;
 // The Time Left rows are the front menu: hide Steam's own tabs/news strip
 // underneath them whenever our home panel is mounted.
 const markedScrollBoxes = new WeakSet<Element>();
@@ -1376,103 +1265,6 @@ function navNode(el: Element): any {
   return null;
 }
 
-// The description shows three lines. A longer one scrolls through slowly on
-// its own (nothing in the panel takes controller focus): it rests at the top,
-// scrolls down, rests at the end, then glides back.
-const DESCRIPTION_LINES = 3;
-const SCROLL_PX_PER_SECOND = 22;
-function ScrollingText({ text }: { text: string }) {
-  const outer = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(0);
-  useLayoutEffect(() => {
-    const measure = () => {
-      if (outer.current && inner.current)
-        setOverflow(Math.max(0, inner.current.scrollHeight - outer.current.clientHeight));
-    };
-    measure();
-    const view = outer.current?.ownerDocument.defaultView as any;
-    const observer = view?.ResizeObserver ? new view.ResizeObserver(measure) : null;
-    if (outer.current) observer?.observe(outer.current);
-    return () => observer?.disconnect();
-  }, [text]);
-  useEffect(() => {
-    if (overflow <= 2 || !inner.current) return;
-    const rest = 4000, back = 1200;
-    const scroll = (overflow / SCROLL_PX_PER_SECOND) * 1000;
-    const total = rest + scroll + rest + back;
-    const at = (ms: number) => ms / total;
-    const animation = inner.current.animate(
-      [
-        { transform: "translateY(0)", offset: 0 },
-        { transform: "translateY(0)", offset: at(rest), easing: "ease-in-out" },
-        { transform: `translateY(-${overflow}px)`, offset: at(rest + scroll) },
-        { transform: `translateY(-${overflow}px)`, offset: at(rest + scroll + rest), easing: "ease-in-out" },
-        { transform: "translateY(0)", offset: 1 },
-      ],
-      { duration: total, iterations: Infinity },
-    );
-    return () => animation.cancel();
-  }, [overflow]);
-  const fade = "linear-gradient(to bottom, transparent 0, black 0.4em, black calc(100% - 0.4em), transparent 100%)";
-  return (
-    <div
-      ref={outer}
-      style={{
-        maxHeight: `${DESCRIPTION_LINES * 1.45}em`,
-        overflow: "hidden",
-        ...(overflow > 2 ? { maskImage: fade, WebkitMaskImage: fade } : {}),
-      }}
-    >
-      <div ref={inner}>{text}</div>
-    </div>
-  );
-}
-
-function Slideshow({ pictures, compact, leaving }: { pictures: string[]; compact: boolean; leaving?: boolean }) {
-  const [index, setIndex] = useState(0);
-  useEffect(() => {
-    setIndex(0);
-    if (pictures.length < 2) return;
-    const timer = setInterval(() => setIndex((i) => (i + 1) % pictures.length), SLIDE_SECONDS * 1000);
-    return () => clearInterval(timer);
-  }, [pictures.join("|")]);
-  return (
-    <div
-      style={{
-        position: "relative",
-        width: compact ? "30vw" : "38vw",
-        maxHeight: "100%",
-        aspectRatio: "16 / 9",
-        flexShrink: 0,
-        borderRadius: 10,
-        overflow: "hidden",
-        boxShadow: "0 12px 40px rgba(0,0,0,0.55)",
-        background: "rgba(0,0,0,0.3)",
-      }}
-    >
-      {pictures.map((src, i) => (
-        <img
-          key={src}
-          src={src}
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            opacity: i === index ? 1 : 0,
-            transition: "opacity 0.8s",
-            animation: i === index
-              ? (leaving ? "timeLeftPopOut 0.15s ease-in forwards" : "timeLeftPop 0.45s cubic-bezier(0.22, 1, 0.36, 1)")
-              : undefined,
-          }}
-        />
-      ))}
-    </div>
-  );
-}
-
 // Steam scrolls a focused row only until its bottom touches the screen, so
 // the footer hid its title and the gap above stayed empty (2026-12-22):
 // after Steam's scroll, put the focused row where the first row sits under
@@ -1515,6 +1307,171 @@ function usePinFocusedRow(ref: { current: HTMLElement | null }) {
   }, []);
 }
 
+// --- home panel pieces (design: review-final, 2026-12-23) -------------------
+
+// "about 40 min", "1½ h", "6 h": estimates rounded so they don't look exact
+function roughTime(minutes: number): string {
+  if (minutes < 60) return `${Math.max(5, Math.round(minutes / 5) * 5)} min`;
+  const h = minutes / 60;
+  if (h < 4) {
+    const half = Math.round(h * 2) / 2;
+    return `${Math.floor(half)}${half % 1 ? "½" : ""} h`;
+  }
+  return `${Math.round(h)} h`;
+}
+
+// One progress statement. Story steps are "part n of N" (Steam names no
+// unit); the last part points at the credits.
+function panelHeadline(r: Ranked): string | undefined {
+  if (r.endingEarned) return "Ending reached · finished?";
+  const n = r.storyTotal ?? 0;
+  const part = Math.min((r.storyDone ?? 0) + 1, n);
+  if (r.overdue)
+    return n ? `Almost through part ${part} of ${n} · finished?` : "Longer than a typical playthrough · finished?";
+  if (n && r.minutesToNext !== undefined)
+    return part >= n
+      ? `About ${roughTime(r.minutesToNext)} to the credits`
+      : `About ${roughTime(r.minutesToNext)} left in part ${part} of ${n}`;
+  if (r.hoursLeft !== undefined) return `About ${roughTime(r.hoursLeft * 60)} left to beat`;
+  return undefined;
+}
+
+// One soft colour per game from its art (the most colourful hue, at a fixed
+// lightness so it never shouts), for the bar only. Art from another origin
+// can't be read: then a warm sand.
+const ACCENT_FALLBACK = "hsl(35, 45%, 74%)";
+const accentCache = new Map<number, string>();
+function useAccent(appid?: number): string {
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (!appid || accentCache.has(appid)) return;
+    const src = heroFor(appid) ?? logoFor(appid);
+    if (!src) return void accentCache.set(appid, ACCENT_FALLBACK);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      let colour = ACCENT_FALLBACK;
+      try {
+        const c = document.createElement("canvas");
+        c.width = c.height = 48;
+        const g = c.getContext("2d")!;
+        g.drawImage(img, 0, 0, 48, 48);
+        const px = g.getImageData(0, 0, 48, 48).data;
+        const buckets = new Array(12).fill(0);
+        for (let i = 0; i < px.length; i += 4) {
+          const [r, gr, b] = [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255];
+          const max = Math.max(r, gr, b), min = Math.min(r, gr, b), l = (max + min) / 2, d = max - min;
+          if (d < 0.08 || l < 0.15 || l > 0.92) continue;
+          const h = max === r ? ((gr - b) / d) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4;
+          buckets[Math.floor((((h * 60) + 360) % 360) / 30)] += d;
+        }
+        const best = buckets.indexOf(Math.max(...buckets));
+        if (buckets[best] > 0) colour = `hsl(${best * 30 + 15}, 45%, 74%)`;
+      } catch {}
+      accentCache.set(appid, colour);
+      rerender((n) => n + 1);
+    };
+    img.onerror = () => accentCache.set(appid, ACCENT_FALLBACK);
+    img.src = src;
+  }, [appid]);
+  return (appid && accentCache.get(appid)) || ACCENT_FALLBACK;
+}
+
+// Your newest screenshot of this game, only if taken within 3 days of your
+// last session (an old one says nothing about where you are).
+function useOwnScreenshot(appid?: number, last?: number): string | undefined {
+  const [url, setUrl] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setUrl(undefined);
+    const api = (SteamClient as any).Screenshots;
+    if (!appid || !api?.GetAllLocalScreenshots) return;
+    let gone = false;
+    Promise.resolve(api.GetAllLocalScreenshots())
+      .then((list: any[]) => {
+        const mine = (list ?? []).filter((s) => s?.nAppID === appid && s?.strUrl);
+        mine.sort((x, y) => (y.nCreated ?? 0) - (x.nCreated ?? 0));
+        const s = mine[0];
+        if (!gone && s && (!last || Math.abs(last - (s.nCreated ?? 0)) <= 3 * 86400)) setUrl(s.strUrl);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [appid, last]);
+  return url;
+}
+
+// The story bar: one segment per story step (done in the accent, the current
+// one filled by time, at most 90%), milestone diamonds in widened gaps (the
+// next one solid, later ones hollow). Over 40 steps it is one continuous
+// track with gaps only at milestones.
+function StoryBar({ r, accent }: { r: Ranked; accent: string }) {
+  const n = r.storyTotal ?? 0;
+  const done = Math.min(r.storyDone ?? 0, n);
+  const frac = Math.max(0, Math.min(0.9, (r.progress ?? 0) * n - done));
+  const gap = n > 24 ? "0.19em" : "0.375em";
+  const marks = new Map((r.milestones ?? []).map((m, i) => [m.after, i === 0]));
+  const track = "rgba(255,255,255,0.26)";
+  const diamond = (next: boolean) => (
+    <div style={{ flex: `0 0 ${gap}`, position: "relative" }}>
+      <div
+        style={{
+          position: "absolute", left: "50%", top: "50%", width: "0.625em", height: "0.625em", borderRadius: "0.125em",
+          transform: "translate(-50%, -50%) rotate(45deg)",
+          ...(next ? { background: accent } : { boxShadow: "inset 0 0 0 2px rgba(255,255,255,0.75)" }),
+        }}
+      />
+    </div>
+  );
+  const segment = (i: number) => (
+    <div style={{ flex: 1, borderRadius: "0.31em", background: i < done ? accent : track, overflow: "hidden" }}>
+      {i === done && frac > 0 && (
+        <div style={{ width: `${Math.round(frac * 100)}%`, height: "100%", borderRadius: "0.31em", background: accent }} />
+      )}
+    </div>
+  );
+  const parts: any[] = [];
+  if (n > 40) {
+    // continuous: split only where milestones sit
+    const cuts = [0, ...[...marks.keys()].sort((x, y) => x - y), n];
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const [s, e] = [cuts[k], cuts[k + 1]];
+      const filled = Math.max(0, Math.min(e, done + frac) - s) / (e - s);
+      parts.push(
+        <div key={`c${k}`} style={{ flex: e - s, borderRadius: "0.31em", background: track, overflow: "hidden" }}>
+          <div style={{ width: `${filled * 100}%`, height: "100%", background: accent }} />
+        </div>,
+      );
+      if (k + 2 < cuts.length) parts.push(<div key={`m${k}`} style={{ display: "contents" }}>{diamond(!!marks.get(e))}</div>);
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      parts.push(<div key={`s${i}`} style={{ display: "contents" }}>{segment(i)}</div>);
+      if (marks.has(i + 1)) parts.push(<div key={`m${i}`} style={{ display: "contents" }}>{diamond(!!marks.get(i + 1))}</div>);
+    }
+  }
+  return (
+    <div
+      role="img"
+      aria-label={`Part ${Math.min(done + 1, n)} of ${n}`}
+      style={{ display: "flex", gap, width: "38.75em", maxWidth: "100%", height: "0.625em", marginTop: "1.1em" }}
+    >
+      {parts}
+    </div>
+  );
+}
+
+// The line under the bar: the next milestone, or once all are behind you how
+// many who get this far finish (only from 2 in 3 up).
+function oddsLine(r: Ranked): { ratio: string; rest: string; glyph: boolean } | undefined {
+  const next = r.milestones?.[0];
+  if (next) return { ratio: next.ratio, rest: ` players who reach part ${next.after + 1} finish the story`, glyph: true };
+  const c = r.finishChance;
+  if (c === undefined || c < 66) return undefined;
+  const ratio = c >= 90 ? "9 in 10" : c >= 80 ? "4 in 5" : c >= 75 ? "3 in 4" : "2 in 3";
+  return { ratio, rest: " players who get this far finish the story", glyph: false };
+}
+
 function Details() {
   const [appid, setAppid] = useState(focus.appid);
   const [shown, setShown] = useState(focus.appid);
@@ -1528,21 +1485,6 @@ function Details() {
   }, [appid, shown]);
   const [info, setInfo] = useState<StoreDetails | undefined>(undefined);
   const [noLogo, setNoLogo] = useState<Record<number, boolean>>({});
-  const [unlocks, setUnlocks] = useState<Unlock[]>([]);
-  useEffect(() => {
-    setUnlocks(shown ? unlockCache.get(shown) ?? [] : []);
-    if (!shown || unlockCache.has(shown)) return;
-    let gone = false;
-    const timer = setTimeout(async () => {
-      const list = await loadUnlocks(shown);
-      if (!gone) setUnlocks(list);
-      for (const id of neighbours(shown)) await loadUnlocks(id);
-    }, 120);
-    return () => {
-      gone = true;
-      clearTimeout(timer);
-    };
-  }, [shown]);
   useEffect(() => {
     const f = () => setAppid(focus.appid);
     focus.listeners.add(f);
@@ -1567,14 +1509,21 @@ function Details() {
   }, [shown]);
   const a = shown ? appStore.GetAppOverviewByAppID(shown) : undefined;
   const r = shown ? state.ranked.find((x) => x.appid === shown) : undefined;
-  const extra = [info?.genres?.join(", "), info?.developer, prettyDate(info?.released)].filter(Boolean).join("  ·  ");
-  const pictures = info?.screenshots?.length ? info.screenshots : shown && heroFor(shown) ? [heroFor(shown)!] : [];
-  // the headline sits under the progress bar already
-  const underBar = r?.hoursLeft !== undefined ? headline(r) : undefined;
-  const stats = shown ? statsLine(shown).filter((p) => p !== underBar) : [];
-  // With the achievements column shown, its heading carries the count.
-  const achCount = stats.find((p) => p.endsWith(" achievements"))?.replace(" achievements", "");
-  const pills = unlocks.length ? stats.filter((p) => !p.endsWith(" achievements")) : stats;
+  const endless = shown ? state.endless.find((x) => x.appid === shown) : undefined;
+  const accent = useAccent(shown);
+  const last = a ? lastPlayed(a) : 0;
+  const shot = useOwnScreenshot(r || endless ? shown : undefined, last);
+  const head = r
+    ? panelHeadline(r)
+    : endless?.weekHours
+      ? `${roughTime(endless.weekHours * 60)} in the last 2 weeks`
+      : undefined;
+  const odds = r ? oddsLine(r) : undefined;
+  const away = last > 0 && Date.now() / 1000 - last >= 7 * 86400;
+  const played = a ? (isShortcut(a) ? state.estimates?.games[shown!]?.playtime ?? 0 : a.minutes_playtime_forever ?? 0) : 0;
+  const facts = r || endless
+    ? [played > 0 ? `${hours(played / 60)} played` : "", last > 0 ? ago(last) : ""].filter(Boolean)
+    : [info?.genres?.[0] ?? ""].filter(Boolean);
   const ref = useRef<HTMLDivElement>(null);
   usePinFocusedRow(ref);
   // Fit: on a short page (the Switch stream, Big Picture at 125% of 720p)
@@ -1600,7 +1549,7 @@ function Details() {
     const panel = ref.current;
     const view = panel?.ownerDocument.defaultView as any;
     if (!panel || !view) return;
-    const key = `${shown}|${!!info}|${unlocks.length}|${panelHeight}`;
+    const key = `${shown}|${!!info}|${!!shot}|${panelHeight}`;
     if (key !== fitKey.current) {
       fitKey.current = key;
       if (fit !== 1) return setFit(1); // measure again from 100%
@@ -1610,7 +1559,7 @@ function Details() {
     const columns = [...panel.children].filter((c) => view.getComputedStyle(c).position !== "absolute");
     const need = Math.max(0, ...columns.map((c) => (c as HTMLElement).scrollHeight));
     if (need > room + 1 && fit > 0.7) setFit(Math.max(0.7, Math.round((fit - 0.05) * 100) / 100));
-  }, [fit, shown, info, unlocks.length, panelHeight]);
+  }, [fit, shown, info, shot, panelHeight]);
   // Hide Steam's top bar and tabs before the first paint, not on the next
   // poll: coming back to the home page flashed them for a moment.
   useLayoutEffect(() => hideSteamFrontContent(), []);
@@ -1649,6 +1598,7 @@ function Details() {
               position: "relative",
               flex: 1,
               minWidth: 0,
+              alignSelf: "flex-end",
               textShadow: "0 2px 12px rgba(0,0,0,0.6)",
               animation: leaving
                 ? "timeLeftOut 0.15s ease-in forwards"
@@ -1663,127 +1613,83 @@ function Details() {
                 onFail={() => setNoLogo((old) => ({ ...old, [shown!]: true }))}
               />
             ) : (
-              <div style={{ fontSize: "2.3em", fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.01em" }}>
+              <div style={{ fontSize: "2.5em", fontWeight: 700, lineHeight: 1.1, letterSpacing: "-0.025em", color: "#F5F5F5", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {prettyName(a.display_name)}
               </div>
             )}
-            {r?.hoursLeft !== undefined && (
-              <div style={{ display: "flex", alignItems: "center", gap: "0.8em", marginTop: "0.7em" }}>
-                <div style={{ width: "14em", height: 6, borderRadius: 3, background: "rgba(255,255,255,0.18)", overflow: "hidden" }}>
-                  <div
-                    style={{
-                      width: `${Math.round((r.progress ?? 0) * 100)}%`,
-                      height: "100%",
-                      borderRadius: 3,
-                      background: "linear-gradient(90deg, #1a9fff, #6ee7ff)",
-                      transformOrigin: "left",
-                      animation: "timeLeftBar 0.5s cubic-bezier(0.22, 1, 0.36, 1)",
-                    }}
-                  />
-                </div>
-                <div style={{ fontSize: "0.95em", fontWeight: 600 }}>
-                  {r.overdue
-                    ? "Past the estimate · finished? (Quick Access → Time Left)"
-                    : headline(r)}
-                </div>
+            {head && (
+              <div style={{ marginTop: "0.6em", fontSize: "1.625em", lineHeight: 1.23, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}>
+                {head}
               </div>
             )}
-            {!!pills.length && (
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "nowrap",
-                  gap: "0.4em",
-                  marginTop: "0.7em",
-                  overflow: "hidden",
-                  maskImage: "linear-gradient(to right, black calc(100% - 2em), transparent)",
-                  WebkitMaskImage: "linear-gradient(to right, black calc(100% - 2em), transparent)",
-                }}
-              >
-                {pills.map((text, i) => (
-                  <div
-                    key={text}
-                    style={{
-                      fontSize: "0.78em",
-                      padding: "0.25em 0.7em",
-                      borderRadius: 999,
-                      background: "rgba(255,255,255,0.12)",
-                      textShadow: "none",
-                      color: "#dfe3e6",
-                      whiteSpace: "nowrap",
-                      flexShrink: 0,
-                      animation: "timeLeftFade 0.34s ease-out",
-                      animationDelay: `${i * 35}ms`,
-                      animationFillMode: "backwards",
-                    }}
-                  >
-                    {text}
-                  </div>
-                ))}
+            {r?.storyTotal ? (
+              <StoryBar r={r} accent={accent} />
+            ) : r?.hoursLeft !== undefined ? (
+              <div style={{ width: "38.75em", maxWidth: "100%", height: "0.625em", marginTop: "1.1em", borderRadius: "0.31em", background: "rgba(255,255,255,0.26)", overflow: "hidden" }}>
+                <div style={{ width: `${Math.round(Math.min(0.9, r.progress ?? 0) * 100)}%`, height: "100%", borderRadius: "0.31em", background: accent }} />
               </div>
-            )}
-            {(r?.recap || info?.description) && (
-              <div
-                style={{
-                  marginTop: "0.8em",
-                  fontSize: "0.95em",
-                  lineHeight: 1.45,
-                  color: "#d5dade",
-                  maxWidth: "46em",
-                }}
-              >
-                {/* where you are in the story beats the store blurb, once you've started */}
-                {r?.recap && (
-                  <div style={{ fontSize: "0.75em", fontWeight: 600, color: "#7fd1ff", marginBottom: "0.2em" }}>Story so far</div>
+            ) : null}
+            {odds && (
+              <div style={{ marginTop: "0.75em", display: "flex", alignItems: "center", fontSize: "1.19em", lineHeight: 1.37, fontWeight: 500, color: "#D6D6D6", fontVariantNumeric: "tabular-nums" }}>
+                {odds.glyph && (
+                  <span style={{ display: "inline-block", width: "0.53em", height: "0.53em", borderRadius: "0.1em", background: accent, transform: "rotate(45deg)", margin: "0 0.65em 0 0.1em", flexShrink: 0 }} />
                 )}
-                <ScrollingText key={shown} text={r?.recap || info!.description!} />
+                <span>
+                  <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{odds.ratio}</span>
+                  {odds.rest}
+                </span>
               </div>
             )}
-            {/* back after a break: what to do now to reach the next story step */}
-            {r?.nextGoal && (
-              <div style={{ marginTop: "0.6em", fontSize: "0.95em", lineHeight: 1.45, color: "#d5dade", maxWidth: "46em" }}>
-                <div style={{ fontSize: "0.75em", fontWeight: 600, color: "#7fd1ff", marginBottom: "0.2em" }}>Next goal</div>
-                {r.nextGoal}
+            {/* once started: where you left off and what to do next; before that, the store blurb */}
+            {r?.recap || r?.nextGoal ? (
+              <div style={{ marginTop: "1.05em", fontSize: "1.19em", lineHeight: 1.47, maxWidth: "32.6em" }}>
+                {r.recap && (
+                  <div style={{ color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                    <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{away ? "Previously: " : "Last time: "}</span>
+                    {r.recap}
+                  </div>
+                )}
+                {r.nextGoal && (
+                  <div style={{ marginTop: "0.3em", color: "#F5F5F5", fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <span style={{ fontWeight: 600 }}>Next: </span>
+                    {r.nextGoal}
+                  </div>
+                )}
               </div>
+            ) : (
+              info?.description && (
+                <div style={{ marginTop: "1.05em", fontSize: "1.19em", lineHeight: 1.47, maxWidth: "32.6em", color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: r || endless ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                  {info.description}
+                </div>
+              )
             )}
-            {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}
           </div>
-          {!!unlocks.length && (
+          {(shot || facts.length > 0) && (
             <div
               style={{
                 position: "relative",
+                alignSelf: "flex-end",
+                flexShrink: 0,
+                width: "20em",
                 display: "flex",
                 flexDirection: "column",
-                justifyContent: "center",
-                gap: "0.7em",
-                width: "15em",
-                flexShrink: 0,
-                height: "100%",
+                gap: "0.5em",
                 animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftFade 0.34s ease-out",
               }}
             >
-              <div style={{ fontSize: "0.7em", letterSpacing: "0.08em", textTransform: "uppercase", color: "#9aa4ad" }}>
-                Recent achievements{achCount ? ` · ${achCount}` : ""}
-              </div>
-              {mergeUnlocks(unlocks).slice(0, 5).map((u) => (
-                <div key={u.who + u.name + u.when} style={{ display: "flex", alignItems: "center", gap: "0.6em", minWidth: 0 }}>
-                  <img
-                    src={u.icon}
-                    style={{ width: "2.4em", height: "2.4em", borderRadius: 4, flexShrink: 0, boxShadow: "0 2px 8px rgba(0,0,0,0.5)" }}
-                  />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: "0.78em", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {u.name}
-                    </div>
-                    <div style={{ fontSize: "0.68em", color: "#9aa4ad", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {u.who} · {ago(u.when)}
-                    </div>
-                  </div>
+              {shot && (
+                <img
+                  src={shot}
+                  style={{ width: "20em", height: "11.25em", objectFit: "cover", borderRadius: "0.75em", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.10), 0 12px 32px rgba(0,0,0,.5)" }}
+                />
+              )}
+              {facts.length > 0 && (
+                <div style={{ fontSize: "1em", lineHeight: 1.6, fontWeight: 500, color: "#D6D6D6", textShadow: "0 1px 2px rgba(0,0,0,.5)", fontVariantNumeric: "tabular-nums" }}>
+                  {facts.join("  ·  ")}
                 </div>
-              ))}
+              )}
             </div>
           )}
-          {!!pictures.length && <Slideshow pictures={pictures} compact={!!unlocks.length} leaving={leaving} />}
         </>
       )}
     </div>
