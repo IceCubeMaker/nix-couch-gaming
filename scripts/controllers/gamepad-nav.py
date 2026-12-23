@@ -414,13 +414,18 @@ def quit_game():
         return
     if not is_emulator(cmd):
         return
-    os.kill(pid, signal.SIGTERM)
-    for _ in range(20):  # 2s, then force it
-        if not os.path.exists(f"/proc/{pid}"):
-            break
-        time.sleep(0.1)
-    else:
-        os.kill(pid, signal.SIGKILL)
+    # The emulator can exit on its own between these steps: a ProcessLookupError
+    # here used to kill the whole daemon (the pad stopped working until restart).
+    try:
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(20):  # 2s, then force it
+            if not os.path.exists(f"/proc/{pid}"):
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     try:
         os.remove(MARKER)
     except OSError:
