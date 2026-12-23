@@ -208,6 +208,9 @@ in
       partOf = [ sessionTarget ];
       after = [ sessionTarget ] ++ lib.optional onMango "steam-window-guard.service";
       wants = lib.optional onMango "steam-window-guard.service";
+      # pgrep for the shortcut sync and any exitCommands that need it (the
+      # unit PATH is NixOS's minimal default, without procps)
+      path = [ pkgs.procps ];
       # A rebuild must never restart Steam: that ends the running game (it cut
       # OoT's shader preparation off, 2026-12-21). The new unit applies at the
       # next login or Steam restart.

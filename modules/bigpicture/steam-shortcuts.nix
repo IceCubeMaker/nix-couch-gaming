@@ -86,12 +86,18 @@ let
     export BIGPICTURE_APPS=${lib.escapeShellArg appSpec}
     export BIGPICTURE_ROM_OVERRIDES=${lib.escapeShellArg romOverrideSpec}
     # hand-picked tile art (library.tsv), applied over everything else
-    # cmp/install for the art library copies (the user unit's PATH has neither)
+    # cmp/install for the art library copies, pgrep for the "is Steam
+    # running" check and magick for app tiles' wide capsule: console mode
+    # runs this from steam-bigpicture-autostart, whose PATH is NixOS's unit
+    # default (coreutils, findutils, grep, sed, systemd). Without pgrep the
+    # check always said "not running".
     export PATH=${
       lib.makeBinPath [
         pkgs.diffutils
         pkgs.coreutils
         pkgs.findutils
+        pkgs.procps
+        pkgs.imagemagick
       ]
     }:$PATH
     ${lib.optionalString (cfg.artLibrary != null) "export BIGPICTURE_ART_LIBRARY=${cfg.artLibrary}"}
