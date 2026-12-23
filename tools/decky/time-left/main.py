@@ -1092,7 +1092,14 @@ class Plugin:
                 due = [
                     game["appid"] for game in self.latest_games
                     if not game["shortcut"]
-                    and now - float((self.labels.get(str(game["appid"])) or {}).get("fetched", 0)) > _LABELS_TTL
+                    and (
+                        now - float((self.labels.get(str(game["appid"])) or {}).get("fetched", 0)) > _LABELS_TTL
+                        # cached before recaps/next goals existed: fetch them now, not in a day
+                        or (
+                            (self.labels.get(str(game["appid"])) or {}).get("story")
+                            and "next_goals" not in self.labels[str(game["appid"])]
+                        )
+                    )
                 ]
                 if not due:
                     return
@@ -1101,7 +1108,11 @@ class Plugin:
                     self.labels[key] = await asyncio.to_thread(self._fetch_labels, due[0])
                 except Exception:
                     old = self.labels.get(key) or {}
-                    self.labels[key] = {**old, "fetched": now - _LABELS_TTL + _RETRY_SECONDS}
+                    # retry in an hour (the next_goals default stops the
+                    # "cached before next goals" rule from retrying at once)
+                    self.labels[key] = {
+                        "next_goals": {}, **old, "fetched": now - _LABELS_TTL + _RETRY_SECONDS,
+                    }
                 self._write_json(self.labels_path, self.labels)
                 await asyncio.sleep(1)
         finally:
