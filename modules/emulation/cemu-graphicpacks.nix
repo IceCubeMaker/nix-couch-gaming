@@ -442,15 +442,40 @@ in
     };
 
     # A real copy of the packs (see the top of this file), replaced only when
-    # the pinned release changes; .source records which one it is.
+    # the pinned release changes; .source records which one it is. Cemu scans
+    # graphicPacks/ recursively, so the pinned packs share it with the user's
+    # own packs and Cemu's downloadedGraphicPacks/: only the top-level folders
+    # the pin installed (listed in .pinned-packs) are replaced, never the rest.
     gaming.home.activation.cemuGraphicPacks = ''
       gp=${lib.escapeShellArg "${dataDir}/graphicPacks"}
-      if [ -L "$gp" ] || [ "$(cat "$gp/.source" 2>/dev/null)" != ${packs} ]; then
-        rm -rf "$gp.new"
-        ${pkgs.coreutils}/bin/cp -rL --no-preserve=mode,ownership ${packs} "$gp.new"
-        echo ${packs} > "$gp.new/.source"
-        rm -rf "$gp"
-        mv "$gp.new" "$gp"
+      # An old setup linked the folder into the store; the link holds no data.
+      if [ -L "$gp" ]; then rm -f "$gp"; fi
+      mkdir -p "$gp"
+      oldsrc="$(cat "$gp/.source" 2>/dev/null || true)"
+      if [ "$oldsrc" != ${packs} ]; then
+        # Folders the previous pin installed: its manifest, else (installs
+        # from before the manifest existed) the previous release's own
+        # listing, else the new release's names.
+        if [ -f "$gp/.pinned-packs" ]; then
+          old="$(cat "$gp/.pinned-packs")"
+        elif [ -n "$oldsrc" ] && [ -d "$oldsrc" ]; then
+          old="$(ls -A "$oldsrc")"
+        else
+          old="$(ls -A ${packs})"
+        fi
+        printf '%s\n' "$old" | while IFS= read -r name; do
+          case "$name" in ""|.|..|*/*|downloadedGraphicPacks|.source|.pinned-packs) continue ;; esac
+          rm -rf "$gp/$name"
+        done
+        for src in ${packs}/* ${packs}/.[!.]*; do
+          [ -e "$src" ] || continue
+          name="''${src##*/}"
+          rm -rf "$gp/$name"
+          ${pkgs.coreutils}/bin/cp -rL --no-preserve=mode,ownership "$src" "$gp/$name"
+        done
+        ls -A ${packs} > "$gp/.pinned-packs"
+        # Written last: an interrupted copy is redone on the next activation.
+        echo ${packs} > "$gp/.source"
       fi
       ${pkgs.lua5_3}/bin/lua ${../../lua/emulation/cemu-graphicpacks.lua} ${spec} \
         ${lib.escapeShellArg "/home/${user}/.config/Cemu/settings.xml"}
