@@ -73,6 +73,28 @@ def sdl_profile_numbers(text):
     return found
 
 
+STEAM_PROFILE = "Steam Virtual Gamepad"
+
+
+def physical_sdl_profiles(text):
+    """SDL profiles for a real pad: not the "Steam Virtual Gamepad" one
+    patch_azahar_steam writes."""
+    names = profile_names(text)
+    return [n for n in sdl_profile_numbers(text) if names.get(n) != STEAM_PROFILE]
+
+
+# QSettings array keys are 1-based ("profiles\1\..." is the first profile),
+# while Azahar's `profile=` is the 0-based index it reads with setArrayIndex.
+def selected_profile_key(index):
+    """The profiles\\N\\ number of `profile=<index>`."""
+    return str(int(index) + 1)
+
+
+def profile_index(key):
+    """The `profile=` value that selects profiles\\<key>\\."""
+    return str(int(key) - 1)
+
+
 def profile_names(text):
     return {
         number: value.strip().strip('"')
@@ -98,7 +120,7 @@ def patch_azahar():
     for line in lines:
         match = re.fullmatch(r"profile=(\d+)", line)
         if match:
-            current = match.group(1)
+            current = selected_profile_key(match.group(1))
             break
     if current is None:
         return
@@ -107,7 +129,7 @@ def patch_azahar():
     if current in sdl_profile_numbers(text):
         return
 
-    candidates = sdl_profile_numbers(text)
+    candidates = physical_sdl_profiles(text)
     if not candidates:
         log("azahar: no stored SDL controller profile; leaving keyboard profile")
         return
@@ -121,7 +143,7 @@ def patch_azahar():
     try:
         for i, line in enumerate(lines):
             if re.fullmatch(r"profile=\d+", line):
-                lines[i] = f"profile={candidate}"
+                lines[i] = f"profile={profile_index(candidate)}"
                 break
         cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
         log(
@@ -852,8 +874,8 @@ def patch_azahar_steam(pads):
         return
     text = cfg.read_text(encoding="utf-8", errors="replace")
     names = profile_names(text)
-    target = next((n for n, v in names.items() if v == "Steam Virtual Gamepad"), None)
-    sources = [n for n in sdl_profile_numbers(text) if n != target]
+    target = next((n for n, v in names.items() if v == STEAM_PROFILE), None)
+    sources = physical_sdl_profiles(text)
     if not sources:
         log("azahar: no stored SDL profile to copy; map one pad in Azahar once")
         return
@@ -892,7 +914,7 @@ def patch_azahar_steam(pads):
         for l in lines
     ]
     lines = [
-        f"profile={target}" if re.fullmatch(r"profile=\d+", l) else l for l in lines
+        f"profile={profile_index(target)}" if re.fullmatch(r"profile=\d+", l) else l for l in lines
     ]
     write_if_changed(cfg, "\n".join(lines) + "\n", "azahar")
 
