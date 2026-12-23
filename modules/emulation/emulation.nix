@@ -79,28 +79,54 @@ let
 
   # Ported from nix-big-picture's emulation-saves-link: newest-wins merge into
   # the destination, then replace the original path with a symlink. Never
-  # deletes data on its own (the dest side is only written when it already
-  # exists, and the merge keeps whichever copy is newer).
+  # deletes data: when both sides exist, the original folder is merged into the
+  # destination and then moved aside to "<src>.pre-link-<timestamp>" (the merge
+  # keeps whichever copy is newer, so the backup holds anything older). If the
+  # merge or a move fails, the original is left untouched, the error is logged
+  # and the service exits non-zero.
   linkSaves = pkgs.writeShellScript "emulation-saves-link" ''
     set -uo pipefail
     saveDir="${saveDirAbs}"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    failed=0
+    fail() { echo "emulation-saves-link: $*" >&2; failed=1; }
     while IFS='|' read -r src destRel; do
       [ -z "$src" ] && continue
       dest="$saveDir/$destRel"
       mkdir -p "$(dirname "$dest")" "$(dirname "$src")"
       if [ -L "$src" ]; then mkdir -p "$dest"; continue; fi
+      if [ -e "$src" ] && [ ! -d "$src" ]; then
+        fail "$src exists and is not a directory; left as is"
+        continue
+      fi
       if [ -d "$dest" ]; then
         if [ -d "$src" ]; then
-          cp -au "$src/." "$dest/" 2>/dev/null || true
-          rm -rf "$src"
+          if ! cp -au "$src/." "$dest/"; then
+            fail "merging $src into $dest failed; $src left untouched"
+            continue
+          fi
+          backup="$src.pre-link-$stamp"
+          if ! mv "$src" "$backup"; then
+            fail "could not move $src aside to $backup; left untouched"
+            continue
+          fi
+          echo "emulation-saves-link: merged $src into $dest, original kept at $backup"
         fi
       else
-        if [ -d "$src" ]; then mv "$src" "$dest"; else mkdir -p "$dest"; fi
+        if [ -d "$src" ]; then
+          if ! mv "$src" "$dest"; then
+            fail "moving $src to $dest failed; check both paths"
+            continue
+          fi
+        else
+          mkdir -p "$dest"
+        fi
       fi
-      ln -s "$dest" "$src"
+      ln -s "$dest" "$src" || fail "could not link $src -> $dest"
     done <<'MAPPINGS'
     ${mappingLines}
     MAPPINGS
+    exit "$failed"
   '';
 
   enabledPlatforms = lib.filterAttrs (key: _plat: cfg.platforms.${key}.enable) platforms;
