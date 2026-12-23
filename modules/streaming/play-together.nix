@@ -191,11 +191,12 @@ let
           cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || continue
           case "$cmd" in
             *gopher64*) /run/current-system/sw/bin/play-together restart ;;
-            # 3DS split-screen follows the pads itself (players join and leave
-            # without restarting anyone); DS: relaunch so the tile picks split
-            # screen (or single) for the new count
+            # DS and 3DS split-screen follow the pads themselves (players join
+            # and leave without restarting anyone); a DS game started alone
+            # (RetroArch's melonDS core): relaunch so the tile picks split
+            # screen for the new count
             ${lib.optionalString (config.gaming.emulation.splitScreen.enable or false)
-              "*\"split-screen.py 3ds\"*) ;; *split-screen*|*melonds*|*azahar*) /run/current-system/sw/bin/play-together restart ;;"
+              "*\"split-screen.py 3ds\"*|*\"split-screen.py nds\"*) ;; *split-screen*|*melonds*|*azahar*) /run/current-system/sw/bin/play-together restart ;;"
             }
           esac
         done
