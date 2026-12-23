@@ -196,10 +196,28 @@ def run(ir_dev, btn_dev, mouse):
         mouse.write(e.EV_ABS, e.ABS_Y, int(screen_y * POINTER_MAX))
         mouse.syn()
 
+    def release_held():
+        for code in list(held):
+            mouse.write(e.EV_KEY, code, 0)
+        if held:
+            mouse.syn()
+        held.clear()
+
     fds = [ir_dev.fd, btn_dev.fd]
     while True:
         if suppressed():
-            time.sleep(0.1)
+            # A game owns the remote: let go of held buttons (their release
+            # would never be seen) and drop what queues up meanwhile, so no
+            # stale press is replayed afterwards.
+            release_held()
+            ready, _, _ = select.select(fds, [], [], 0.1)
+            try:
+                for dev in (ir_dev, btn_dev):
+                    if dev.fd in ready:
+                        for _ in dev.read():
+                            pass
+            except OSError:
+                return  # device went away: let main() rescan and reopen
             continue
         ready, _, _ = select.select(fds, [], [], 0.1)
         if not ready:
@@ -228,10 +246,7 @@ def run(ir_dev, btn_dev, mouse):
                         mouse.write(e.EV_REL, e.REL_WHEEL, SCROLL_MAP[ev.code])
                         mouse.syn()
         except OSError:
-            for code in list(held):
-                mouse.write(e.EV_KEY, code, 0)
-            if held:
-                mouse.syn()
+            release_held()
             return  # device went away: let main() rescan and reopen
 
 
