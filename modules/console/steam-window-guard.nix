@@ -2,7 +2,8 @@
 # Remaps Steam windows (Big Picture, mainly) that mango 0.18 maps on the X
 # side but never shows, and returns focus to Big Picture when a game closes.
 # See lua/steam/steam-window-guard.lua for the why.
-# Included by importing it (the mango setups), no option. To put Big Picture
+# On with console mode under mango (gaming.console.enable and
+# gaming.windowManager = "mango"); no option of its own. To put Big Picture
 # and games on one particular screen, set this unit's environment.STEAM_SCREEN
 # to its EDID model (per machine, so from machine/local.nix).
 {
