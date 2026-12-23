@@ -427,7 +427,7 @@ in
     # emulators writing to their usual paths). Idempotent; safe to re-run.
     systemd.user.services.emulation-saves-link = lib.mkIf (saveMappings != [ ]) {
       description = "Consolidate emulator save directories under the save folder";
-      wantedBy = [ "multi-user.target" ];
+      wantedBy = [ "default.target" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
