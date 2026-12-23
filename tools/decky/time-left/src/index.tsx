@@ -174,8 +174,10 @@ const imageSizes = new Map<string, { w: number; h: number } | null>();
 const imageLoads = new Map<string, Promise<void>>();
 // Logos often sit on a canvas with wide empty margins (Into the Breach's is
 // a thin strip in the middle): their drawn part, [left, top, right, bottom]
-// as fractions, so they are sized and placed by what is visible.
-const imageTrims = new Map<string, number[]>();
+// as fractions, so they are sized and placed by what is visible. The visible
+// part is cut out into its own picture (object-view-box made the
+// drop-shadow shade the whole cut-out box).
+const imageTrims = new Map<string, string>();
 function visibleBox(img: HTMLImageElement): number[] | undefined {
   try {
     const w = 128, h = Math.max(1, Math.round((128 * img.naturalHeight) / img.naturalWidth));
@@ -208,8 +210,25 @@ function loadImage(src: string, trim = false): Promise<void> {
       const img = new Image();
       img.onload = () => {
         const box = trim && img.naturalWidth > 0 ? visibleBox(img) : undefined;
-        if (box) imageTrims.set(src, box);
-        const [l, t, r, b] = box ?? [0, 0, 1, 1];
+        let [l, t, r, b] = box ?? [0, 0, 1, 1];
+        if (box) {
+          try {
+            const c = document.createElement("canvas");
+            c.width = Math.max(1, Math.round(img.naturalWidth * (r - l)));
+            c.height = Math.max(1, Math.round(img.naturalHeight * (b - t)));
+            const g = c.getContext("2d")!;
+            g.drawImage(img, img.naturalWidth * l, img.naturalHeight * t, c.width, c.height, 0, 0, c.width, c.height);
+            // Some logos carry a faint haze over their whole canvas
+            // (Metaphor's: alpha up to ~17 of 255); the drop-shadow turned it
+            // into a dark box. Clear what visibleBox counts as empty.
+            const data = g.getImageData(0, 0, c.width, c.height);
+            for (let i = 3; i < data.data.length; i += 4) if (data.data[i] <= 16) data.data[i] = 0;
+            g.putImageData(data, 0, 0);
+            imageTrims.set(src, c.toDataURL("image/png"));
+          } catch {
+            [l, t, r, b] = [0, 0, 1, 1]; // drawn whole, so sized whole
+          }
+        }
         imageSizes.set(src, img.naturalWidth > 0 ? { w: img.naturalWidth * (r - l), h: img.naturalHeight * (b - t) } : null);
         done();
       };
@@ -1020,10 +1039,7 @@ function logoFor(appid: number): string | undefined {
 // its name in big type when it has no logo or the logo stands by the
 // character art instead.
 // Draw only a logo's visible part (see imageTrims); its size already is.
-const trimStyle = (src?: string): any => {
-  const t = src ? imageTrims.get(src) : undefined;
-  return t ? { objectViewBox: `inset(${t[1] * 100}% ${(1 - t[2]) * 100}% ${(1 - t[3]) * 100}% ${t[0] * 100}%)` } : {};
-};
+const trimmed = (src: string) => imageTrims.get(src) ?? src;
 function TitleLogo({ name, lines, logo, size, shrink = 1, fit = 1 }: {
   name: string; lines: number; logo?: string; size?: { w: number; h: number } | null; shrink?: number; fit?: number;
 }) {
@@ -1042,7 +1058,7 @@ function TitleLogo({ name, lines, logo, size, shrink = 1, fit = 1 }: {
     );
   return (
     <img
-      src={logo}
+      src={trimmed(logo)}
       alt={name}
       style={{
         // sized from the picture's known proportions, so its box is right
@@ -1053,7 +1069,6 @@ function TitleLogo({ name, lines, logo, size, shrink = 1, fit = 1 }: {
         aspectRatio: `${size.w} / ${size.h}`,
         objectFit: "contain",
         objectPosition: "left bottom",
-        ...trimStyle(logo),
         filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.55))",
       }}
     />
@@ -2314,14 +2329,13 @@ function Details() {
           {logoBoxNow && logoSrc && (
             <img
               key={`l${shown}`}
-              src={logoSrc}
+              src={trimmed(logoSrc)}
               alt=""
               style={{
                 position: "absolute",
                 ...logoBoxNow,
                 zIndex: 2,
                 objectFit: "contain",
-                ...trimStyle(logoSrc),
                 pointerEvents: "none",
                 filter: "drop-shadow(0 2px 10px rgba(0,0,0,0.6))",
                 animation: exit ?? (ready ? "timeLeftFade 0.5s ease-out 0.15s both" : undefined),
@@ -2646,9 +2660,9 @@ function Content() {
       <PanelSection title="Closest to done">
         {state.ranked.slice(0, ROW_SIZE).map((r) => (
           <PanelSectionRow key={r.appid}>
-            // the whole row is the button (named for the game): beside a long
-            // name and description an inline "…" button was pushed off the
-            // panel's right edge
+            {/* the whole row is the button (named for the game): beside a long
+                name and description an inline "…" button was pushed off the
+                panel's right edge */}
             <ButtonItem
               layout="below"
               description={
