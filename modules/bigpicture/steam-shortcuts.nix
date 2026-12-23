@@ -59,6 +59,13 @@ let
   platformSpec = lib.concatStringsSep "," (
     lib.mapAttrsToList (key: plat: "${key}:${plat.dir}:${plat.label}") enabledPlatforms
   );
+  # Each platform's own ROM extensions (platforms.nix), so the folder scan
+  # also finds formats only that platform uses (.wux, .cia, ...) in subfolders.
+  romExtSpec = lib.concatStringsSep " " (
+    lib.mapAttrsToList (
+      key: plat: "${key}:${lib.concatStringsSep "," (plat.extensions or [ ])}"
+    ) (lib.filterAttrs (_: plat: (plat.extensions or [ ]) != [ ]) enabledPlatforms)
+  );
 
   luaDir = ../../lua;
   lua = pkgs.lua5_3;
@@ -72,6 +79,7 @@ let
   syncScript = pkgs.writeShellScriptBin "bigpicture-steam-shortcuts" ''
     export ROM_ROOT=${lib.escapeShellArg romRoot}
     export BIGPICTURE_PLATFORMS=${lib.escapeShellArg platformSpec}
+    export BIGPICTURE_ROM_EXT=${lib.escapeShellArg romExtSpec}
     export BIGPICTURE_RETROARCH=${lib.escapeShellArg retroarchBin}
     export BIGPICTURE_CURL=${pkgs.curl}/bin/curl
     export STEAMGRIDDB_API_KEY=${lib.escapeShellArg secrets.steamgriddbApiKey}

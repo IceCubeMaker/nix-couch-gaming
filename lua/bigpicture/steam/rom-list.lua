@@ -23,6 +23,10 @@ end
 
 -- A whitelist keeps cover thumbnails, saves and transfer leftovers out of
 -- the tile list without having to maintain a denylist for every platform.
+-- These are the extensions every platform accepts; each platform's own list
+-- from modules/emulation/platforms.nix (BIGPICTURE_ROM_EXT, see
+-- M.platformExtensions) is added on top, so a format only one platform uses
+-- (Wii U .wux/.wua, 3DS .cia/.cci, ...) is found in subfolders too.
 local ROM_EXT = {}
 for e in
 	([=[
@@ -36,8 +40,28 @@ do
 	ROM_EXT[e] = true
 end
 
+-- In a subfolder these belong to a DOS game (its setup/config helpers), they
+-- are not games of their own, even though the DOS platform lists them.
+local NEVER_NESTED = { bat = true, com = true, conf = true }
+
+-- "key:.ext,.ext key2:.ext" (BIGPICTURE_ROM_EXT) -> { key = { ext = true } }
+function M.platformExtensions(spec)
+	local out = {}
+	for key, exts in (spec or ""):gmatch("([^%s:]+):(%S+)") do
+		out[key] = out[key] or {}
+		for e in exts:gmatch("[^,]+") do
+			e = e:gsub("^%.", ""):lower()
+			if e ~= "" and not NEVER_NESTED[e] then
+				out[key][e] = true
+			end
+		end
+	end
+	return out
+end
+
 -- One recursive find, NUL-separated so spaces and newlines in names survive.
-local function romFiles(platformDir)
+-- extraExt: the platform's own extensions (set), on top of ROM_EXT.
+local function romFiles(platformDir, extraExt)
 	local out = {}
 	local h = io.popen("find " .. shellQuote(platformDir) .. " -type f -print0 2>/dev/null")
 	if not h then
@@ -56,7 +80,7 @@ local function romFiles(platformDir)
 		end
 		if visible then
 			local ext = (path:match("%.([%w]+)$") or ""):lower()
-			if ROM_EXT[ext] then
+			if ROM_EXT[ext] or (extraExt and extraExt[ext]) then
 				out[#out + 1] = path
 			end
 		end
@@ -173,10 +197,12 @@ end
 -- { { path, title, key, assets }, ... } for the platform folder, or nil when
 -- the folder is missing or has no ROMs. `title` is the name to show, `key`
 -- the legacy name the tile's appid is hashed from (see legacyTitleFromStem).
-function M.games(platformDir)
+-- extraExt: optional set of the platform's own ROM extensions
+-- (M.platformExtensions).
+function M.games(platformDir, extraExt)
 	platformDir = platformDir:gsub("/+$", "")
 	local out = {}
-	for _, path in ipairs(romFiles(platformDir)) do
+	for _, path in ipairs(romFiles(platformDir, extraExt)) do
 		local name = path:match("([^/]+)$") or path
 		local stem = name:gsub("%.[%w]+$", "")
 		out[#out + 1] = {

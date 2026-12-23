@@ -29,10 +29,17 @@ let
   platformSpec = lib.concatStringsSep "," (
     lib.mapAttrsToList (key: plat: "${key}:${plat.dir}:${plat.label}") enabled
   );
+  # same per-platform ROM extensions as the shortcut sync (steam-shortcuts.nix)
+  romExtSpec = lib.concatStringsSep " " (
+    lib.mapAttrsToList (
+      key: plat: "${key}:${lib.concatStringsSep "," (plat.extensions or [ ])}"
+    ) (lib.filterAttrs (_: plat: (plat.extensions or [ ]) != [ ]) enabled)
+  );
 
   fitScript = pkgs.writeShellScriptBin "bigpicture-steam-art-fit" ''
     export ROM_ROOT=${lib.escapeShellArg romRoot}
     export BIGPICTURE_PLATFORMS=${lib.escapeShellArg platformSpec}
+    export BIGPICTURE_ROM_EXT=${lib.escapeShellArg romExtSpec}
     export MAGICK=${pkgs.imagemagick}/bin/magick
     # bash: the script feeds jobs to `xargs ... sh -c`, and xargs finds sh
     # through PATH; the user unit's PATH has no shell, so every image failed.

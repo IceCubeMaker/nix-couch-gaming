@@ -13,7 +13,7 @@
 -- folder. Only missing or outdated files are made, so a re-run costs seconds.
 -- Meant to run niced in the background (modules/bigpicture/steam-art-fit.nix).
 --
--- Env: ROM_ROOT, BIGPICTURE_PLATFORMS (as for the sync), ART_FIT_JOBS
+-- Env: ROM_ROOT, BIGPICTURE_PLATFORMS, BIGPICTURE_ROM_EXT (as for the sync), ART_FIT_JOBS
 -- (parallel jobs, default 4), MAGICK (path to magick).
 
 local SELF_DIR = (debug.getinfo(1, "S").source or ""):match("^@(/.*)/") or "."
@@ -76,9 +76,10 @@ local function exists(path)
 end
 
 local cmds, dirs, seen = {}, {}, {}
+local PLATFORM_EXT = roms.platformExtensions(os.getenv("BIGPICTURE_ROM_EXT"))
 for chunk in (os.getenv("BIGPICTURE_PLATFORMS") or ""):gmatch("[^,]+") do
-	local dir = chunk:match("^[^:]+:([^:]+):")
-	for _, g in ipairs(dir and roms.games(ROM_ROOT .. "/" .. dir) or {}) do
+	local key, dir = chunk:match("^([^:]+):([^:]+):")
+	for _, g in ipairs(dir and roms.games(ROM_ROOT .. "/" .. dir, PLATFORM_EXT[key]) or {}) do
 		for _, slot in ipairs(roms.SLOTS) do
 			if slot.fit then
 				for _, kind in ipairs(slot.kinds) do

@@ -25,6 +25,9 @@
 -- BIGPICTURE_HIDE_EXT (optional: "key:ext,ext key2:ext", file types of a
 -- platform that get no tile), BIGPICTURE_HIDE_FILES (optional: one
 -- "key<TAB>file" per line, single ROM files that get no tile),
+-- BIGPICTURE_ROM_EXT (optional, same shape as BIGPICTURE_HIDE_EXT: each
+-- platform's ROM extensions from platforms.nix, so they are found in
+-- subfolders too),
 -- BIGPICTURE_CURL (absolute path), BIGPICTURE_APPS (optional: one non-ROM
 -- shortcut per line, "title<TAB>exe<TAB>launch options<TAB>label<TAB>art dir",
 -- the art dir optional),
@@ -121,6 +124,7 @@ local function parseOverrides(spec)
 end
 
 local OVERRIDES = parseOverrides(os.getenv("BIGPICTURE_ROM_OVERRIDES"))
+local PLATFORM_EXT = roms.platformExtensions(os.getenv("BIGPICTURE_ROM_EXT"))
 
 -- A denylist rather than an allowlist: ROM extensions span dozens of
 -- platforms (including none at all, for headerless dumps), where sidecar
@@ -318,6 +322,7 @@ local function inputSignature()
 		os.getenv("BIGPICTURE_PLATFORMS") or "",
 		os.getenv("BIGPICTURE_APPS") or "",
 		os.getenv("BIGPICTURE_HIDE_EXT") or "",
+		os.getenv("BIGPICTURE_ROM_EXT") or "",
 		os.getenv("BIGPICTURE_ROM_OVERRIDES") or "",
 		LIBRARY,
 		table.concat(sig, "\n"),
@@ -411,7 +416,7 @@ local function syncProfile(userdataDir)
 	for _, platform in ipairs(platforms) do
 		local dir = ROM_ROOT .. "/" .. platform.dir
 		local listed = {}
-		for _, g in ipairs(roms.games(dir) or {}) do
+		for _, g in ipairs(roms.games(dir, PLATFORM_EXT[platform.key]) or {}) do
 			listed[g.path] = true
 			if not hidden(platform, g.path) then
 				built[#built + 1] = {
