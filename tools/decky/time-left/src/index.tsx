@@ -957,9 +957,123 @@ const DRIFT_CSS = `@keyframes timeLeftDrift {
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: scale(0.96) translateY(-4px); }
 }
+@keyframes timeLeftRise {
+  from { opacity: 0; transform: translateY(0.5em); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes timeLeftGrow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes timeLeftDiamond {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(45deg) scale(0.2); }
+  65% { opacity: 1; transform: translate(-50%, -50%) rotate(45deg) scale(1.3); }
+  100% { opacity: 1; transform: translate(-50%, -50%) rotate(45deg) scale(1); }
+}
+@keyframes timeLeftTickIn {
+  from { opacity: 0; transform: translateX(-50%) scaleY(0.3); }
+  to { opacity: 1; transform: translateX(-50%) scaleY(1); }
+}
+@keyframes timeLeftCheer {
+  0%, 100% { transform: scaleY(1); }
+  40% { transform: scaleY(2.2); }
+  70% { transform: scaleY(0.85); }
+}
 @media (prefers-reduced-motion: reduce) {
-  [data-time-left-details] * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  [data-time-left-details] * { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
 }`;
+
+// Text that doesn't fit scrolls instead of being cut off: one line glides
+// sideways, a block of lines scrolls up; each rests at both ends, then
+// glides back. Nothing moves when it fits or with reduced motion.
+const SCROLL_PX_PER_SECOND = 40;
+const SCROLL_REST_MS = 2500;
+function reducedMotion(el?: Element | null) {
+  return !!(el?.ownerDocument.defaultView ?? window).matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+function FitText({ text, lines = 1, style }: { text: string; lines?: number; style?: any }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const o = outer.current, i = inner.current;
+      if (!o || !i) return;
+      setOverflow(Math.max(0, lines === 1 ? i.scrollWidth - o.clientWidth : i.scrollHeight - o.clientHeight));
+    };
+    measure();
+    const view = outer.current?.ownerDocument.defaultView as any;
+    const observer = view?.ResizeObserver ? new view.ResizeObserver(measure) : null;
+    if (outer.current) observer?.observe(outer.current);
+    return () => observer?.disconnect();
+  }, [text, lines]);
+  useEffect(() => {
+    if (overflow <= 2 || !inner.current || reducedMotion(inner.current)) return;
+    const axis = lines === 1 ? "X" : "Y";
+    const scroll = (overflow / SCROLL_PX_PER_SECOND) * 1000;
+    const back = Math.min(1200, scroll / 2);
+    const total = SCROLL_REST_MS + scroll + SCROLL_REST_MS + back;
+    const at = (ms: number) => ms / total;
+    const shift = `translate${axis}(-${overflow}px)`;
+    const animation = inner.current.animate(
+      [
+        { transform: `translate${axis}(0)`, offset: 0 },
+        { transform: `translate${axis}(0)`, offset: at(SCROLL_REST_MS), easing: "ease-in-out" },
+        { transform: shift, offset: at(SCROLL_REST_MS + scroll) },
+        { transform: shift, offset: at(SCROLL_REST_MS + scroll + SCROLL_REST_MS), easing: "ease-in-out" },
+        { transform: `translate${axis}(0)`, offset: 1 },
+      ],
+      { duration: total, iterations: Infinity },
+    );
+    return () => animation.cancel();
+  }, [overflow, lines]);
+  // a soft fade where text runs out of the box, only while it overflows
+  const edge = lines === 1 ? "to right" : "to bottom";
+  const fade = `linear-gradient(${edge}, black 0, black calc(100% - 1.2em), transparent 100%)`;
+  const lineHeight = style?.lineHeight ?? 1.3;
+  return (
+    <div
+      ref={outer}
+      style={{
+        ...style,
+        overflow: "hidden",
+        ...(lines === 1 ? { whiteSpace: "nowrap" } : { maxHeight: `${lines * lineHeight}em` }),
+        ...(overflow > 2 ? { maskImage: fade, WebkitMaskImage: fade } : {}),
+      }}
+    >
+      <div ref={inner} style={{ display: lines === 1 ? "inline-block" : "block" }}>{text}</div>
+    </div>
+  );
+}
+
+// One-time celebration: remember per game how many story steps were done
+// when the panel last showed it, and how many milestones were still ahead.
+// A step or milestone passed since then plays once; it is stored when shown.
+const SEEN_KEY = "time-left:seen";
+function useSeen(appid?: number, done?: number, ahead?: number) {
+  const [before] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+  const prev = appid ? before[appid] : undefined;
+  useEffect(() => {
+    if (!appid || done === undefined) return;
+    const t = setTimeout(() => {
+      try {
+        const all = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}");
+        all[appid] = { done, ahead: ahead ?? 0 };
+        localStorage.setItem(SEEN_KEY, JSON.stringify(all));
+      } catch {}
+    }, 2500); // only once it has actually been seen
+    return () => clearTimeout(t);
+  }, [appid, done, ahead]);
+  const stepDone = prev && done !== undefined && done > prev.done ? prev.done : undefined;
+  const milestonePassed = prev && ahead !== undefined && ahead < prev.ahead && done !== undefined && done > prev.done;
+  return { stepDone, milestonePassed: !!milestonePassed };
+}
 
 function AmbientLayers() {
   const [layers, setLayers] = useState<{ src: string; key: number }[]>([]);
@@ -1330,7 +1444,13 @@ function useOwnScreenshot(appid?: number, last?: number): string | undefined {
 // "Credits" at the end. 31-50 steps: thinner gaps; over 50: one continuous
 // track split only at milestones. `total` 0: one continuous bar by hours.
 const TRACK = "rgba(255,255,255,0.26)";
-function StoryBar({ r, accent, notStarted }: { r?: Ranked; accent: string; notStarted?: number }) {
+function StoryBar({ r, accent, notStarted, celebrate }: {
+  r?: Ranked; accent: string; notStarted?: number; celebrate?: { stepDone?: number; milestonePassed: boolean };
+}) {
+  // entrance: done segments fill one after another, then the current one,
+  // then the tick slides in and the diamonds pop; a step finished since the
+  // game was last shown gives its segment one small bounce
+  const FILL_START = 0.25, FILL_STEP = 0.05;
   const n = notStarted ?? r?.storyTotal ?? 0;
   const done = r ? Math.min(r.storyDone ?? 0, n) : 0;
   const frac = r ? Math.max(0, Math.min(0.9, n ? (r.progress ?? 0) * n - done : r.progress ?? 0)) : 0;
@@ -1344,8 +1464,9 @@ function StoryBar({ r, accent, notStarted }: { r?: Ranked; accent: string; notSt
   // where the next diamond sits along the bar, to put its label beside it
   const nextX = nextAt !== undefined && n ? nextAt / n : undefined;
   // the white "now" tick, kept just inside its segment
+  const fillsEnd = FILL_START + (done + 1) * FILL_STEP + 0.35;
   const tickAt = (fraction: number) => (
-    <div style={{ position: "absolute", top: "-0.375em", left: `${Math.min(Math.max(fraction * 100, 4), 96)}%`, width: "0.25em", height: "1.25em", borderRadius: "0.125em", background: "#F5F5F5", transform: "translateX(-50%)" }} />
+    <div style={{ position: "absolute", top: "-0.375em", left: `${Math.min(Math.max(fraction * 100, 4), 96)}%`, width: "0.25em", height: "1.25em", borderRadius: "0.125em", background: "#F5F5F5", transform: "translateX(-50%)", animation: `timeLeftTickIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) ${fillsEnd}s both` }} />
   );
   const diamond = (next: boolean) => (
     <div style={{ flex: `0 0 calc(${milestoneGap} - 2 * ${gap})`, position: "relative" }}>
@@ -1353,13 +1474,14 @@ function StoryBar({ r, accent, notStarted }: { r?: Ranked; accent: string; notSt
         style={{
           position: "absolute", left: "50%", top: "50%", width: size, height: size, borderRadius: "0.125em",
           transform: "translate(-50%, -50%) rotate(45deg)",
+          animation: `timeLeftDiamond 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${fillsEnd + 0.1}s both`,
           ...(next ? { background: accent } : { boxShadow: "inset 0 0 0 0.125em rgba(255,255,255,0.75)" }),
         }}
       />
     </div>
   );
-  const fill = (width: number) => (
-    <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${width * 100}%`, borderRadius: "0.25em", background: accent }} />
+  const fill = (width: number, order = 0) => (
+    <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${width * 100}%`, borderRadius: "0.25em", background: accent, transformOrigin: "left", animation: `timeLeftGrow 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${FILL_START + order * FILL_STEP}s both` }} />
   );
   const parts: any[] = [];
   if (!n || n > 50) {
@@ -1380,9 +1502,18 @@ function StoryBar({ r, accent, notStarted }: { r?: Ranked; accent: string; notSt
   } else {
     for (let i = 0; i < n; i++) {
       const current = r && i === done;
+      const cheer = celebrate?.stepDone !== undefined && i >= celebrate.stepDone && i < done;
       parts.push(
-        <div key={`s${i}`} style={{ flex: 1, position: "relative", borderRadius: "0.25em", background: i < done ? accent : notStarted && i === 0 ? accent : TRACK, opacity: notStarted && i === 0 ? 0.35 : 1 }}>
-          {current && frac > 0 && fill(frac)}
+        <div
+          key={`s${i}`}
+          style={{
+            flex: 1, position: "relative", borderRadius: "0.25em",
+            background: notStarted && i === 0 ? accent : TRACK, opacity: notStarted && i === 0 ? 0.35 : 1,
+            ...(cheer ? { animation: `timeLeftCheer 0.5s ease-out ${FILL_START + (i + 1) * FILL_STEP + 0.4}s both` } : {}),
+          }}
+        >
+          {i < done && fill(1, i)}
+          {current && frac > 0 && fill(frac, i)}
           {current && tickAt(frac)}
         </div>,
       );
@@ -1390,7 +1521,8 @@ function StoryBar({ r, accent, notStarted }: { r?: Ranked; accent: string; notSt
     }
   }
   const label = odds && (
-    <span style={{ whiteSpace: "nowrap" }}>
+    <span style={{ whiteSpace: "nowrap", animation: `timeLeftRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${fillsEnd + 0.15}s both`, display: "inline-block" }}>
+      {celebrate?.milestonePassed && <span style={{ color: "#F5F5F5", fontWeight: 600 }}>Milestone passed · </span>}
       <span style={{ fontWeight: 700, color: "#F5F5F5" }}>{odds.ratio}</span>
       {odds.rest}
     </span>
@@ -1484,6 +1616,10 @@ function Details() {
       ? `${roughTime(endless.weekHours * 60)} in the last 2 weeks`
       : undefined;
   const away = last > 0 && Date.now() / 1000 - last >= 7 * 86400;
+  // a step or milestone passed since this game was last shown: celebrate once
+  const celebrate = useSeen(r ? shown : undefined, r?.storyDone, r?.milestones?.length);
+  // the panel's lines rise in one after another when a game is shown
+  const rise = (i: number) => (leaving ? {} : { animation: `timeLeftRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) ${i * 0.045}s both` });
   const played = a ? (isShortcut(a) ? state.estimates?.games[shown!]?.playtime ?? 0 : a.minutes_playtime_forever ?? 0) : 0;
   const facts = r || endless
     ? [played > 0 ? `${hours(played / 60)} played` : "", last > 0 ? ago(last) : ""].filter(Boolean)
@@ -1539,9 +1675,11 @@ function Details() {
         // 1em = 16 px at 720p, 24 px at 1080p (review-final-2), stepped down by `fit`
         fontSize: `calc(2.2222vh * ${fit})`,
         boxSizing: "border-box",
-        padding: "1.5em 2.8vw 1.2em",
+        // on screens wider than 16:9 the content stays within a 16:9 area
+        // (the right column would drift far from the text on an ultrawide)
+        padding: "1.5em max(2.8vw, calc(100vw - 177.78vh + 2.8vw)) 1.2em 2.8vw",
         display: "flex",
-        gap: "2.5vw",
+        gap: "max(2.5vw, 2em)",
         alignItems: "center",
         color: "#fff",
         overflow: "hidden",
@@ -1565,44 +1703,53 @@ function Details() {
               minWidth: 0,
               alignSelf: "flex-end",
               textShadow: "0 2px 12px rgba(0,0,0,0.6)",
-              animation: leaving
-                ? "timeLeftOut 0.15s ease-in forwards"
-                : "timeLeftFade 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
+              animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : undefined,
             }}
           >
-            {/* reading order (review-final-2): title, time line, last time, NEXT, bar, odds */}
-            <div style={{ fontSize: "1.625em", lineHeight: 1.23, fontWeight: 700, letterSpacing: "-0.015em", color: "#F5F5F5", maxWidth: "33.8em", ...(endless ? { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }) }}>
-              {prettyName(a.display_name)}
+            {/* reading order (review-final-2): title, time line, last time, NEXT, bar, odds;
+                each line rises in a moment after the one above it */}
+            <div style={rise(0)}>
+              <FitText
+                text={prettyName(a.display_name)}
+                lines={endless ? 2 : 1}
+                style={{ fontSize: "1.625em", lineHeight: 1.23, fontWeight: 700, letterSpacing: "-0.015em", color: "#F5F5F5", maxWidth: "33.8em" }}
+              />
             </div>
             {head && (
-              <div style={{ marginTop: "0.6em", fontSize: "1.25em", lineHeight: 1.3, fontWeight: 600, color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}>
-                {head}
+              <div style={{ marginTop: "0.6em", ...rise(1) }}>
+                <FitText
+                  text={celebrate.stepDone !== undefined && r?.storyTotal
+                    ? `Part ${celebrate.stepDone + 1}${(r.storyDone ?? 0) - celebrate.stepDone > 1 ? `–${r.storyDone}` : ""} done · now part ${Math.min((r.storyDone ?? 0) + 1, r.storyTotal)} of ${r.storyTotal}`
+                    : head}
+                  style={{ fontSize: "1.25em", lineHeight: 1.3, fontWeight: 600, color: "#F5F5F5", fontVariantNumeric: "tabular-nums" }}
+                />
               </div>
             )}
             {/* once started: where you left off; before that, the store blurb */}
-            {r?.recap ? (
-              <div style={{ marginTop: "0.7em", fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{away ? "Previously: " : "Last time: "}</span>
-                {r.recap}
+            {(r?.recap || info?.description) && (
+              <div style={{ marginTop: "0.7em", ...rise(2) }}>
+                <FitText
+                  text={r?.recap ? `${away ? "Previously:" : "Last time:"} ${r.recap}` : info!.description!}
+                  lines={endless ? 3 : 2}
+                  style={{ fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6" }}
+                />
               </div>
-            ) : (
-              info?.description && (
-                <div style={{ marginTop: "0.7em", fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6", display: "-webkit-box", WebkitLineClamp: endless ? 3 : 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                  {info.description}
-                </div>
-              )
             )}
             {/* the one big line: what to do now */}
             {r?.nextGoal && (
-              <div style={{ marginTop: "0.6em", display: "flex", alignItems: "baseline", gap: "0.75em", maxWidth: "50em" }}>
+              <div style={{ marginTop: "0.6em", display: "flex", alignItems: "baseline", gap: "0.75em", maxWidth: "50em", ...rise(3) }}>
                 <span style={{ fontSize: "1em", fontWeight: 800, letterSpacing: "0.1em", color: accent, flexShrink: 0 }}>NEXT</span>
-                {/* 30 px, or 26 px for a long goal, then an ellipsis (review-final-2 §8) */}
-                <span style={{ fontSize: r.nextGoal.length > 40 ? "1.625em" : "1.875em", lineHeight: 1.27, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
-                  {r.nextGoal}
-                </span>
+                <FitText
+                  text={r.nextGoal}
+                  style={{ fontSize: "1.875em", lineHeight: 1.27, fontWeight: 600, letterSpacing: "-0.01em", color: "#F5F5F5", minWidth: 0, flex: 1 }}
+                />
               </div>
             )}
-            {r && (r.storyTotal || r.hoursLeft !== undefined) ? <StoryBar r={r} accent={accent} /> : null}
+            {r && (r.storyTotal || r.hoursLeft !== undefined) ? (
+              <div style={rise(4)}>
+                <StoryBar r={r} accent={accent} celebrate={celebrate} />
+              </div>
+            ) : null}
           </div>
           {(shot || facts.length > 0) && (
             <div
