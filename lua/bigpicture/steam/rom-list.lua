@@ -292,7 +292,21 @@ M.SLOTS = {
 
 -- Where the fitted copy of `src` for a slot lives:
 -- <platform>/.metadata/covers/X.png -> <platform>/.metadata/steam/portrait/X.jpg
-function M.fitted(src, fit)
+-- Sidecar art next to a ROM keeps its path inside the platform folder:
+-- <platform>/sub/X.png -> <platform>/.metadata/steam/portrait/sidecar/sub/X.jpg
+-- (deriving it from the art's grandparent folder put SNES/Tetris.png and
+-- GB/Tetris.png both at ROMs/steam/portrait/Tetris.jpg, one cover for both).
+function M.fitted(src, fit, platformDir)
+	platformDir = platformDir and platformDir:gsub("/+$", "")
+	if platformDir and src:sub(1, #platformDir + 1) == platformDir .. "/" then
+		local rel = src:sub(#platformDir + 2)
+		local cover = rel:match("^%.metadata/covers/([^/]+)$")
+		local base = platformDir .. "/.metadata/steam/" .. fit .. "/"
+		if cover then
+			return base .. cover:gsub("%.%w+$", "") .. ".jpg"
+		end
+		return base .. "sidecar/" .. rel:gsub("%.%w+$", "") .. ".jpg"
+	end
 	local dir, name = src:match("^(.*)/[^/]+/([^/]+)$")
 	if not dir then
 		return nil
@@ -304,13 +318,13 @@ end
 -- folder: the fitted JPG (copied, replacing a raw link from an earlier run)
 -- when bigpicture-steam-art-fit.lua has made it, else a link to the raw
 -- scraped file. Real files someone put there by hand are never replaced.
-function M.linkArt(assets, gridId, gridDir, cmds, quote)
+function M.linkArt(assets, gridId, gridDir, cmds, quote, platformDir)
 	for _, slot in ipairs(M.SLOTS) do
 		local base = gridDir .. "/" .. gridId .. slot.suffix
 		local png, jpg = quote(base .. ".png"), quote(base .. ".jpg")
 		for _, kind in ipairs(slot.kinds) do
 			local src = assets[kind]
-			local fit = src and slot.fit and M.fitted(src, slot.fit)
+			local fit = src and slot.fit and M.fitted(src, slot.fit, platformDir)
 			if fit then
 				cmds[#cmds + 1] = ("if [ -f %s ] && [ ! -e %s ] && { [ ! -e %s ] || [ -L %s ]; }; then cp %s %s.tmp && mv -f %s.tmp %s && rm -f %s; fi"):format(
 					quote(fit),

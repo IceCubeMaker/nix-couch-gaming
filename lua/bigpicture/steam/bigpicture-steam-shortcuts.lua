@@ -485,7 +485,7 @@ local function syncProfile(userdataDir)
 		final[#final + 1] = { "", e.entry } -- index placeholder, fixed up below
 		rom.gridId = vdf.gridId(e.appid)
 		rom.name = e.title
-		roms.linkArt(rom.assets, rom.gridId, gridDir, links, shellQuote)
+		roms.linkArt(rom.assets, rom.gridId, gridDir, links, shellQuote, ROM_ROOT .. "/" .. rom.platform.dir)
 		-- library rows may still name the tile by its legacy title
 		local libTitle = library[rom.platform.key .. "\t" .. rom.name:lower()] and rom.name or rom.key
 		libraryArt(library, rom.platform.key, libTitle, rom.gridId, gridDir, picked)

@@ -8,8 +8,8 @@
 -- capsules, and the background/screenshot cropped to fill the hero (1920x620),
 -- scaled with nearest-neighbour so pixel art stays sharp.
 --
--- Output sits beside the art, <platform>/.metadata/steam/<slot>/<name>.jpg
--- (paths from rom-list.lua); the shortcut sync copies them into Steam's grid
+-- Output sits in the platform folder, <platform>/.metadata/steam/<slot>/...
+-- (paths from rom-list.lua's fitted()); the shortcut sync copies them into Steam's grid
 -- folder. Only missing or outdated files are made, so a re-run costs seconds.
 -- Meant to run niced in the background (modules/bigpicture/steam-art-fit.nix).
 --
@@ -79,13 +79,14 @@ local cmds, dirs, seen = {}, {}, {}
 local PLATFORM_EXT = roms.platformExtensions(os.getenv("BIGPICTURE_ROM_EXT"))
 for chunk in (os.getenv("BIGPICTURE_PLATFORMS") or ""):gmatch("[^,]+") do
 	local key, dir = chunk:match("^([^:]+):([^:]+):")
-	for _, g in ipairs(dir and roms.games(ROM_ROOT .. "/" .. dir, PLATFORM_EXT[key]) or {}) do
+	local platformDir = dir and ROM_ROOT .. "/" .. dir
+	for _, g in ipairs(dir and roms.games(platformDir, PLATFORM_EXT[key]) or {}) do
 		for _, slot in ipairs(roms.SLOTS) do
 			if slot.fit then
 				for _, kind in ipairs(slot.kinds) do
 					local src = g.assets[kind]
 					if src and exists(src) then
-						local out = roms.fitted(src, slot.fit)
+						local out = roms.fitted(src, slot.fit, platformDir)
 						if out and not seen[out] then
 							seen[out] = true
 							local done = mtime(out)
