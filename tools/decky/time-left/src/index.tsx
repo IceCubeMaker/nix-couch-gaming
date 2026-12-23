@@ -61,6 +61,7 @@ interface Estimates {
       story: string[];
       percent: Record<string, number>;
       recaps?: Record<string, string>; // story step id -> "story so far" up to that step
+      next_goals?: Record<string, string>; // story step id -> what to do next after it
     }
   >;
   label_auto?: number[]; // games already finished from a label once
@@ -95,6 +96,7 @@ interface Ranked {
   missableSoon?: number; // RetroAchievements: missable achievements before the step after next
   lastStep?: string; // the latest story step reached, for "welcome back" after a break
   recap?: string; // "story so far" up to the latest story step (achievement labels dataset)
+  nextGoal?: string; // what to do next to reach the next story step (same dataset)
 }
 
 const getEstimates = callable<
@@ -476,6 +478,7 @@ function labelInfo(appid: number, est: Estimates) {
     nextStep: next ? ach.names[next] ?? next : undefined,
     lastStep: lastId ? ach.names[lastId] ?? lastId : undefined,
     recap: lastId ? lab.recaps?.[lastId] : undefined,
+    nextGoal: lastId ? lab.next_goals?.[lastId] : undefined,
     stepsLeft: ordered.length - done + (earnedFinish.length ? 0 : finishIds.length ? 1 : 0),
     finishRate: rates.length ? Math.max(...rates) : undefined,
     chain: lab.story.length && Object.keys(lab.percent).length ? ordered.map(pct) : [],
@@ -498,6 +501,7 @@ function raInfo(e?: Estimate) {
     nextStep: s.next,
     lastStep: s.last,
     recap: undefined as string | undefined, // recaps cover Steam games only (for now)
+    nextGoal: undefined as string | undefined,
     stepsLeft: s.steps_left,
     finishRate: s.finish_rate ?? undefined,
     chain: s.chain ?? [],
@@ -585,6 +589,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         missableSoon: lab?.missableSoon,
         lastStep: lab?.lastStep,
         recap: lab?.recap,
+        nextGoal: lab?.nextGoal,
       });
     else
       without.push({
@@ -1731,6 +1736,13 @@ function Details() {
                   <div style={{ fontSize: "0.75em", fontWeight: 600, color: "#7fd1ff", marginBottom: "0.2em" }}>Story so far</div>
                 )}
                 <ScrollingText key={shown} text={r?.recap || info!.description!} />
+              </div>
+            )}
+            {/* back after a break: what to do now to reach the next story step */}
+            {r?.nextGoal && (
+              <div style={{ marginTop: "0.6em", fontSize: "0.95em", lineHeight: 1.45, color: "#d5dade", maxWidth: "46em" }}>
+                <div style={{ fontSize: "0.75em", fontWeight: 600, color: "#7fd1ff", marginBottom: "0.2em" }}>Next goal</div>
+                {r.nextGoal}
               </div>
             )}
             {extra && <div style={{ marginTop: "0.6em", fontSize: "0.75em", color: "#9aa4ad" }}>{extra}</div>}

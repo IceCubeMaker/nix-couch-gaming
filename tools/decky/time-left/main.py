@@ -1066,15 +1066,21 @@ class Plugin:
             pass
         # "Story so far" recaps per story step (story/ in the same dataset,
         # written to stop at their step): achievement id -> text
-        recaps = {}
+        # and the "next goal" after each step: what to do now to reach the next one
+        recaps, next_goals = {}, {}
         if story:
             try:
                 with urllib.request.urlopen(_STORY_URL.format(appid), timeout=20) as response:
                     steps = json.load(response).get("steps", {})
-                recaps = {aid: str(v.get("text", "")) for aid, v in steps.items() if isinstance(v, dict) and v.get("text")}
+                steps = {aid: v for aid, v in steps.items() if isinstance(v, dict)}
+                recaps = {aid: str(v["text"]) for aid, v in steps.items() if v.get("text")}
+                next_goals = {aid: str(v["next"]) for aid, v in steps.items() if v.get("next")}
             except Exception:
                 pass  # 404: no recaps for this game (yet)
-        entry.update(has_story=bool(data.get("has_story", True)), finish=finish, story=story, percent=percent, recaps=recaps)
+        entry.update(
+            has_story=bool(data.get("has_story", True)), finish=finish, story=story, percent=percent,
+            recaps=recaps, next_goals=next_goals,
+        )
         return entry
 
     async def _label_queue(self):
