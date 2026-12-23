@@ -97,6 +97,24 @@ def parse_value(setting, text):
     sys.exit(f"couch-settings: {setting['id']} can be: {choices}")
 
 
+NO_PICK = object()
+
+
+def valid_pick(setting, text):
+    """The pick saved for a setting, or NO_PICK when there is none or it is
+    not one of the setting's values any more (a corrupt line, or a value the
+    Nix config no longer offers): the applier writes the default then too."""
+    if text is None:
+        return NO_PICK
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return NO_PICK
+    if json.dumps(value) not in {json.dumps(v) for v in setting["values"]}:
+        return NO_PICK
+    return value
+
+
 def apply(manifest, emulators):
     """Run each emulator's applier; exit non-zero if any of them failed (its
     own messages are already on stderr). The picks stay saved either way."""
@@ -119,9 +137,9 @@ def main(argv):
         for emulator, menu in manifest.items():
             settings = []
             for s in menu["settings"]:
-                picked = picks.get(s["id"])
-                value = json.loads(picked) if picked is not None else s["default"]
-                settings.append({**s, "value": value, "changed": picked is not None})
+                picked = valid_pick(s, picks.get(s["id"]))
+                value = s["default"] if picked is NO_PICK else picked
+                settings.append({**s, "value": value, "changed": picked is not NO_PICK})
             out[emulator] = {"title": menu["title"], "settings": settings}
         print(json.dumps(out, indent=2))
     elif cmd == "set" and len(argv) == 4:
