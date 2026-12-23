@@ -7,6 +7,7 @@
     couch-voice mute | unmute the microphone in the call
     couch-voice login         log in: {"user": "@me:server", "password": "..."} on stdin
     couch-voice show | hide [--wait]   the Element window
+    couch-voice shown         whether the Element window is on screen (JSON true/false)
 
 Element Desktop runs in the background (gaming/modules/voice/voice-chat.nix) with
 Chromium's debugging port on 127.0.0.1; this talks to its page over that
@@ -200,6 +201,11 @@ def main(argv):
         press("incall_mute", cmd == "unmute")
     elif cmd == "login":
         login()
+    elif cmd == "shown":
+        # Hidden (--hidden) and minimized windows are unmapped: not "visible".
+        out = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "^element-desktop$"],
+                             capture_output=True, text=True)
+        print(json.dumps(bool(out.stdout.split())))
     elif cmd == "show":
         # A second start makes the running Element show and focus its window.
         subprocess.Popen([ELEMENT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

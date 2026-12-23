@@ -161,7 +161,49 @@ let
   # here is the default. The driver workarounds below stay fixed.
   ms = import ./menu-setting.nix { inherit lib; };
   graphicsOptions = options.gaming.emulation.cemu.graphics;
-  menuSetting = ms.of { prefix = "cemu-graphics"; current = gcfg; options = graphicsOptions; };
+  # What the menu shows: the preset names above are the pack's own strings
+  # (they must stay verbatim, see `resolutions`), so tidy them for reading
+  # only. The pack's "Default" tags are dropped and "(default)" marks the
+  # value set here instead, which is what the menu calls the default
+  # ("Changed from default"); "60FPS Limit" reads "60 FPS".
+  # "60FPS Limit (Default)" -> "60 FPS (default)", "1280x720 (HD, Default)"
+  # -> "1280x720 (HD)", "Very High (Recommended)" -> "Very High (recommended,
+  # default)" when it is the value set here.
+  tidyLabel =
+    current: v:
+    let
+      base = builtins.replaceStrings
+        [
+          " (Default)"
+          ", Default)"
+          "(Recommended)"
+          ", Unstable)"
+          "(Lower Draw Distance, Sharper Shadows)"
+          "FPS Limit"
+        ]
+        [
+          ""
+          ")"
+          "(recommended)"
+          ", unstable)"
+          "(lower draw distance, sharper shadows)"
+          " FPS"
+        ]
+        (ms.defaultLabel v);
+      n = builtins.stringLength base;
+    in
+    if v != current then
+      base
+    else if n > 0 && builtins.substring (n - 1) 1 base == ")" then
+      "${builtins.substring 0 (n - 1) base}, default)"
+    else
+      "${base} (default)";
+  menuSetting = ms.of {
+    prefix = "cemu-graphics";
+    current = gcfg;
+    options = graphicsOptions;
+    menuLabels = lib.genAttrs menuNames (name: tidyLabel gcfg.${name});
+  };
   menuLines = name: lines: ms.lines (menuSetting name // { inherit lines; });
   menuNames = [
     "resolution"
