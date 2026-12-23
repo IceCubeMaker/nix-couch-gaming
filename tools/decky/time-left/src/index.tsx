@@ -995,7 +995,7 @@ const SCROLL_REST_MS = 2500;
 function reducedMotion(el?: Element | null) {
   return !!(el?.ownerDocument.defaultView ?? window).matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
-function FitText({ text, lines = 1, style }: { text: string; lines?: number; style?: any }) {
+function FitText({ text, lead, lines = 1, style }: { text: string; lead?: string; lines?: number; style?: any }) {
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(0);
@@ -1045,7 +1045,10 @@ function FitText({ text, lines = 1, style }: { text: string; lines?: number; sty
         ...(overflow > 2 ? { maskImage: fade, WebkitMaskImage: fade } : {}),
       }}
     >
-      <div ref={inner} style={{ display: lines === 1 ? "inline-block" : "block" }}>{text}</div>
+      <div ref={inner} style={{ display: lines === 1 ? "inline-block" : "block" }}>
+        {lead && <span style={{ fontWeight: 600, color: "#F5F5F5" }}>{lead} </span>}
+        {text}
+      </div>
     </div>
   );
 }
@@ -1419,23 +1422,26 @@ function useAccent(appid?: number): string {
 
 // The game's character art (a transparent cut-out) from the backend, cached.
 const getCharacter = callable<[appid: number], string>("get_character");
-const characterCache = new Map<number, string>();
+// "none yet" is asked again after a few minutes (art can be added any time)
+const characterCache = new Map<number, { url: string; at: number }>();
+const CHARACTER_RETRY_MS = 5 * 60 * 1000;
 function useCharacter(appid?: number): string | undefined {
   const [, rerender] = useState(0);
   useEffect(() => {
-    if (!appid || characterCache.has(appid)) return;
+    const hit = appid ? characterCache.get(appid) : undefined;
+    if (!appid || (hit && (hit.url || Date.now() - hit.at < CHARACTER_RETRY_MS))) return;
     let gone = false;
     getCharacter(appid)
       .then((url) => {
-        characterCache.set(appid, url);
+        characterCache.set(appid, { url, at: Date.now() });
         if (!gone) rerender((n) => n + 1);
       })
-      .catch(() => characterCache.set(appid, ""));
+      .catch(() => characterCache.set(appid, { url: "", at: Date.now() }));
     return () => {
       gone = true;
     };
   }, [appid]);
-  return (appid && characterCache.get(appid)) || undefined;
+  return (appid && characterCache.get(appid)?.url) || undefined;
 }
 
 // Your newest screenshot of this game, only if taken within 3 days of your
@@ -1758,7 +1764,8 @@ function Details() {
             {(r?.recap || info?.description) && (
               <div style={{ marginTop: "0.7em", ...rise(2) }}>
                 <FitText
-                  text={r?.recap ? `${away ? "Previously:" : "Last time:"} ${r.recap}` : info!.description!}
+                  lead={r?.recap ? (away ? "Previously:" : "Last time:") : undefined}
+                  text={r?.recap || info!.description!}
                   lines={endless ? 3 : 2}
                   style={{ fontSize: "1.1875em", lineHeight: 1.47, maxWidth: "36.8em", color: "#D6D6D6" }}
                 />
@@ -1788,18 +1795,21 @@ function Details() {
               key={`c${shown}`}
               src={character}
               style={{
+                // head near the top of the panel, feet running past its
+                // floor (faded), far enough left that the bar's end, NEXT
+                // and the facts overlap it
                 position: "absolute",
-                right: "max(1.5vw, calc(100vw - 177.78vh + 1.5vw))",
-                bottom: 0,
-                height: "112%",
-                maxWidth: "46%",
+                right: "max(5vw, calc(100vw - 177.78vh + 5vw))",
+                top: "4%",
+                height: "118%",
+                maxWidth: "42%",
                 objectFit: "contain",
-                objectPosition: "right bottom",
+                objectPosition: "right top",
                 zIndex: 0,
                 pointerEvents: "none",
-                maskImage: "linear-gradient(to bottom, black 72%, transparent 100%)",
-                WebkitMaskImage: "linear-gradient(to bottom, black 72%, transparent 100%)",
-                filter: "drop-shadow(0 0.75em 2em rgba(0,0,0,0.45))",
+                maskImage: "linear-gradient(to bottom, black 60%, transparent 84%)",
+                WebkitMaskImage: "linear-gradient(to bottom, black 60%, transparent 84%)",
+                filter: "drop-shadow(0 0.5em 1.5em rgba(0,0,0,0.35))",
                 animation: leaving ? "timeLeftOut 0.15s ease-in forwards" : "timeLeftCharacter 0.7s cubic-bezier(0.22, 1, 0.36, 1) both",
               }}
             />
