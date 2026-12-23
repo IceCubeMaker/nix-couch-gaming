@@ -1448,8 +1448,8 @@ class Plugin:
         """The story of a RetroAchievements set from the progress reply Time
         Left already fetches: Progression achievements in the set's own order
         are the story steps, Win Condition ones the end. Also how many players
-        beat it, the biggest drop-off between steps, and the Missable
-        achievements still ahead. None when the set isn't typed."""
+        beat it, each step's share of players, and the Missable achievements
+        still ahead. None when the set isn't typed."""
         items = [a for a in (progress.get("Achievements") or {}).values() if isinstance(a, dict)]
         order = lambda a: (int(a.get("DisplayOrder") or 0), int(a.get("ID") or 0))
         earned = lambda a: bool(a.get("DateEarned") or a.get("DateEarnedHardcore"))
@@ -1463,16 +1463,6 @@ class Plugin:
         won = any(earned(a) for a in wins)
         ahead = [a for a in steps if not earned(a)]
         nxt = ahead[0] if ahead else (None if won else (wins[0] if wins else None))
-        # biggest fall in players between neighbouring steps (the end last);
-        # passed once the step after it is earned
-        chain = [share(a) for a in steps] + ([max(share(a) for a in wins)] if wins else [])
-        at, fall = -1, 0.0
-        for i in range(len(chain) - 1):
-            if chain[i] - chain[i + 1] > fall:
-                at, fall = i, chain[i] - chain[i + 1]
-        stretch = None
-        if players and fall >= 8:
-            stretch = "behind" if done >= at + 2 else ("ahead" if at + 1 - done <= 1 else None)
         missables = [a for a in items if _ra_type(a) == "missable" and not earned(a)]
         soon_until = order(ahead[1]) if len(ahead) > 1 else (10**9, 0)
         return {
@@ -1481,7 +1471,10 @@ class Plugin:
             "next": (nxt or {}).get("Title"),
             "steps_left": len(ahead) + (0 if won or not wins else 1),
             "finish_rate": round(max(share(a) for a in wins), 1) if wins and players else None,
-            "stretch": stretch,
+            # % of the set's players with each story step, in order: the
+            # frontend's storyOdds works out "of players who got this far" and
+            # where most players who quit stop, as for Steam games
+            "chain": [round(share(a), 1) for a in steps] if players else [],
             "missable_left": len(missables),
             "missable_soon": sum(1 for a in missables if order(a) < soon_until),
         }

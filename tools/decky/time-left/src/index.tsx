@@ -33,7 +33,7 @@ interface Estimate {
     // the set's Progression achievements as story steps (backend _ra_story)
     story?: {
       done: number; total: number; next?: string; steps_left: number; finish_rate?: number | null;
-      stretch?: "ahead" | "behind" | null; missable_left: number; missable_soon: number;
+      chain?: number[]; missable_left: number; missable_soon: number;
     } | null;
   } | null;
   momentum?: number; // minutes played in the last 14 days, recent ones weighing more
@@ -75,7 +75,12 @@ interface Ranked {
   nextStep?: string; // name of the next story achievement most players reach
   minutesToNext?: number; // hours left / story steps left
   finishRate?: number; // % of players with the "beat the game" achievement
-  stretch?: "ahead" | "behind"; // the biggest player drop-off between story steps
+  // storyOdds, from each story step's share of players:
+  finishChance?: number; // % of players with your latest story step who finish
+  aheadOf?: number; // % of players without your latest story step
+  nextReach?: number; // % of players with the next step
+  quitHours?: number; // by about this many hours half of the players who quit have stopped
+  pastQuit?: boolean; // you're past that point
   endingEarned?: boolean; // a lower-confidence "beat the game" achievement earned: finished?
   missableSoon?: number; // RetroAchievements: missable achievements before the step after next
   missableLeft?: number;
@@ -410,11 +415,34 @@ const libraryLine = () => {
 
 // The achievement labels for one Steam game against the achievements earned:
 // story steps done / total, the next step (the unearned one most players
-// have), the "beat the game" achievement's share of players, where the
-// biggest drop-off between story steps lies, and whether a "beat the game"
-// achievement is earned. Games the dataset doesn't cover get undefined.
+// have), the "beat the game" achievement's share of players, each story
+// step's share (for storyOdds), and whether a "beat the game" achievement is
+// earned. Games the dataset doesn't cover get undefined.
 const LABEL_AUTO_FINISH = 0.8; // dataset readme: act alone only at >= 0.8
-const DROP_OFF_POINTS = 8; // a fall of this many % of players between two steps
+const QUIT_MIN_POINTS = 10; // below this drop from first step to the end, no quit point
+// Players' odds from each story step's share of players (chain, in order),
+// the share who finish, the game's length and your hours: of the players who
+// got as far as you, how many finish; how far ahead of everyone you are;
+// and by about how many hours half of the players who quit have stopped
+// (steps assumed evenly spread over HowLongToBeat's length).
+function storyOdds(chain: number[], done: number, finish: number | undefined, hours: number, played: number) {
+  if (!chain.length) return {};
+  const here = done > 0 ? chain[done - 1] : undefined;
+  const out: Pick<Ranked, "finishChance" | "aheadOf" | "nextReach" | "quitHours" | "pastQuit"> = {
+    finishChance: here && finish ? Math.min(100, (100 * finish) / here) : undefined,
+    aheadOf: here !== undefined ? 100 - here : undefined,
+    nextReach: done < chain.length ? chain[done] : undefined,
+  };
+  const points = finish !== undefined ? [...chain, finish] : chain;
+  const drop = points[0] - points[points.length - 1];
+  if (drop >= QUIT_MIN_POINTS && hours > 0) {
+    // the first step by which half of the eventual quitters are gone
+    const q = points.findIndex((p) => points[0] - p >= drop / 2);
+    out.quitHours = (hours * (q + 1)) / (points.length + 1);
+    out.pastQuit = done >= q + 1 || played >= out.quitHours;
+  }
+  return out;
+}
 const autoFinishQueue = new Set<number>();
 function labelInfo(appid: number, est: Estimates) {
   const lab = est.labels?.[appid];
@@ -428,12 +456,6 @@ function labelInfo(appid: number, est: Estimates) {
   const ordered = [...lab.story].sort((x, y) => pct(y) - pct(x)); // roughly the order players reach them
   const done = ordered.filter((id) => ach.got.has(id)).length;
   const next = ordered.find((id) => !ach.got.has(id));
-  // biggest fall between neighbouring steps; passed once the step after it is earned
-  let at = -1, fall = 0;
-  for (let i = 0; i + 1 < ordered.length; i++)
-    if (pct(ordered[i]) - pct(ordered[i + 1]) > fall) (fall = pct(ordered[i]) - pct(ordered[i + 1])), (at = i);
-  const stretch: Ranked["stretch"] =
-    fall < DROP_OFF_POINTS ? undefined : done >= at + 2 ? "behind" : at + 1 - done <= 1 ? "ahead" : undefined;
   const rates = finishIds.map(pct).filter((p) => p > 0);
   return {
     storyDone: done,
@@ -442,7 +464,7 @@ function labelInfo(appid: number, est: Estimates) {
     nextStep: next ? ach.names[next] ?? next : undefined,
     stepsLeft: ordered.length - done + (earnedFinish.length ? 0 : finishIds.length ? 1 : 0),
     finishRate: rates.length ? Math.max(...rates) : undefined,
-    stretch,
+    chain: lab.story.length && Object.keys(lab.percent).length ? ordered.map(pct) : [],
     // asked until answered: "Finished" removes the game, "Still playing" sets extended
     endingEarned: earnedFinish.length > 0 && !sure && est.extended?.[appid] === undefined,
   };
@@ -462,7 +484,7 @@ function raInfo(e?: Estimate) {
     nextStep: s.next,
     stepsLeft: s.steps_left,
     finishRate: s.finish_rate ?? undefined,
-    stretch: s.stretch ?? undefined,
+    chain: s.chain ?? [],
     endingEarned: false,
     missableSoon: s.missable_soon,
     missableLeft: s.missable_left,
@@ -543,7 +565,7 @@ function rank(): { story: Ranked[]; endless: Ranked[] } {
         minutesToNext:
           lab && lab.stepsLeft > 0 && !overdue ? (hltb * (1 - progress) * 60) / lab.stepsLeft : undefined,
         finishRate: lab?.finishRate,
-        stretch: lab?.stretch,
+        ...(lab ? storyOdds(lab.chain, lab.storyDone, lab.finishRate, hltb, minutes / 60) : {}),
         endingEarned: lab?.endingEarned,
         missableSoon: lab?.missableSoon,
         missableLeft: lab?.missableLeft,
@@ -875,14 +897,26 @@ function statsLine(appid: number): string[] {
   else if (r?.overdue) parts.push("Past the estimate · finished?");
   else if (r?.hoursLeft !== undefined) parts.push(`About ${hours(r.hoursLeft)} left · ${Math.round((r.progress ?? 0) * 100)}%`);
   else if (state.endless.some((x) => x.appid === appid)) parts.push("Endless");
-  // From the achievement labels: the story so far, the next step and how
-  // long it should take, how many players ever finish, the hardest stretch.
+  // From the story achievements (labels / RetroAchievements): the story so
+  // far, the next step (how long, how many players reach it), and the odds:
+  // of players who got this far, how many finish; how far ahead you are;
+  // where most players who quit stop.
   if (r?.storyTotal) parts.push(`Story ${r.storyDone ?? 0}/${r.storyTotal}`);
   if (r?.nextStep)
-    parts.push(`Next: ${r.nextStep}${r.minutesToNext !== undefined ? ` · ~${hours(r.minutesToNext / 60)}` : ""}`);
-  if (r?.finishRate !== undefined) parts.push(`${Math.round(r.finishRate)}% of players finish`);
-  if (r?.stretch === "ahead") parts.push("Hard part ahead");
-  else if (r?.stretch === "behind") parts.push("Past the hardest stretch");
+    parts.push(
+      `Next: ${r.nextStep}` +
+        (r.minutesToNext !== undefined ? ` · ~${hours(r.minutesToNext / 60)}` : "") +
+        (r.nextReach !== undefined ? ` · ${Math.round(r.nextReach)}% reach it` : ""),
+    );
+  if (r?.finishChance !== undefined) parts.push(`${Math.round(r.finishChance)}% who got this far finish`);
+  else if (r?.finishRate !== undefined) parts.push(`${Math.round(r.finishRate)}% of players finish`);
+  if (r?.aheadOf !== undefined && r.aheadOf >= 1) parts.push(`Further than ${Math.round(r.aheadOf)}% of players`);
+  if (r?.quitHours !== undefined)
+    parts.push(
+      r.pastQuit
+        ? `Most who quit stop by ~${hours(r.quitHours)} · you're past it`
+        : `Most who quit stop before ~${hours(r.quitHours)}`,
+    );
   // RetroAchievements sets flag missable achievements: warn before they pass
   if (r?.missableSoon) parts.push(`${r.missableSoon} missable${r.missableSoon === 1 ? "" : "s"} coming up`);
   else if (r?.missableLeft) parts.push(`${r.missableLeft} missable${r.missableLeft === 1 ? "" : "s"} left`);
