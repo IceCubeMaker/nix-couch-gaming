@@ -881,7 +881,9 @@ def run_solo(rom, prep):
            "WIDEMELON_VIEW_WIDTH": str(256 if wide == "off" else screens.WIDE_WIDTH),
            "WIDEMELON_WIDE_SCREEN": "top" if wide == "off" else wide}
     camera = screens.camera_for("nds", rom)
-    if camera:
+    if camera == "auto":
+        env["WIDEMELON_CAMERA"] = "auto"
+    elif camera:
         env["WIDEMELON_DEPTH"], env["WIDEMELON_TILT"] = (str(v) for v in camera)
 
     backdrop = start_backdrop()

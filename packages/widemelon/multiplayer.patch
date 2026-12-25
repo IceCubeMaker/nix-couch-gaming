@@ -58,7 +58,7 @@ index d16ce3e..413433c 100644
      // generate mosaic lookup texture
  
 diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
-index 9c29b15..242fbf1 100644
+index 9c29b15..c055d1c 100644
 --- a/src/GPU3D.cpp
 +++ b/src/GPU3D.cpp
 @@ -19,6 +19,8 @@
@@ -183,16 +183,50 @@ index 9c29b15..242fbf1 100644
  void GPU3D::SubmitPolygon() noexcept
  {
      Vertex clippedvertices[10];
-@@ -944,6 +1045,8 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -944,6 +1045,42 @@ void GPU3D::SubmitPolygon() noexcept
      int nverts = PolygonMode & 0x1 ? 4:3;
      int prev, next;
  
++    // solid surfaces of a scene seen in perspective (not menus, not shadows)
++    if (Camera.Auto && !Between.Sending && Camera.Pieces.size() < 6144 && ((CurPolygonAttr >> 16) & 0x1F) == 31 && (CurPolygonAttr & 0x30) != 0x30
++        && (ProjMatrix[3] != 0 || ProjMatrix[7] != 0 || ProjMatrix[11] != 0))
++    {
++        auto& piece = Camera.Pieces.emplace_back();
++        const auto length = [&](int row) { return std::sqrt((float)ProjMatrix[row]*ProjMatrix[row] + (float)ProjMatrix[4+row]*ProjMatrix[4+row] + (float)ProjMatrix[8+row]*ProjMatrix[8+row]); };
++        const float away = length(3);
++        piece.Wide = away / std::max(length(0), 1.f); piece.High = away / std::max(length(1), 1.f);
++        piece.Corners = nverts;
++        piece.Sides = (CurPolygonAttr >> 6) & 3;
++        piece.Key = ((u64)TexParam << 32 | TexPalette) * 0x9E3779B97F4A7C15ull;
++        for (int i = 0; i < nverts; i++)
++        {
++            for (int k = 0; k < 3; k++) piece.P[i][k] = (float)TempVertexBuffer[i].Own[k == 2 ? 3 : k] / 4096.f;
++            const s16* m = TempVertexBuffer[i].Model;
++            piece.Key = (piece.Key ^ ((u64)(u16)m[0] | (u64)(u16)m[1] << 16 | (u64)(u16)m[2] << 32 | (u64)i << 48)) * 0x9FB21C651E98DF25ull;
++            piece.Key ^= piece.Key >> 29;
++        }
++    }
++
++    // The tail of a speech bubble and the like: shapes held flat right in front of the camera,
++    // fitted to the 2D box they belong to. They stay where the game put them.
++    if (Camera.On() && !Between.Sending)
++    {
++        const float near = Camera.Focus[NDS.GPU.ScreenSwap ? 1 : 0] * 4096.f * 0.4f;
++        bool front = near > 0.f;
++        for (int i = 0; i < nverts; i++) front &= TempVertexBuffer[i].Own[3] < near && std::abs(TempVertexBuffer[i].Own[3] - TempVertexBuffer[0].Own[3]) < near * 0.005f;
++        if (front)
++            for (int i = 0; i < nverts; i++)
++            {
++                memcpy(TempVertexBuffer[i].Position, TempVertexBuffer[i].Own, sizeof(TempVertexBuffer[i].Own));
++                TempVertexBuffer[i].Position[0] = WideMelon::ProjectX(TempVertexBuffer[i].Position[0]);
++            }
++    }
 +    if (Between.Wanted && !Between.Sending) RecordPolygon(nverts);
 +
      // submitting a polygon starts the polygon pipeline
      // noting that for now we are only reserving one vertex slot
      // further slots only get reserved if the polygon makes it through culling/clipping
-@@ -988,6 +1091,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -988,6 +1125,7 @@ void GPU3D::SubmitPolygon() noexcept
      {
          if (!(CurPolygonAttr & (1<<7)))
          {
@@ -200,7 +234,7 @@ index 9c29b15..242fbf1 100644
              LastStripPolygon = NULL;
              return;
          }
-@@ -996,6 +1100,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -996,6 +1134,7 @@ void GPU3D::SubmitPolygon() noexcept
      {
          if (!(CurPolygonAttr & (1<<6)))
          {
@@ -208,7 +242,7 @@ index 9c29b15..242fbf1 100644
              LastStripPolygon = NULL;
              return;
          }
-@@ -1076,7 +1181,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1076,7 +1215,7 @@ void GPU3D::SubmitPolygon() noexcept
  
      // reject the polygon if it's not going to fit in polygon/vertex RAM
  
@@ -217,7 +251,7 @@ index 9c29b15..242fbf1 100644
      {
          LastStripPolygon = NULL;
          DispCnt |= (1<<13);
-@@ -1194,6 +1299,20 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1194,6 +1333,20 @@ void GPU3D::SubmitPolygon() noexcept
      poly->NumVertices = 0;
  
      poly->Attr = CurPolygonAttr;
@@ -238,10 +272,11 @@ index 9c29b15..242fbf1 100644
      poly->TexParam = TexParam;
      poly->TexPalette = TexPalette;
  
-@@ -1351,8 +1470,11 @@ void GPU3D::SubmitVertex() noexcept
+@@ -1351,8 +1504,12 @@ void GPU3D::SubmitVertex() noexcept
      vertextrans->Position[2] = (vertex[0]*ClipMatrix[2] + vertex[1]*ClipMatrix[6] + vertex[2]*ClipMatrix[10] + vertex[3]*ClipMatrix[14]) >> 12;
      vertextrans->Position[3] = (vertex[0]*ClipMatrix[3] + vertex[1]*ClipMatrix[7] + vertex[2]*ClipMatrix[11] + vertex[3]*ClipMatrix[15]) >> 12;
  
++    memcpy(vertextrans->Own, vertextrans->Position, sizeof(vertextrans->Own));
 +    if (Camera.On() || Join.Span > 1.f) MoveCamera(vertextrans->Position);
      vertextrans->Position[0] = WideMelon::ProjectX(vertextrans->Position[0]);
  
@@ -250,7 +285,7 @@ index 9c29b15..242fbf1 100644
      // this probably shouldn't be.
      // the way color is handled during clipping needs investigation. TODO
      vertextrans->Color[0] = (VertexColor[0] << 12) + 0xFFF;
-@@ -1481,6 +1603,13 @@ void GPU3D::CalculateLighting() noexcept
+@@ -1481,6 +1638,13 @@ void GPU3D::CalculateLighting() noexcept
              // convert dot to signed 11 bit int
              // then we truncate the result of the multiplications to an unsigned 20 bits before adding to the vtx color
              s32 diffdot = (dot << 21) >> 21;
@@ -264,7 +299,7 @@ index 9c29b15..242fbf1 100644
              vtxbuff[0] += (MatDiffuse[0] * LightColor[i][0] * diffdot) & 0xFFFFF;
              vtxbuff[1] += (MatDiffuse[1] * LightColor[i][1] * diffdot) & 0xFFFFF;
              vtxbuff[2] += (MatDiffuse[2] * LightColor[i][2] * diffdot) & 0xFFFFF;
-@@ -1576,6 +1705,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
+@@ -1576,6 +1740,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
          cube[i].Position[3] = ((s64)x*ClipMatrix[3] + (s64)y*ClipMatrix[7] + (s64)z*ClipMatrix[11] + (s64)0x1000*ClipMatrix[15]) >> 12;
      }
  
@@ -272,7 +307,7 @@ index 9c29b15..242fbf1 100644
      for (auto& v : cube) v.Position[0] = WideMelon::ProjectX(v.Position[0]);
  
      // front face (-Z)
-@@ -2429,6 +2559,176 @@ bool YSort(Polygon* a, Polygon* b)
+@@ -2429,6 +2594,176 @@ bool YSort(Polygon* a, Polygon* b)
      return a->SortKey < b->SortKey;
  }
  
@@ -449,7 +484,7 @@ index 9c29b15..242fbf1 100644
  void GPU3D::VBlank() noexcept
  {
      if (GeometryEnabled)
-@@ -2439,27 +2739,21 @@ void GPU3D::VBlank() noexcept
+@@ -2439,27 +2774,22 @@ void GPU3D::VBlank() noexcept
              {
                  if (NumPolygons)
                  {
@@ -476,6 +511,7 @@ index 9c29b15..242fbf1 100644
                  RenderNumPolygons = NumPolygons;
                  RenderFrameIdentical = false;
 +                RenderHiddenFaces.swap(HiddenFaces);
++                if (Camera.Auto) { Camera.RenderPieces.swap(Camera.Pieces); Camera.Pieces.clear(); }
 +                WatchScreens();
 +                memcpy(RenderLight, LightSum, sizeof(RenderLight));
 +                memset(LightSum, 0, sizeof(LightSum));
@@ -488,7 +524,7 @@ index 9c29b15..242fbf1 100644
              }
              else
              {
-@@ -2491,6 +2785,30 @@ void GPU3D::VBlank() noexcept
+@@ -2491,6 +2821,30 @@ void GPU3D::VBlank() noexcept
              RenderClearAttr2 = ClearAttr2;
          }
  
@@ -520,27 +556,30 @@ index 9c29b15..242fbf1 100644
          {
              CurRAMBank = CurRAMBank?0:1;
 diff --git a/src/GPU3D.h b/src/GPU3D.h
-index fc9dafe..dcf394a 100644
+index fc9dafe..7655f50 100644
 --- a/src/GPU3D.h
 +++ b/src/GPU3D.h
-@@ -20,6 +20,8 @@
+@@ -19,7 +19,10 @@
+ #ifndef GPU3D_H
  #define GPU3D_H
  
++#include <algorithm>
  #include <array>
 +#include <cmath>
 +#include <vector>
  #include <memory>
  
  #include "Savestate.h"
-@@ -49,6 +51,7 @@ struct Vertex
+@@ -49,6 +52,8 @@ struct Vertex
      // WideMelon: Y with a 12-bit fractional part, so a polygon keeps its exact
      // height while it scrolls by fractions of a pixel
      s32 FineY;
 +    s16 Model[3];   // as the game sent it, before any matrix: the same in every frame
++    s32 Own[4];     // Position as the game's own camera has it, before ours is moved
  
      void DoSavestate(Savestate* file) noexcept;
  };
-@@ -61,6 +64,12 @@ struct Polygon
+@@ -61,6 +66,12 @@ struct Polygon
      s32 FinalZ[10];
      s32 FinalW[10];
      bool WBuffer;
@@ -553,7 +592,7 @@ index fc9dafe..dcf394a 100644
  
      u32 Attr;
      u32 TexParam;
-@@ -85,6 +94,15 @@ struct Polygon
+@@ -85,6 +96,15 @@ struct Polygon
      void DoSavestate(Savestate* file) noexcept;
  };
  
@@ -569,7 +608,7 @@ index fc9dafe..dcf394a 100644
  class Renderer3D;
  class NDS;
  
-@@ -317,6 +335,104 @@ public:
+@@ -317,6 +337,122 @@ public:
      u32 CurRAMBank = 0;
  
      std::array<Polygon*,2048> RenderPolygonRAM {};
@@ -586,7 +625,25 @@ index fc9dafe..dcf394a 100644
 +        // down on the scene. In a cutscene's level view it would turn the camera to the sky
 +        float FullNearer = 1.f, FullAngle = 0.f, FullZoom = 1.f, Strength = 0.f;
 +        bool Down = false;
-+        [[nodiscard]] bool Wanted() const { return FullNearer != 1.f || FullAngle != 0.f || FullZoom != 1.f; }
++        // WIDEMELON_CAMERA=auto: the renderer looks for the angle that shows the most of the
++        // scene, from every surface the game sends, also those that end up out of the picture
++        bool Auto = false;
++        // right, up, away; Wide and High make the first two as long as the third
++        // Key: the same surface in every picture. Sides: which of its two the game shows (1 back, 2 front)
++        struct Piece { float P[4][3], Wide, High; int Corners; u32 Sides; u64 Key; };
++        std::vector<Piece> Pieces, RenderPieces;
++        float Angle = 0.f;          // in use, radians
++        // (the lower it looks, the more depth: at 12 degrees 60% of the distance is left)
++        [[nodiscard]] static float NearerAt(float angle) { return 1.f - 0.4f * std::clamp(angle / 0.21f, 0.f, 1.f); }
++        void Turn(float angle, float zoom)
++        {
++            Angle = angle;
++            Nearer = NearerAt(angle);
++            Zoom = zoom;
++            TiltSin = std::sin(angle);
++            TiltCos = std::cos(angle);
++        }
++        [[nodiscard]] bool Wanted() const { return Auto || FullNearer != 1.f || FullAngle != 0.f || FullZoom != 1.f; }
 +        void Use(float strength)
 +        {
 +            Strength = strength;
@@ -675,7 +732,7 @@ index fc9dafe..dcf394a 100644
  
      u32 FlushRequest = 0;
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
-index ca10bff..477fe58 100644
+index ca10bff..158739a 100644
 --- a/src/GPU3D_OpenGL.cpp
 +++ b/src/GPU3D_OpenGL.cpp
 @@ -25,6 +25,8 @@
@@ -717,7 +774,7 @@ index ca10bff..477fe58 100644
  
      RenderShader[(int)wbuffer] = prog;
  
-@@ -136,6 +143,42 @@ bool GLRenderer3D::Init()
+@@ -136,6 +143,46 @@ bool GLRenderer3D::Init()
  {
      GLint uni_id;
  
@@ -745,6 +802,10 @@ index ca10bff..477fe58 100644
 +        GPU3D.Between.Wanted = frames && frames[0] == '1';
 +    }
 +    GPU3D.Join.Wanted = amount("WIDEMELON_JOIN", 0.f) > 0.f;
++    {
++        const char* camera = std::getenv("WIDEMELON_CAMERA");
++        GPU3D.Camera.Auto = camera && !strcmp(camera, "auto");
++    }
 +    GPU3D.Camera.FullNearer = 1.f - 0.5f * amount("WIDEMELON_DEPTH", 0.f);
 +    {
 +        const char* tilt = std::getenv("WIDEMELON_TILT");   // degrees
@@ -760,7 +821,7 @@ index ca10bff..477fe58 100644
      glEnable(GL_DEPTH_TEST);
      glEnable(GL_STENCIL_TEST);
  
-@@ -264,13 +307,15 @@ bool GLRenderer3D::Init()
+@@ -264,13 +311,15 @@ bool GLRenderer3D::Init()
      glGenVertexArrays(1, &VertexArrayID);
      glBindVertexArray(VertexArrayID);
      glEnableVertexAttribArray(0); // position
@@ -780,7 +841,7 @@ index ca10bff..477fe58 100644
  
      glGenBuffers(1, &IndexBufferID);
      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBufferID);
-@@ -293,6 +338,10 @@ bool GLRenderer3D::Init()
+@@ -293,6 +342,10 @@ bool GLRenderer3D::Init()
      glGenTextures(1, &AttrBufferTex);
      SetupDefaultTexParams(AttrBufferTex);
  
@@ -791,7 +852,7 @@ index ca10bff..477fe58 100644
      Parent.OutputTex3D = ColorBufferTex;
  
      glEnable(GL_BLEND);
-@@ -313,6 +362,13 @@ GLRenderer3D::~GLRenderer3D()
+@@ -313,6 +366,13 @@ GLRenderer3D::~GLRenderer3D()
      glDeleteTextures(1, &ColorBufferTex);
      glDeleteTextures(1, &DepthBufferTex);
      glDeleteTextures(1, &AttrBufferTex);
@@ -805,7 +866,7 @@ index ca10bff..477fe58 100644
  
      glDeleteVertexArrays(1, &VertexArrayID);
      glDeleteBuffers(1, &VertexBufferID);
-@@ -374,13 +430,25 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
+@@ -374,13 +434,25 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
      glBindTexture(GL_TEXTURE_2D, AttrBufferTex);
      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
  
@@ -833,7 +894,7 @@ index ca10bff..477fe58 100644
  
      glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
-@@ -574,6 +642,311 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
+@@ -574,6 +646,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
      *vptr++ = texlayer;
      *vptr++ = TextureWidth(poly->TexParam) | (TextureHeight(poly->TexParam) << 16);
  
@@ -903,6 +964,7 @@ index ca10bff..477fe58 100644
 +{
 +    Bodies.clear();
 +    BodyOf.assign(npolys, -1);
++    CrownOf.assign(npolys, {});
 +    if (Puff <= 0.f || SceneDistance <= 0.f) return;
 +
 +    // every upright picture as a whole, also where the screen's edge cuts it off: its places
@@ -910,6 +972,9 @@ index ca10bff..477fe58 100644
 +    struct Card { int Index; u64 Key; bool Turns; float Middle[3], Side[3], Up[3], Tex[2], TexSide[2], TexUp[2], Color[3], ColorUp[3], Width, Height; };
 +    static thread_local std::vector<Card> cards;
 +    cards.clear();
++    struct Leaf { int Index; float Middle[3]; };   // every cut-out piece, however it lies
++    static thread_local std::vector<Leaf> leaves;
++    leaves.clear();
 +    for (int i = 0; i < npolys; i++)
 +    {
 +        const Polygon* poly = polygons[i].PolyData;
@@ -922,9 +987,11 @@ index ca10bff..477fe58 100644
 +
 +        float p[10][3], uv[10][2];
 +        bool whole = n == 4, near = true;
++        leaves.push_back({i, {}});
 +        for (u32 v = 0; v < n; v++)
 +        {
 +            ViewPosition(poly, poly->Vertices[v], p[v]);
++            for (int k = 0; k < 3; k++) leaves.back().Middle[k] += p[v][k] / n;
 +            near &= p[v][2] > 0.f;
 +            whole &= !poly->Vertices[v]->Clipped;
 +            for (int k = 0; k < 2; k++) uv[v][k] = poly->Vertices[v]->TexCoords[k];
@@ -1020,6 +1087,28 @@ index ca10bff..477fe58 100644
 +            crossed |= std::fabs(same) < own.Width * other.Width * 0.93f;
 +        }
 +        Range& range = PictureRange[own.Key];
++        // a crown built from more pieces around the crossed ones is a model already: left as it is
++        if (crossed || range.Layered)
++        {
++            static thread_local std::vector<int> around;
++            around.clear();
++            const float tall = own.Height * own.Height;
++            for (const Leaf& leaf : leaves)
++            {
++                float off[3], high = 0.f, wide = 0.f;
++                for (int k = 0; k < 3; k++) { off[k] = leaf.Middle[k] - own.Middle[k]; high += off[k] * own.Up[k] / tall; }
++                for (int k = 0; k < 3; k++) { const float o = off[k] - own.Up[k] * high; wide += o * o; }
++                if (std::fabs(high) < 1.1f && wide < own.Width * own.Width * 0.64f) around.push_back(leaf.Index);
++            }
++            if (around.size() >= group.size() + 2) range.Layered = true;
++            if (range.Layered)
++            {
++                // but its leaves are lit together, as one round crown: middle, and how large
++                const std::array<float, 4> crown = {own.Middle[0] - own.Up[0] * 0.4f, own.Middle[1] - own.Up[1] * 0.4f, own.Middle[2] - own.Up[2] * 0.4f, own.Width};
++                for (const int leaf : around) CrownOf[leaf] = crown;
++                continue;
++            }
++        }
 +        if (crossed) range.Crossed = true;
 +        // (at the screen's edge only one of a tree's pictures may be left)
 +        if (!crossed && !range.Crossed && !own.Turns) continue;
@@ -1145,7 +1234,7 @@ index ca10bff..477fe58 100644
      return vptr;
  }
  
-@@ -590,6 +963,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -590,6 +995,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
      GLuint curtexid = 0;
      u32 curtexlayer = (u32)-1;
  
@@ -1162,7 +1251,7 @@ index ca10bff..477fe58 100644
      for (int i = 0; i < npolys; i++)
      {
          RendererPolygon* rp = &polygons[i];
-@@ -607,6 +990,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -607,6 +1022,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          u32 alpha = (polyattr >> 16) & 0x1F;
  
          u32 vtxattr = polyattr & 0x1F00C8F0;
@@ -1174,7 +1263,7 @@ index ca10bff..477fe58 100644
          if (poly->FacingView) vtxattr |= (1<<8);
          if (poly->WBuffer)    vtxattr |= (1<<9);
  
-@@ -673,6 +1061,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -673,6 +1093,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
  
          rp->TexID = curtexid;
          rp->TexRepeat = (poly->TexParam >> 16) & 0xF;
@@ -1216,7 +1305,7 @@ index ca10bff..477fe58 100644
  
          // WideMelon: widen solid surfaces such as terrain (see SeamOffsets).
          // Translucent and shadow polygons would blend twice where they overlap,
-@@ -685,6 +1108,236 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -685,6 +1140,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          if (closeSeams)
              SeamOffsets(poly, seam);
  
@@ -1385,6 +1474,41 @@ index ca10bff..477fe58 100644
 +            continue;
 +        }
 +
++        // A leaf of a treetop made of layers (see PlanBodies): as bright as a round crown is there
++        if (!CrownOf.empty() && CrownOf[i][3] > 0.f && vidx + poly->NumVertices < MaxVertices - 16384)
++        {
++            const auto& crown = CrownOf[i];
++            const float* sun = Scenes[GPU.ScreenSwap ? 1 : 0].Sun;
++            const bool lit = SunShadows > 0.f && FindSun && (sun[0] != 0.f || sun[1] != 0.f || sun[2] != 0.f);
++            const float wscale = (float)poly->FinalW[0] / poly->Vertices[0]->Position[3];
++            rp->PrimType = GL_TRIANGLES;
++            for (u32 j = 0; j < poly->NumVertices; j++)
++            {
++                const Vertex* vtx = poly->Vertices[j];
++                float view[3], color[3], length = 0.f, light = 0.f;
++                ViewPosition(poly, vtx, view);
++                for (int k = 0; k < 3; k++)
++                {
++                    const float out = view[k] - crown[k];
++                    length += out * out;
++                    light += out * (lit ? sun[k] * 0.6f + SceneUp[k] * 0.4f : SceneUp[k]);
++                }
++                light = length > 0.f ? light / std::sqrt(length) : 0.f;
++                for (int k = 0; k < 3; k++) color[k] = std::min((float)(vtx->FinalColor[k] >> 1) * (0.92f + 0.24f * light), 255.f);
++                const float tex[2] = {(float)vtx->TexCoords[0], (float)vtx->TexCoords[1]};
++                vptr = RoundedVertex(poly, view, color, tex, vtxattr | 8, curtexlayer, wscale, vptr);
++                if (j >= 2)
++                {
++                    IndexBuffer[iidx++] = vidx; IndexBuffer[iidx++] = vidx + j - 1; IndexBuffer[iidx++] = vidx + j;
++                    rp->NumIndices += 3;
++                }
++            }
++            vidx += poly->NumVertices;
++            rp->EdgeIndicesOffset = eidx;
++            rp->NumEdgeIndices = 0;
++            continue;
++        }
++
 +        // A picture cut out of its background gets a body (WIDEMELON_PUFF): copies behind it,
 +        // each cut narrower than the one before (3DRenderFS), like slices of something round.
 +        // Not on the ground, where the picture is the ground's.
@@ -1453,7 +1577,7 @@ index ca10bff..477fe58 100644
          // assemble vertices
          if (poly->Type == 1) // line
          {
-@@ -832,6 +1485,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -832,6 +1552,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  *vptr++ = curtexlayer;
                  *vptr++ = TextureWidth(texparam) | (TextureHeight(texparam) << 16);
  
@@ -1473,7 +1597,7 @@ index ca10bff..477fe58 100644
                  vidx++;
  
                  // build the final polygon
-@@ -863,6 +1529,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -863,6 +1596,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->EdgeIndicesOffset = eidx;
          rp->NumEdgeIndices = 0;
  
@@ -1511,7 +1635,7 @@ index ca10bff..477fe58 100644
          u32 vidx_cur = vidx_first;
          for (u32 j = 1; j < poly->NumVertices; j++)
          {
-@@ -876,6 +1573,29 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -876,6 +1640,29 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->NumEdgeIndices += 2;
      }
  
@@ -1541,12 +1665,19 @@ index ca10bff..477fe58 100644
      NumVertices = vidx;
      NumIndices = iidx;
      NumEdgeIndices = eidx - EdgeIndicesOffset;
-@@ -976,6 +1696,1458 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
+@@ -976,42 +1763,1720 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
      return numpolys;
  }
  
+-void GLRenderer3D::RenderSceneChunk(int y, int h)
 +void GLRenderer3D::ViewPosition(const Polygon* poly, const Vertex* vtx, float out[3])
-+{
+ {
+-    bool flags = GPU3D.RenderPolygonRAM[0]->WBuffer;
+-    UseRenderShader(flags);
+-
+-    //if (h != 192) glScissor(0, y<<ScaleFactor, 256<<ScaleFactor, h<<ScaleFactor);
+-
+-    GLboolean fogenable = (GPU3D.RenderDispCnt & (1<<7)) ? GL_TRUE : GL_FALSE;
 +    // from clip space: x and y by the field of view, w is the distance
 +    const float w = vtx->Position[3] / 4096.f;
 +    const bool flat = poly->ViewScale[0] == 0.f || w <= 0.f;
@@ -1554,7 +1685,10 @@ index ca10bff..477fe58 100644
 +    out[1] = flat ? 0.f : (vtx->Position[1] / 4096.f - poly->ViewShift * w) * poly->ViewScale[1];
 +    out[2] = flat ? 0.f : w;
 +}
-+
+ 
+-    // TODO: proper 'equal' depth test!
+-    // (has margin of +-0x200 in Z-buffer mode, +-0xFF in W-buffer mode)
+-    // for now we're using GL_LEQUAL to make it work to some extent
 +GLRenderer3D::Patch GLRenderer3D::MakePatch(const Polygon* poly, const Rounded& round, const u32 id[3]) const
 +{
 +    Patch patch;
@@ -1595,7 +1729,13 @@ index ca10bff..477fe58 100644
 +    }
 +    return patch;
 +}
-+
+ 
+-    // STENCIL BUFFER VALUES
+-    // 1111'1111 : background (clear plane)
+-    // 1111'1110 : shadow mask against background
+-    // 00pp'pppp : opaque polygon ID p
+-    // 01pp'pppp : translucent polygon ID p
+-    // 1___'____ : shadow mask
 +void GLRenderer3D::Patch::At(float v, float w, float out[3]) const
 +{
 +    const float u = 1.f - v - w;
@@ -1604,7 +1744,13 @@ index ca10bff..477fe58 100644
 +            + 3.f*(u*u*v*Edge[0][1][m] + u*u*w*Edge[0][2][m] + v*v*u*Edge[1][0][m] + v*v*w*Edge[1][2][m]
 +                   + w*w*u*Edge[2][0][m] + w*w*v*Edge[2][1][m]) + 6.f*u*v*w*Middle[m];
 +}
-+
+ 
+-    // POLYGON ID BASED RENDERING RULES
+-    // opaque polygons: polygon ID ignored
+-    // translucent polygons: if dst is opaque
+-    //                       OR if dst is translucent and polygon ID is different
+-    // shadow polygons: if (dst is opaque AND dst opaque polygon ID is different)
+-    //                  OR (dst is translucent and dst translucent polygon ID is different)
 +// Moves a point of the flat surface as far, seen from its middle, as the rim behind it moved
 +void GLRenderer3D::Plate::Bend(float view[3]) const
 +{
@@ -1633,7 +1779,8 @@ index ca10bff..477fe58 100644
 +    }
 +    memcpy(view, out, sizeof(out));
 +}
-+
+ 
+-    // pass 1: opaque pixels
 +// Moves a point that lies on a rounded face, as it was flat, to where that face is now
 +// (and if asked, its cartoon shade there)
 +bool GLRenderer3D::FollowSurface(float view[3], float reach, float* shade) const
@@ -1676,7 +1823,9 @@ index ca10bff..477fe58 100644
 +    for (int k = 0; k < 3; k++) view[k] = (view[k] + move[k]) * 0.9985f;
 +    return true;
 +}
-+
+ 
+-    glUniform1i(RenderModeULoc, RenderMode_Opaque);
+-    glLineWidth(1.0);
 +u32* GLRenderer3D::RoundedVertex(const Polygon* poly, const float view[3], const float color[3], const float tex[2],
 +                                 u32 vtxattr, u32 texlayer, float wscale, u32* vptr) const
 +{
@@ -1693,7 +1842,8 @@ index ca10bff..477fe58 100644
 +    else z = (u32)std::clamp(((poly->DepthScale + poly->DepthOffset / w) * 16384.f + 16383.f) * 512.f, 0.f, 16777215.f);
 +    u32 zshift = 0;
 +    while (z > 0xFFFF) { z >>= 1; zshift++; }
-+
+ 
+-    glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
 +    *vptr++ = x | (y << 16);
 +    *vptr++ = z | (neww << 16);
 +    *vptr++ = (u32)std::clamp(color[0], 0.f, 255.f) | ((u32)std::clamp(color[1], 0.f, 255.f) << 8)
@@ -1705,7 +1855,9 @@ index ca10bff..477fe58 100644
 +    memcpy(vptr, view, 3 * sizeof(float));
 +    return vptr + 3;
 +}
-+
+ 
+-    glDepthFunc(GL_LESS);
+-    glDepthMask(GL_TRUE);
 +namespace
 +{
 +// A hash table that is emptied for free every frame and never gives memory back
@@ -2449,6 +2601,225 @@ index ca10bff..477fe58 100644
 +    return true;
 +}
 +
++// The scene as it would look with the camera moved like this (see GPU3D::MoveCamera), drawn into
++// a coarse grid: how many blocks of space show a surface there, and how much stays empty.
++// middle: the blocks around the middle in the game's own view, where the player is; Kept: how
++// many of them can still be seen.
++// learn: look through the game's own camera at the DS's own screen, and remember what is seen there
++GLRenderer3D::View GLRenderer3D::LookFrom(float angle, float zoom, float focus, std::vector<u32>& middle, bool learn)
++{
++    constexpr int W = 64, H = 36;
++    static thread_local float nearest[W * H];
++    static thread_local u32 block[W * H];
++    static thread_local int whose[W * H];
++    static thread_local std::vector<int> covers;    // learning: cells it would fill if nothing hid it
++    std::fill_n(nearest, W * H, 0.f);
++    std::fill_n(block, W * H, 0u);
++    std::fill_n(whose, W * H, -1);
++    const auto& pieces = GPU3D.Camera.RenderPieces;
++    if (learn) covers.assign(pieces.size(), 0);
++
++    const struct { float Nearer, Zoom, TiltSin, TiltCos; } camera = {GPU3D.Camera.NearerAt(angle), zoom, std::sin(angle), std::cos(angle)};
++    const float wider = camera.Nearer * camera.Zoom, wide = learn ? 1.f : WideMelon::Width() / 256.f, size = focus * 0.07f, close = focus * 0.08f;
++    for (int number = 0; number < (int)pieces.size(); number++)
++    {
++        const auto& piece = pieces[number];
++        // every corner: place in the picture, distance, and its own place in space
++        struct Corner { float X, Y, Away, At[3]; } corner[4], cut[6];
++        for (int i = 0; i < piece.Corners; i++)
++        {
++            Corner& c = corner[i];
++            const float up = piece.P[i][1] * piece.High, away = piece.P[i][2] - focus;
++            c.At[0] = piece.P[i][0] * piece.Wide; c.At[1] = up; c.At[2] = piece.P[i][2];
++            c.X = piece.P[i][0] * wider / wide;
++            c.Y = (up * camera.TiltCos - away * camera.TiltSin) / piece.High * wider;
++            c.Away = up * camera.TiltSin + away * camera.TiltCos + focus * camera.Nearer;
++        }
++        {
++            // turned away: the game doesn't draw it (a room's ceiling), as in GPU3D::SubmitPolygon
++            const Corner &a = corner[0], &b = corner[1], &c = corner[2];
++            const float ax = a.X - b.X, ay = a.Y - b.Y, aw = a.Away - b.Away, cx = c.X - b.X, cy = c.Y - b.Y, cw = c.Away - b.Away;
++            const float side = b.X * (ay * cw - aw * cy) + b.Y * (aw * cx - ax * cw) + b.Away * (ax * cy - ay * cx);
++            if (!(piece.Sides & (side < 0.f ? 2 : 1))) continue;
++        }
++        int n = 0;
++        for (int i = 0; i < piece.Corners; i++)
++        {
++            const Corner &a = corner[i], &b = corner[(i + 1) % piece.Corners];
++            if (a.Away >= close) cut[n++] = a;
++            if ((a.Away >= close) != (b.Away >= close))
++            {
++                const float t = (close - a.Away) / (b.Away - a.Away);
++                Corner& c = cut[n++];
++                c.X = a.X + (b.X - a.X) * t; c.Y = a.Y + (b.Y - a.Y) * t; c.Away = close;
++                for (int k = 0; k < 3; k++) c.At[k] = a.At[k] + (b.At[k] - a.At[k]) * t;
++            }
++            if (n >= 5) break;
++        }
++        for (int i = 2; i < n; i++)
++        {
++            const Corner* t[3] = {&cut[0], &cut[i - 1], &cut[i]};
++            float x[3], y[3], over[3];
++            for (int k = 0; k < 3; k++)
++            {
++                over[k] = 1.f / t[k]->Away;
++                x[k] = (t[k]->X * over[k] + 1.f) * 0.5f * W;
++                y[k] = (1.f - t[k]->Y * over[k]) * 0.5f * H;
++            }
++            const float area = (x[1]-x[0]) * (y[2]-y[0]) - (x[2]-x[0]) * (y[1]-y[0]);
++            if (std::fabs(area) < 1e-4f) continue;
++            const int x0 = std::max((int)std::floor(std::min({x[0], x[1], x[2]}) + 0.5f), 0), x1 = std::min((int)std::ceil(std::max({x[0], x[1], x[2]}) - 0.5f), W);
++            const int y0 = std::max((int)std::floor(std::min({y[0], y[1], y[2]}) + 0.5f), 0), y1 = std::min((int)std::ceil(std::max({y[0], y[1], y[2]}) - 0.5f), H);
++            for (int py = y0; py < y1; py++)
++                for (int px = x0; px < x1; px++)
++                {
++                    const float cx = px + 0.5f, cy = py + 0.5f;
++                    const float b1 = ((cx-x[0]) * (y[2]-y[0]) - (x[2]-x[0]) * (cy-y[0])) / area;
++                    const float b2 = ((x[1]-x[0]) * (cy-y[0]) - (cx-x[0]) * (y[1]-y[0])) / area;
++                    const float b0 = 1.f - b1 - b2;
++                    if (b0 < 0.f || b1 < 0.f || b2 < 0.f) continue;
++                    const float w0 = b0 * over[0], w1 = b1 * over[1], w2 = b2 * over[2], near = w0 + w1 + w2;
++                    if (learn) covers[number]++;
++                    if (near <= nearest[py * W + px]) continue;
++                    nearest[py * W + px] = near;
++                    whose[py * W + px] = number;
++                    float at[3];
++                    for (int k = 0; k < 3; k++) at[k] = (t[0]->At[k] * w0 + t[1]->At[k] * w1 + t[2]->At[k] * w2) / near;
++                    // (1: the sky and far mountains, neither a block nor empty)
++                    if (at[2] > focus * 5.f) { block[py * W + px] = 1; continue; }
++                    u32 key = 1;
++                    for (int k = 0; k < 3; k++) key = key << 10 | ((u32)(int)(std::floor(at[k] / size) + 512.f) & 0x3FF);
++                    block[py * W + px] = key;
++                }
++        }
++    }
++
++    View view;
++    if (learn)
++    {
++        if (Shown.size() > 200000) Shown.clear();
++        for (const int number : whose) if (number >= 0) Shown[pieces[number].Key] = 255;
++        // large enough to be noticed, and yet nowhere to be seen
++        for (int number = 0; number < (int)pieces.size(); number++)
++            if (covers[number] >= 4) { u8& times = Shown[pieces[number].Key]; if (times < 250) times++; }
++    }
++    else
++    {
++        // what the DS showed counts double, what it always hid not at all
++        for (int i = 0; i < W * H; i++)
++        {
++            if (block[i] <= 1 || whose[i] < 0) continue;
++            const auto known = Shown.find(pieces[whose[i]].Key);
++            if (known == Shown.end() || known->second < 4) continue;
++            if (known->second == 255) block[i] |= 1u << 31;
++            else { block[i] = 1; view.Hidden++; }
++        }
++    }
++    if (learn)
++    {
++        middle.clear();
++        std::vector<std::pair<float, float>> places;    // away, up
++        for (int py = H * 3 / 8; py < H * 5 / 8; py++) for (int px = W * 2 / 5; px < W * 3 / 5; px++)
++        {
++            const int i = py * W + px;
++            if (block[i] <= 1) continue;
++            middle.push_back(block[i]);
++            const float away = 1.f / nearest[i];
++            places.emplace_back(away, (1.f - (py + 0.5f) * 2.f / H) * away * pieces[whose[i]].High);
++        }
++        Choice.Follow[0] = Choice.Follow[1] = 0.f;
++        if (!places.empty())
++        {
++            std::nth_element(places.begin(), places.begin() + places.size() / 2, places.end());
++            Choice.Follow[0] = places[places.size() / 2].second; Choice.Follow[1] = places[places.size() / 2].first;
++        }
++        std::sort(middle.begin(), middle.end());
++        middle.erase(std::unique(middle.begin(), middle.end()), middle.end());
++    }
++    std::sort(block, block + W * H);
++    int kept = 0;
++    for (int i = 0; i < W * H;)
++    {
++        int end = i;
++        while (end < W * H && block[end] == block[i]) end++;
++        if (block[i] == 0) view.Empty = end - i;
++        else if (block[i] > 1)
++        {
++            if (end - i >= 2) view.Blocks += block[i] >> 31 ? 2 : 1;    // (a single cell is too small to make anything out)
++            kept += (block[i] >> 31) && std::binary_search(middle.begin(), middle.end(), block[i] & 0x7FFFFFFF);
++        }
++        i = end;
++    }
++    view.Kept = middle.empty() ? 1.f : (float)kept / middle.size();
++    return view;
++}
++
++// One angle is tried per picture, so this costs next to nothing; after a round the best one
++// wins if it shows clearly more than the one in use, twice in a row. The camera glides there.
++void GLRenderer3D::ChooseCamera(float focus, bool down)
++{
++    static constexpr float angles[Angles] = {0.f, 4.f, 8.f, 12.f, 16.f, -4.f, -8.f}, zooms[Zooms] = {1.f, 0.93f, 0.86f, 0.79f};
++    // how large the followed thing is then, compared with the game's own picture
++    const auto size = [&](float angle, float zoom) {
++        const float away = Choice.Follow[0] * std::sin(angle) + (Choice.Follow[1] - focus) * std::cos(angle) + focus * GPU3D.Camera.NearerAt(angle);
++        return Choice.Follow[1] > 0.f && away > 0.f ? GPU3D.Camera.NearerAt(angle) * zoom * Choice.Follow[1] / away : zoom;
++    };
++    auto& camera = GPU3D.Camera;
++    if (!down || focus <= 0.f) { Choice.Next = Choice.Chosen = Choice.Wins = 0; }
++    else if (!GPU3D.Camera.RenderPieces.empty())
++    {
++        // somewhere else: all to be looked at again
++        if (Choice.Focus <= 0.f || focus > Choice.Focus * 1.6f || focus < Choice.Focus / 1.6f) Choice.Next = Choice.Wins = 0;
++        Choice.Focus = focus;
++        const int now = Choice.Next++;
++        if (now == 0)
++        {
++            const auto before = Choice.Middle;
++            LookFrom(0.f, 1.f, focus, Choice.Middle, true);
++            std::vector<u32> still;
++            std::set_intersection(before.begin(), before.end(), Choice.Middle.begin(), Choice.Middle.end(), std::back_inserter(still));
++            if (!Choice.Turned && still.size() * 10 < before.size() * 7) Choice.Turning = std::max(Choice.Turning - Angles * Zooms, 0);
++            Choice.Turned = false;
++        }
++        Choice.Seen[now] = LookFrom(angles[now % Angles] * 3.14159265f / 180.f, zooms[now / Angles], focus, Choice.Middle, false);
++        if (Choice.Next == Angles * Zooms)
++        {
++            Choice.Next = 0;
++            float score[Angles * Zooms];
++            int best = 0;
++            for (int i = 0; i < Angles * Zooms; i++)
++            {
++                const View& view = Choice.Seen[i];
++                // past the end of the world there is only black: that shows less, not more
++                const int empty = std::max(view.Empty - Choice.Seen[0].Empty, 0), hidden = std::max(view.Hidden - Choice.Seen[0].Hidden, 0);
++                score[i] = view.Blocks * (1.f - 0.003f * std::fabs(angles[i % Angles])) - 0.15f * empty - 2.f * hidden;
++                // out of the question: the player hidden, the back of the scenery, a hole in the world
++                if (view.Kept < 0.55f || hidden > 23 || empty > 280) score[i] = -1.f;
++                if (i && size(angles[i % Angles] * 3.14159265f / 180.f, zooms[i / Angles]) < LeastSize) score[i] = -1.f;
++                if (score[i] > score[best]) best = i;
++            }
++            Choice.Wins = best != Choice.Chosen && score[best] > score[Choice.Chosen] * 1.05f ? Choice.Wins + 1 : 0;
++            if (Choice.Wins >= 2 || score[Choice.Chosen] < 0.f) { Choice.Chosen = best; Choice.Wins = 0; }
++            if (static const bool tell = std::getenv("WIDEMELON_TELL_CAMERA") != nullptr; tell)
++            {
++                static int rounds = 0;
++                if (rounds++ % 8 == 0)
++                {
++                    printf("camera: best %.0f deg zoom %.2f, in use %.0f zoom %.2f size %.2f |", angles[best % Angles], zooms[best / Angles], angles[Choice.Chosen % Angles], zooms[Choice.Chosen / Angles],
++                        size(angles[Choice.Chosen % Angles] * 3.14159265f / 180.f, zooms[Choice.Chosen / Angles]));
++                    for (int i = 0; i < Angles * Zooms; i++) printf(" %.0f/%.2f: %d e%d h%d k%.2f", angles[i % Angles], zooms[i / Angles], Choice.Seen[i].Blocks, Choice.Seen[i].Empty, Choice.Seen[i].Hidden, Choice.Seen[i].Kept);
++                    printf("\n"); fflush(stdout);
++                }
++            }
++        }
++    }
++    const bool off = Choice.Turning > TurnsItself;
++    const float angle = off ? 0.f : angles[Choice.Chosen % Angles] * 3.14159265f / 180.f, zoom = off ? 1.f : zooms[Choice.Chosen / Angles];
++    const auto glide = [](float from, float to, float most) { const float step = (to - from) * 0.04f; return std::fabs(to - from) < most * 0.05f ? to : from + std::clamp(step, -most, most); };
++    const float nextangle = glide(camera.Angle, angle, 0.0035f), nextzoom = glide(camera.Zoom, zoom, 0.002f);
++    if (nextangle != camera.Angle || nextzoom != camera.Zoom) camera.Turn(nextangle, nextzoom);
++}
++
 +// How the camera turned since the last picture of this screen, from the scenery: the sides of a
 +// piece don't care where the camera is, only which way it looks. Moving things disagree with the
 +// rest, and count little, as they are small. False after a cut: hardly anything is seen again.
@@ -2825,6 +3196,12 @@ index ca10bff..477fe58 100644
 +    float* kept = Scenes[screen].Sun;
 +    float turn[3][3];
 +    const bool same = CameraTurn(screen, turn);
++    if (same && GPU3D.Camera.Auto)
++    {
++        // around the upright axis only: a world that rolls by underneath is no turn
++        const float around = std::fabs((turn[2][1] - turn[1][2]) * up[0] + (turn[0][2] - turn[2][0]) * up[1] + (turn[1][0] - turn[0][1]) * up[2]) * 0.5f;
++        if (around > 0.003f && around < 0.3f) { Choice.Turning = std::min(Choice.Turning + 6, 1200); Choice.Turned = true; }
++    }
 +    const bool first = (kept[0] == 0.f && kept[1] == 0.f && kept[2] == 0.f) || !same;
 +    if (first) SunSure[screen] = false;
 +    else
@@ -2997,18 +3374,47 @@ index ca10bff..477fe58 100644
 +    CurShaderID = -1;
 +}
 +
- void GLRenderer3D::RenderSceneChunk(int y, int h)
- {
-     bool flags = GPU3D.RenderPolygonRAM[0]->WBuffer;
-@@ -1009,6 +3181,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
-     glLineWidth(1.0);
- 
-     glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
++void GLRenderer3D::RenderSceneChunk(int y, int h)
++{
++    bool flags = GPU3D.RenderPolygonRAM[0]->WBuffer;
++    UseRenderShader(flags);
++
++    //if (h != 192) glScissor(0, y<<ScaleFactor, 256<<ScaleFactor, h<<ScaleFactor);
++
++    GLboolean fogenable = (GPU3D.RenderDispCnt & (1<<7)) ? GL_TRUE : GL_FALSE;
++
++    // TODO: proper 'equal' depth test!
++    // (has margin of +-0x200 in Z-buffer mode, +-0xFF in W-buffer mode)
++    // for now we're using GL_LEQUAL to make it work to some extent
++
++    // STENCIL BUFFER VALUES
++    // 1111'1111 : background (clear plane)
++    // 1111'1110 : shadow mask against background
++    // 00pp'pppp : opaque polygon ID p
++    // 01pp'pppp : translucent polygon ID p
++    // 1___'____ : shadow mask
++
++    // POLYGON ID BASED RENDERING RULES
++    // opaque polygons: polygon ID ignored
++    // translucent polygons: if dst is opaque
++    //                       OR if dst is translucent and polygon ID is different
++    // shadow polygons: if (dst is opaque AND dst opaque polygon ID is different)
++    //                  OR (dst is translucent and dst translucent polygon ID is different)
++
++    // pass 1: opaque pixels
++
++    glUniform1i(RenderModeULoc, RenderMode_Opaque);
++    glLineWidth(1.0);
++
++    glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
 +    if (Lighting()) glColorMaski(2, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++
++    glDepthFunc(GL_LESS);
++    glDepthMask(GL_TRUE);
  
-     glDepthFunc(GL_LESS);
-     glDepthMask(GL_TRUE);
-@@ -1044,6 +3217,13 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+     glBindVertexArray(VertexArrayID);
+ 
+@@ -1044,6 +3509,13 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
          i += RenderPolygonBatch(i);
      }
  
@@ -3022,7 +3428,7 @@ index ca10bff..477fe58 100644
      // if edge marking is enabled, mark all opaque edges
      // TODO BETTER EDGE MARKING!!! THIS SUCKS
      /*if (RenderDispCnt & (1<<5))
-@@ -1557,6 +3737,14 @@ void GLRenderer3D::RenderFrame()
+@@ -1557,6 +4029,14 @@ void GLRenderer3D::RenderFrame()
          glUniform1ui(ClearUniformLoc[3], fog);
      }
  
@@ -3037,7 +3443,7 @@ index ca10bff..477fe58 100644
      glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
      glBindVertexArray(ClearVertexArrayID);
      glDrawArrays(GL_TRIANGLES, 0, 2*3);
-@@ -1568,6 +3756,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1568,6 +4048,7 @@ void GLRenderer3D::RenderFrame()
          for (u32 i = 0; i < GPU3D.RenderNumPolygons; i++)
          {
              if (GPU3D.RenderPolygonRAM[i]->Degenerate) continue;
@@ -3045,7 +3451,7 @@ index ca10bff..477fe58 100644
  
              SetupPolygon(&PolygonList[npolys], GPU3D.RenderPolygonRAM[i]);
              if (firsttrans < 0 && GPU3D.RenderPolygonRAM[i]->Translucent)
-@@ -1578,12 +3767,47 @@ void GLRenderer3D::RenderFrame()
+@@ -1578,12 +4059,48 @@ void GLRenderer3D::RenderFrame()
          NumFinalPolys = npolys;
          NumOpaqueFinalPolys = firsttrans;
  
@@ -3071,10 +3477,11 @@ index ca10bff..477fe58 100644
 +                const float down = -(SceneUp[2] * camera.TiltCos - SceneUp[1] * camera.TiltSin);
 +                camera.Down = SceneFound && down > (camera.Down ? 0.26f : 0.33f);
 +                const bool turns = GPU3D.Join.Swaps == 0x5 || GPU3D.Join.Swaps == 0xA;  // 3D on both screens
-+                const float strength = turns ? 0.f : std::clamp(camera.Strength + (camera.Down ? 0.025f : -0.05f), 0.f, 1.f);
++                if (camera.Auto) ChooseCamera(focus, camera.Down && !turns);
++                const float strength = camera.Auto ? camera.Strength : turns ? 0.f : std::clamp(camera.Strength + (camera.Down ? 0.025f : -0.05f), 0.f, 1.f);
 +                if (strength != camera.Strength) camera.Use(strength);
 +                if (static const bool tell = std::getenv("WIDEMELON_TELL_CAMERA") != nullptr; tell)
-+                    if (static int frames = 0; ++frames % 60 == 0) { printf("camera: looks down %.2f, strength %.2f, turns %d\n", down, camera.Strength, turns); fflush(stdout); }
++                    if (static int frames = 0; ++frames % 60 == 0) { printf("camera: looks down %.2f, strength %.2f, turns %d, turns itself %d, angle %.1f zoom %.2f\n", down, camera.Strength, turns, Choice.Turning, camera.Angle * 57.3f, camera.Zoom); fflush(stdout); }
 +            }
 +        }
 +        {
@@ -3095,7 +3502,7 @@ index ca10bff..477fe58 100644
          // bind to access the index buffer
          glBindVertexArray(VertexArrayID);
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 9d99c0e..9c5b9ea 100644
+index 9d99c0e..59cd62c 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
 @@ -17,11 +17,14 @@
@@ -3134,7 +3541,7 @@ index 9d99c0e..9c5b9ea 100644
  
      int ScaleFactor {};
      bool BetterPolygons {};
-@@ -168,6 +173,163 @@ private:
+@@ -168,6 +173,179 @@ private:
      GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
  
      GLuint MainFramebuffer {};
@@ -3159,7 +3566,8 @@ index 9d99c0e..9c5b9ea 100644
 +    };
 +    std::vector<Body> Bodies;
 +    std::vector<int> BodyOf;        // per polygon, -1: none
-+    struct Range { float Low[2], High[2]; bool Crossed = false; };
++    std::vector<std::array<float, 4>> CrownOf;  // per polygon: the middle and width of the treetop it is a leaf of
++    struct Range { float Low[2], High[2]; bool Crossed = false, Layered = false; };
 +    std::unordered_map<u64, Range> PictureRange;    // what of a picture is shown when nothing is cut off
 +    std::unordered_map<u64, bool> FacesCamera;      // seen to turn along with the camera
 +    void PlanBodies(const RendererPolygon* polygons, int npolys);
@@ -3294,6 +3702,21 @@ index 9d99c0e..9c5b9ea 100644
 +    static void ViewPosition(const Polygon* poly, const Vertex* vtx, float out[3]);
 +    bool InitLighting();
 +    bool MeasureScene();
++    // The camera angle that shows the most: how many blocks of the scene can be seen from it
++    // Blocks: known ones count double. Hidden: how much shows what the DS never does
++    struct View { int Blocks = 0, Empty = 0, Hidden = 0; float Kept = 0.f; };
++    View LookFrom(float angle, float zoom, float focus, std::vector<u32>& middle, bool learn);
++    // Every surface of the scenery: was it ever seen through the game's own camera on the DS's
++    // screen (255), or how often it was in view there and something always hid it
++    std::unordered_map<u64, u8> Shown;
++    void ChooseCamera(float focus, bool down);
++    // What the camera follows (the middle of the game's own view: up, away) stays at least this large
++    static constexpr float LeastSize = 0.85f;
++    static constexpr int Angles = 7, Zooms = 4;
++    // Turning: above 60 the game turns its camera itself (a 3D platformer, a race): hands off.
++    // Goes down only while the scene moves by without a turn, not while the player stands still
++    static constexpr int TurnsItself = 60;
++    struct { int Next = 0, Chosen = 0, Wins = 0, Turning = 0; bool Turned = false; float Focus = 0.f, Follow[2] = {}; View Seen[Angles * Zooms]; std::vector<u32> Middle; } Choice;
 +    void ApplyLighting();
  };
  }
@@ -3370,12 +3793,13 @@ index 474245e..614454d 100644
      std::unordered_map<u64, TexCacheEntry> Cache;
  
 diff --git a/src/GPU3D_TexcacheOpenGL.cpp b/src/GPU3D_TexcacheOpenGL.cpp
-index 08c684b..e68408f 100644
+index 08c684b..eb79688 100644
 --- a/src/GPU3D_TexcacheOpenGL.cpp
 +++ b/src/GPU3D_TexcacheOpenGL.cpp
-@@ -1,11 +1,167 @@
+@@ -1,11 +1,168 @@
  #include "GPU3D_TexcacheOpenGL.h"
- 
++#include "SpriteShape.h"
++
 +#include <algorithm>
 +#include <atomic>
 +#include <condition_variable>
@@ -3392,7 +3816,7 @@ index 08c684b..e68408f 100644
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
-+
+ 
  namespace melonDS
  {
  
@@ -3541,7 +3965,7 @@ index 08c684b..e68408f 100644
      glGenTextures(1, &texarray);
      glBindTexture(GL_TEXTURE_2D_ARRAY, texarray);
      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-@@ -19,17 +175,226 @@ GLuint TexcacheOpenGLLoader::GenerateTexture(u32 width, u32 height, u32 layers)
+@@ -19,17 +176,238 @@ GLuint TexcacheOpenGLLoader::GenerateTexture(u32 width, u32 height, u32 layers)
      return texarray;
  }
  
@@ -3558,11 +3982,23 @@ index 08c684b..e68408f 100644
 +
 +    void Run()
 +    {
++        // A picture cut out of its background keeps every detail: no brush, that would blur its
++        // parts into each other (an eye is one or two texels). Some get a body (SpriteShape.h)
++        bool cutout = false;
++        if (Radius && HardAlpha)
++        {
++            size_t open = 0;
++            for (size_t i = 3; i < Texels.size(); i += 4) open += Texels[i] == 0;
++            cutout = open * 8 > size_t(Width) * Height;
++            if (cutout) Radius = 0;
++        }
 +        u8* large;
 +        int w, h;
 +        if (texfilter_run(Filter, Texels.data(), Width, Height, HardAlpha, &large, &w, &h))
 +        {
 +            if (Radius) Paint(large, w, h, Radius, Softness, HardAlpha);
++            static const bool shapes = [] { const char* v = std::getenv("WIDEMELON_SHAPES"); return !v || v[0] != '0'; }();
++            if (cutout && shapes && Width <= 128 && Height <= 128) SpriteShape::Shade(Texels.data(), Width, Height, large, w / Width);
 +            Texels.assign(large, large + size_t(w) * h * 4);
 +            Worked = true;
 +        }
@@ -4355,10 +4791,10 @@ index 0000000..eecefb4
 +}
 diff --git a/src/OpenGL_shaders/3DLightFS.glsl b/src/OpenGL_shaders/3DLightFS.glsl
 new file mode 100644
-index 0000000..a6d539d
+index 0000000..1c532f0
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DLightFS.glsl
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,166 @@
 +#version 140
 +// Ambient occlusion and sun shadows from the scene's view-space positions.
 +// r: light left by the occlusion, g: by the sun's shadow
@@ -4389,7 +4825,8 @@ index 0000000..a6d539d
 +    bool toon = here.w < 0.9;
 +    float packed_ = max((here.w - 0.6) / 0.002, 0.0) + 0.0005;
 +    float celLit = toon ? clamp(floor(packed_) / 99.0, 0.0, 1.0) : 1.0; // 0: in its own shade already
-+    float curved = toon ? fract(packed_) / 0.95 : clamp((here.w - 1.0) * 2.0, 0.0, 1.0);    // 1: edge-on to the camera
++    bool leaf = here.w > 1.55;      // one of a treetop's layers: its corners already carry a round crown's light
++    float curved = toon ? fract(packed_) / 0.95 : leaf ? 0.0 : clamp((here.w - 1.0) * 2.0, 0.0, 1.0);    // 1: edge-on to the camera
 +
 +    // the surface's direction, from the neighbours on the nearer side
 +    vec2 px = 1.0 / size;
@@ -4419,17 +4856,17 @@ index 0000000..a6d539d
 +            float len = length(v) + 1e-5;
 +            occlusion += max(dot(v / len, n) - 0.12, 0.0) * smoothstep(1.0, 0.0, len / reach);
 +        }
-+        occlusion = clamp(occlusion / float(COUNT) * 6.5 * uAmount.x, 0.0, 0.9) * (toon ? 0.12 : 1.0);
++        occlusion = clamp(occlusion / float(COUNT) * 6.5 * uAmount.x, 0.0, 0.9) * (toon ? 0.12 : leaf ? 0.3 : 1.0);
 +    }
 +
 +    float sun = 1.0, glow = 0.0;    // glow: how much sunlight falls here
 +    if (uAmount.z > 0.0)
 +    {
-+        float facing = dot(n, uSunDir);
++        float facing = leaf ? 0.25 : dot(n, uSunDir);
 +        // off the surface a little, so it doesn't shade itself
 +        vec3 from = here.xyz + n * uAmount.w * 0.006 + uSunDir * uAmount.w * 0.004;
 +        vec3 p = (uSun * vec4(from, 1.0)).xyz * 0.5 + 0.5;
-+        if (toon) p.z -= 0.035;     // only what other things cast: its own shade is in its bands
++        if (toon || leaf) p.z -= 0.035;     // only what other things cast: its own shade is in its bands
 +        vec2 edge = min(p.xy, 1.0 - p.xy);
 +        if (min(edge.x, edge.y) > 0.0 && p.z < 1.0)
 +        {
@@ -4525,7 +4962,7 @@ index 0000000..a6d539d
 +    oColor = vec4(1.0 - occlusion * place, toon ? sun : mix(1.0, sun, place), rim * place, glow * place);
 +}
 diff --git a/src/OpenGL_shaders/3DRenderFS.glsl b/src/OpenGL_shaders/3DRenderFS.glsl
-index cb7ad07..cac14e2 100644
+index cb7ad07..88ecd9a 100644
 --- a/src/OpenGL_shaders/3DRenderFS.glsl
 +++ b/src/OpenGL_shaders/3DRenderFS.glsl
 @@ -21,6 +21,8 @@ uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask
@@ -4678,14 +5115,15 @@ index cb7ad07..cac14e2 100644
      if (uRenderMode == 2)
      {
          oColor = vec4(0,0,0,1);
-@@ -100,6 +207,10 @@ void main()
+@@ -100,6 +207,11 @@ void main()
      else
      {
          vec4 col = FinalColor();
 +        col.rgb = min(col.rgb * bodyShade, 1.0);
 +        if ((fPolygonAttr.x & (1 << 10)) != 0 && oView.w > 0.0) 
 +            oView.w = 0.6 + 0.002 * (floor(celLit * 99.0) + 0.95 * clamp(fCurve, 0.0, 1.0)); // (two in one: how lit, how far curved away)
-+        else if (oView.w >= 1.0) oView.w = 1.0 + 0.5 * clamp(fCurve, 0.0, 1.0);
++        else if (oView.w >= 1.0) oView.w = (fPolygonAttr.x & ((1 << 13) | 8)) == 8 ? 1.6    // a leaf of a treetop
++                                          : 1.0 + 0.5 * clamp(fCurve, 0.0, 1.0);
          if (uRenderMode == 0)
          {
              // opaque pixels
@@ -4782,10 +5220,18 @@ index 0b48bca..a8ba6e8 100644
  
  foreach(SH_INPUT ${OPENGL_SHADER_FILES})
 diff --git a/src/OpenGL_shaders/FinalPassFS.glsl b/src/OpenGL_shaders/FinalPassFS.glsl
-index 64065c4..6bf10b1 100644
+index 64065c4..e33afea 100644
 --- a/src/OpenGL_shaders/FinalPassFS.glsl
 +++ b/src/OpenGL_shaders/FinalPassFS.glsl
-@@ -81,6 +81,14 @@ ivec3 MasterBrightness(ivec3 color, int brightmode, int evy)
+@@ -61,6 +61,7 @@ layout(std140) uniform ubFinalPassConfig
+ };
+ 
+ smooth in vec3 fTexcoord;
++flat in int vSides;   // 0: 2D covers the scene at the edges, nothing goes on beside it
+ 
+ out vec4 oTopColor;
+ out vec4 oBottomColor;
+@@ -81,6 +82,14 @@ ivec3 MasterBrightness(ivec3 color, int brightmode, int evy)
      return color;
  }
  
@@ -4800,7 +5246,7 @@ index 64065c4..6bf10b1 100644
  void main()
  {
      vec2 nativeCoord = vec2((fTexcoord.x - 0.5) * uWideRatio + 0.5, fTexcoord.y);
-@@ -115,6 +123,20 @@ void main()
+@@ -115,6 +124,20 @@ void main()
              col_main -= ((col_main * uWideBrightness.y + 7) >> 4);
      }
  
@@ -4821,6 +5267,311 @@ index 64065c4..6bf10b1 100644
      ivec3 output_main, output_sub;
  
      if (uDispModeA == 0)
+@@ -144,7 +167,7 @@ void main()
+         output_sub = col_sub.rgb;
+     }
+ 
+-    if (wing && !uWideScene) output_main = ivec3(0);
++    if (wing && (!uWideScene || vSides == 0)) output_main = ivec3(0);
+     if (wing) output_sub = ivec3(0);
+ 
+     if (uDispModeA != 0)
+diff --git a/src/OpenGL_shaders/FinalPassVS.glsl b/src/OpenGL_shaders/FinalPassVS.glsl
+index 230a917..482fed0 100644
+--- a/src/OpenGL_shaders/FinalPassVS.glsl
++++ b/src/OpenGL_shaders/FinalPassVS.glsl
+@@ -18,8 +18,41 @@ in vec2 vPosition;
+ 
+ smooth out vec3 fTexcoord;
+ 
++// WideMelon: whether the 3D scene goes on beside the DS's picture. Not when 2D covers it at the
++// picture's edges: a game drawn in 2D with 3D figures, or a flat picture shown in front
++uniform sampler2D WideInputTex;
++uniform sampler2D MainInputTexA;
++uniform bool uWideScene;
++uniform bool uWideOverlay;
++uniform float uWideRatio;
++uniform ivec2 uWideBrightness;
++flat out int vSides;
++
++bool ShowsScene(vec2 at)
++{
++    vec4 scene = textureLod(WideInputTex, vec2((at.x - 0.5) / uWideRatio + 0.5, at.y), 0.0);
++    if (scene.a < 0.02) return false;
++    float fade = float(uWideBrightness.y) / 16.0;
++    if (uWideBrightness.x == 2) scene.rgb += (1.0 - scene.rgb) * fade;
++    else if (uWideBrightness.x == 3) scene.rgb -= scene.rgb * fade;
++    vec3 off = abs(scene.rgb - textureLod(MainInputTexA, at, 0.0).rgb);
++    return max(off.r, max(off.g, off.b)) < 0.06;
++}
++
+ void main()
+ {
++    vSides = 1;
++    if (uWideScene && uWideRatio > 1.0 && !uWideOverlay)
++    {
++        int seen = 0;
++        for (int i = 0; i < 32; i++)
++        {
++            float y = (float(i) + 0.5) / 32.0;
++            if (ShowsScene(vec2(4.5 / 256.0, y))) seen++;
++            if (ShowsScene(vec2(251.5 / 256.0, y))) seen++;
++        }
++        vSides = seen >= 6 ? 1 : 0;
++    }
+     gl_Position = vec4(vPosition, 0, 1);
+     fTexcoord = (vPosition.xyy + 1) * vec3(0.5, 0.5, 0.375);
+ }
+diff --git a/src/SpriteShape.h b/src/SpriteShape.h
+new file mode 100644
+index 0000000..fcdd18b
+--- /dev/null
++++ b/src/SpriteShape.h
+@@ -0,0 +1,244 @@
++/*
++    Guesses the solid shape of a picture cut out of its background (a tree, a stump, a fruit)
++    and shades it like a cartoon: one lit tone, one shaded, a sharp edge between them.
++
++    Left alone unless there is good reason: walls, fences and signs are flat, figures with poses
++    and pictures with fine details (eyes, writing) are better as they were drawn.
++
++    WideMelon, GPLv3+
++*/
++#ifndef SPRITESHAPE_H
++#define SPRITESHAPE_H
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <vector>
++
++namespace melonDS::SpriteShape
++{
++
++using Field = std::vector<float>;
++enum Kind { Flat, Thin, Figure, Tree, Round };
++
++inline void Blur(Field& a, int w, int h, float reach)
++{
++    if (reach < 0.15f) return;
++    const int size = std::max((int)std::ceil(reach * 3.f), 1);
++    std::vector<float> kernel(size + 1);
++    float sum = 0.f;
++    for (int k = 0; k <= size; k++) { kernel[k] = std::exp(-0.5f * k * k / (reach * reach)); sum += k ? 2.f * kernel[k] : kernel[k]; }
++    Field b(a.size());
++    for (int pass = 0; pass < 2; pass++)
++    {
++        for (int y = 0; y < h; y++)
++            for (int x = 0; x < w; x++)
++            {
++                float total = 0.f;
++                for (int k = -size; k <= size; k++)
++                {
++                    const int px = pass ? x : std::clamp(x + k, 0, w - 1), py = pass ? std::clamp(y + k, 0, h - 1) : y;
++                    total += a[size_t(py) * w + px] * kernel[std::abs(k)];
++                }
++                b[size_t(y) * w + x] = total / sum;
++            }
++        a.swap(b);
++    }
++}
++
++// A blur that only counts what is solid
++inline Field Within(const Field& a, const Field& solid, int w, int h, float reach)
++{
++    Field sum(a.size()), weight = solid;
++    for (size_t i = 0; i < a.size(); i++) sum[i] = a[i] * solid[i];
++    Blur(sum, w, h, reach); Blur(weight, w, h, reach);
++    for (size_t i = 0; i < a.size(); i++) sum[i] /= std::max(weight[i], 1e-3f);
++    return sum;
++}
++
++inline std::vector<uint8_t> Shrink(const std::vector<uint8_t>& solid, int w, int h)
++{
++    std::vector<uint8_t> out(solid.size(), 0);
++    for (int y = 1; y < h - 1; y++)
++        for (int x = 1; x < w - 1; x++)
++        {
++            const size_t i = size_t(y) * w + x;
++            out[i] = solid[i] && solid[i - 1] && solid[i + 1] && solid[i - w] && solid[i + w];
++        }
++    return out;
++}
++
++// Pieces that hang together: the size of the largest, for the texels that are `value`; outside:
++// also marks what is reached from the picture's edge
++inline int Largest(const std::vector<uint8_t>& solid, int w, int h, uint8_t value, int* inner = nullptr)
++{
++    std::vector<uint8_t> done(solid.size(), 0);
++    std::vector<int> open;
++    int most = 0;
++    if (inner) *inner = 0;
++    for (int start = 0; start < w * h; start++)
++    {
++        if (done[start] || solid[start] != value) continue;
++        int count = 0;
++        bool border = false;
++        open.assign(1, start); done[start] = 1;
++        while (!open.empty())
++        {
++            const int i = open.back(), x = i % w, y = i / w;
++            open.pop_back(); count++;
++            border |= x == 0 || y == 0 || x == w - 1 || y == h - 1;
++            const int next[4] = {x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1};
++            for (const int n : next) if (n >= 0 && !done[n] && solid[n] == value) { done[n] = 1; open.push_back(n); }
++        }
++        most = std::max(most, count);
++        if (inner && !border) *inner += count;
++    }
++    return most;
++}
++
++inline Kind Guess(const std::vector<uint8_t>& solid, int w, int h, int count)
++{
++    if (h >= 4 * w) return Figure;   // a strip of poses: somebody who walks
++    int left = 0, right = 0, both = 0, top = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
++    for (int y = 0; y < h; y++)
++    {
++        const bool a = solid[size_t(y) * w], b = solid[size_t(y) * w + w - 1];
++        left += a; right += b; both += a && b;
++        for (int x = 0; x < w; x++) if (solid[size_t(y) * w + x]) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
++    }
++    for (int x = 0; x < w; x++) top += solid[x];
++    const int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
++    const float fill = (float)count / (w * h), box = (float)count / (bw * bh);
++    int holes = 0;
++    Largest(solid, w, h, 0, &holes);
++    // it goes on beyond the picture (a panel), or on the right as on the left (a fence)
++    if (fill < 0.03f || std::max({(float)top / w, (float)left / h, (float)right / h}) > 0.55f || holes > count * 0.10f) return Flat;
++    if (left >= 0.08f * h && both >= 0.8f * std::max(left, right) && fill > 0.3f) return Flat;
++
++    std::vector<int> from(bh), to(bh), wide(bh);
++    int mirror = 0;
++    for (int y = 0; y < bh; y++)
++    {
++        const uint8_t* row = &solid[size_t(y + y0) * w + x0];
++        from[y] = 0; to[y] = 0;
++        for (int x = bw - 1; x >= 0; x--) if (row[x]) from[y] = x;
++        for (int x = 0; x < bw; x++) { if (row[x]) to[y] = x; wide[y] += row[x]; mirror += row[x] && row[bw - 1 - x]; }
++    }
++    int straight = 0;
++    for (int y = 1; y < bh; y++) straight += (from[y] == from[y - 1]) + (to[y] == to[y - 1]);
++    if (box > 0.88f || (bh > 1 && straight > 0.80f * 2 * (bh - 1) && box > 0.70f)) return Flat;   // a sign, a window
++
++    // the thickest place: how often it can be shrunk
++    int thick = 0;
++    for (auto left_ = solid; std::find(left_.begin(), left_.end(), 1) != left_.end(); thick++) left_ = Shrink(left_, w, h);
++    if (Largest(solid, w, h, 1) < count * 0.75f || 2.f * thick / std::min(bw, bh) < 0.45f) return Thin;
++
++    const int upper = *std::max_element(wide.begin(), wide.begin() + std::min((int)(bh * 0.65f) + 1, bh));
++    std::vector<int> foot(wide.begin() + std::min((int)(bh * 0.88f), bh - 1), wide.end());
++    std::nth_element(foot.begin(), foot.begin() + foot.size() / 2, foot.end());
++    return foot[foot.size() / 2] < upper * 0.45f && mirror > count * 0.7f ? Tree : Round;
++}
++
++// small: the DS's picture (RGB 0..63, alpha), large: the same, `scale` times as large, shaded
++// in place. False: left alone.
++inline bool Shade(const uint8_t* small, int w, int h, uint8_t* large, int scale)
++{
++    std::vector<uint8_t> solid(size_t(w) * h);
++    int count = 0;
++    for (size_t i = 0; i < solid.size(); i++) { solid[i] = small[i * 4 + 3] > 0; count += solid[i]; }
++    if (count < 330 || count > w * h * 0.97f) return false;
++    const Kind kind = Guess(solid, w, h, count);
++    if (kind != Tree && kind != Round) return false;
++
++    // tiny things that stand out strongly are eyes or writing; a ragged outline is no solid
++    Field body(solid.begin(), solid.end()), stands(solid.size(), 0.f), lum(solid.size());
++    for (int c = 0; c < 3; c++)
++    {
++        Field color(solid.size());
++        for (size_t i = 0; i < color.size(); i++) color[i] = small[i * 4 + c] / 63.f;
++        const Field around = Within(color, body, w, h, 1.6f);
++        for (size_t i = 0; i < color.size(); i++)
++        {
++            stands[i] = std::max(stands[i], std::fabs(color[i] - around[i]));
++            lum[i] += color[i] * (c == 0 ? 0.3f : c == 1 ? 0.59f : 0.11f);
++        }
++    }
++    const auto inner = Shrink(Shrink(solid, w, h), w, h);
++    int inside = 0, strong = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, edge = 0;
++    for (int y = 0; y < h; y++)
++        for (int x = 0; x < w; x++)
++        {
++            const size_t i = size_t(y) * w + x;
++            if (inner[i]) { inside++; strong += stands[i] > 0.16f; }
++            if (solid[i]) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
++            edge += solid[i] != (x > 0 && solid[i - 1]);
++            edge += solid[i] != (y > 0 && solid[i - w]);
++            edge += (x == w - 1 && solid[i]) + (y == h - 1 && solid[i]);
++        }
++    const float a = (y1 - y0 + 1) * 0.5f, b = (x1 - x0 + 1) * 0.5f;
++    const float ellipse = 3.14159265f * (3.f * (a + b) - std::sqrt((3.f * a + b) * (a + 3.f * b)));
++    if (inside < 20 || strong > inside * 0.17f || edge * 0.79f > ellipse * 1.9f) return false;
++
++    // From the outline to a thickness: a disc becomes a ball, a bar a rod (laplace h = -4,
++    // nothing outside; over-relaxed)
++    const int W = w * scale + 2, H = h * scale + 2;
++    std::vector<uint8_t> in(size_t(W) * H, 0);
++    for (int y = 0; y < h * scale; y++) for (int x = 0; x < w * scale; x++) in[size_t(y + 1) * W + x + 1] = large[(size_t(y) * w * scale + x) * 4 + 3] > 15;
++    Field z(in.size(), 0.f);
++    for (int round = 0; round < 160; round++)
++        for (int odd = 0; odd < 2; odd++)
++            for (int y = 1; y < H - 1; y++)
++                for (int x = 1 + ((y + odd) & 1); x < W - 1; x += 2)
++                {
++                    const size_t i = size_t(y) * W + x;
++                    if (in[i]) z[i] += 1.92f * ((z[i - 1] + z[i + 1] + z[i - W] + z[i + W] + 4.f) * 0.25f - z[i]);
++                }
++    float most = 0.f;
++    for (float& v : z) { v = std::sqrt(std::max(v, 0.f)); most = std::max(most, v); }
++    if (most <= 0.f) return false;
++
++    const float size = std::sqrt((float)count);
++    if (kind == Tree)
++    {
++        // what is drawn bright stands out, dark lines between the leaves lie back
++        const Field near = Within(lum, body, w, h, size * 0.03f + 0.4f), broad = Within(lum, body, w, h, size * 0.13f);
++        Field lump(in.size(), 0.f);
++        for (int y = 1; y < H - 1; y++)
++            for (int x = 1; x < W - 1; x++)
++            {
++                const float sx = std::clamp((x - 0.5f) / scale - 0.5f, 0.f, w - 1.f), sy = std::clamp((y - 0.5f) / scale - 0.5f, 0.f, h - 1.f);
++                const int ix = std::min((int)sx, w - 2), iy = std::min((int)sy, h - 2);
++                const float fx = sx - ix, fy = sy - iy;
++                const auto at = [&](int px, int py) { const size_t i = size_t(py) * w + px; return near[i] - broad[i]; };
++                lump[size_t(y) * W + x] = (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
++            }
++        Blur(lump, W, H, scale * 0.6f);
++        double sum = 0.0, squares = 0.0, n = 0.0;
++        for (size_t i = 0; i < in.size(); i++) if (in[i]) { sum += lump[i]; squares += lump[i] * lump[i]; n++; }
++        const float spread = (float)std::sqrt(std::max(squares / n - sum / n * sum / n, 0.0)) + 1e-4f;
++        for (size_t i = 0; i < in.size(); i++)
++            if (in[i]) z[i] = std::max(z[i] + std::clamp(lump[i] / spread, -1.5f, 1.5f) * std::min(z[i] / most * 2.f, 1.f) * size * scale * 0.055f, 0.f);
++    }
++    else for (float& v : z) v *= 0.8f;
++    Blur(z, W, H, kind == Tree ? 1.6f : 2.6f);
++
++    // light from the upper left, as such pictures are drawn
++    for (int y = 1; y < H - 1; y++)
++        for (int x = 1; x < W - 1; x++)
++        {
++            const size_t i = size_t(y) * W + x;
++            if (!in[i]) continue;
++            const float gx = (z[i + 1] - z[i - 1]) * 0.5f, gy = (z[i + W] - z[i - W]) * 0.5f, up = 1.f / std::sqrt(gx * gx + gy * gy + 1.f);
++            const float facing = (gx * 0.55f + gy * 0.62f + 0.56f) * up;
++            const float lit = std::clamp((facing - 0.26f) * 8.f + 0.5f, 0.f, 1.f);
++            const float glow = std::pow(std::clamp((1.f - up - 0.55f) / 0.45f, 0.f, 1.f), 1.5f) * std::clamp(facing + 0.5f, 0.f, 1.f) * 0.20f * 63.f;
++            static constexpr float dark[3] = {0.66f, 0.68f, 0.80f}, bright[3] = {1.06f, 1.05f, 1.f};
++            uint8_t* t = &large[(size_t(y - 1) * w * scale + x - 1) * 4];
++            for (int c = 0; c < 3; c++) t[c] = (uint8_t)std::clamp(t[c] * (dark[c] + (bright[c] - dark[c]) * lit) + glow + 0.5f, 0.f, 63.f);
++        }
++    return true;
++}
++
++}
++
++#endif
 diff --git a/src/WideMelon.h b/src/WideMelon.h
 index 1783d02..0256902 100644
 --- a/src/WideMelon.h

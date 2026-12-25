@@ -24,9 +24,11 @@
 #             touch, both and extended.
 #   wide      DS only, optional: off, top, bottom or both, the screen(s) with the
 #             wide picture. Empty: map top, touch bottom, extended both, else off.
-#   camera    DS alone only, optional: depth:tilt (0 to 1, degrees), a stronger
-#             perspective; the stick's stylus follows it, a mouse or touchscreen
-#             doesn't. Empty: the game's own.
+#   camera    DS alone only, optional: off, the game's own; depth:tilt (0 to 1,
+#             degrees), a fixed stronger perspective. Empty: the angle and distance
+#             that show the most, found while playing, in games that look down on
+#             the scene and don't turn their camera themselves. The stick's stylus
+#             follows it, a mouse or touchscreen doesn't.
 # Games not listed: map, copy. The host always plays on their own real save.
 n3ds	Bravely Default	map	known	copy
 n3ds	Detective Pikachu	map	known	copy
@@ -58,7 +60,7 @@ nds	Akachan wa Doko Kara Kuru no	touch	guess	copy
 nds	Akumajou Dracula - Gallery of Labyrinth	map	known	copy
 nds	Akumajou Dracula - Sougetsu no Juujika	map	known	copy
 nds	Alex Rider - Stormbreaker	map	guess	copy
-nds	Animal Crossing - Wild World	extended	known	own		bottom	0.8:12
+nds	Animal Crossing - Wild World	extended	known	own		bottom
 nds	Animal Genius	touch	known	copy
 nds	Animal Paradise	touch	guess	copy
 nds	Animaniacs - Lights, Camera, Action!	map	guess	copy
@@ -187,7 +189,7 @@ nds	FIFA 08	map	known	copy
 nds	FIFA World Cup 2006	map	known	copy
 nds	Famicom Wars DS	touch	known	copy
 nds	Fashion Designer Style Icon	touch	known	copy
-nds	Final Fantasy III	map	known	copy
+nds	Final Fantasy III	touch	known	copy			off
 nds	Final Fantasy Tactics A2 Fuuketsu no Grimoire	map	known	copy
 nds	Final Fantasy XII Revenant Wings	touch	known	copy
 nds	Fish Tycoon	touch	known	copy
@@ -231,7 +233,7 @@ nds	Kirby Super Star Ultra	map	known	copy
 nds	Kurupoto Cool Cool Stars	touch	known	copy
 nds	Lanfeust of Troy	map	guess	copy
 nds	Left Or Right Ambidextrous Challenge	touch	known	copy
-nds	Legend of Zelda, The - Spirit Tracks	touch	known	copy	walk		0.8:12
+nds	Legend of Zelda, The - Spirit Tracks	touch	known	copy	walk
 nds	Lego Star Wars The Complete Saga	map	known	copy
 nds	Lifesigns Surgical Unit	touch	known	copy
 nds	Looney Tunes - Duck Amuck	touch	known	copy
@@ -448,7 +450,7 @@ nds	The Cheetah Girls Pop Star Sensations	touch	guess	copy
 nds	The Chronicles of Narnia - The Lion, The Witch and The Wardrobe	map	guess	copy
 nds	The Golden Compass	map	guess	copy
 nds	The Legend of Spyro The Eternal Night	map	known	copy
-nds	The Legend of Zelda - Phantom Hourglass	touch	known	copy	walk		0.8:12
+nds	The Legend of Zelda - Phantom Hourglass	touch	known	copy	walk
 nds	The New York Times Crosswords	touch	known	copy
 nds	The Settlers	touch	known	copy
 nds	The Simpsons Game	map	guess	copy

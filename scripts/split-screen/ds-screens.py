@@ -64,7 +64,10 @@ DEFAULT_WIDE = {"map": "top", "touch": "bottom", "extended": "both"}
 
 
 def camera_value(text):
-    """"depth:tilt" (0 to 1, degrees) as numbers, or None: the game's own camera."""
+    """"depth:tilt" (0 to 1, degrees) as numbers; "auto" (also when empty): the angle and
+    distance that show the most, found while playing; None ("off"): the game's own camera."""
+    if text.strip() in ("", "auto"):
+        return "auto"
     try:
         depth, tilt = (float(v) for v in text.split(":"))
     except ValueError:
@@ -74,7 +77,7 @@ def camera_value(text):
 
 def camera_for(platform, rom, games=None):
     game = (games if games is not None else load_games()).get(_key(platform, rom), {})
-    return game.get("camera")
+    return game.get("camera", "auto")
 
 
 def games_file():
