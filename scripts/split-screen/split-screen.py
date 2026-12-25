@@ -694,6 +694,18 @@ MELONDS_PAD = {
     "Up": 0x101 | axis(1, True), "Right": 0x102 | axis(0, False),
     "Down": 0x104 | axis(1, False), "Left": 0x108 | axis(0, True),
 }
+# Steam's "Use Nintendo Button Layout" already passes a Nintendo pad on by its
+# letters (its A arrives as A): by position it would be swapped a second time.
+MELONDS_LETTERS = {"A": 0, "B": 1, "X": 2, "Y": 3}
+
+
+def nintendo_pad(devices=Path("/proc/bus/input/devices")):
+    """Is a Nintendo pad connected (also one that comes with a Moonlight stream)?"""
+    try:
+        blocks = devices.read_text(errors="replace").split("\n\n")
+    except OSError:
+        return False
+    return any("Vendor=057e" in b and re.search(r"^H: Handlers=.*\bjs\d", b, re.M) for b in blocks)
 
 
 def toml_value(value):
@@ -793,6 +805,8 @@ SOLO_LOOK = {
     "WIDEMELON_ROUND": "0.9", "WIDEMELON_PUFF": "1",
     "WIDEMELON_FRAMES": "1", "WIDEMELON_JOIN": "1", "WIDEMELON_CORNER": "tr",
     "WIDEMELON_MIST": "0.8", "WIDEMELON_LENS": "1",   # far things paler, blur outside the sharp range
+    "WIDEMELON_MOOD": "1",   # three of the scene's colours laid over it, very wide and faint
+    "WIDEMELON_KEEP": "2",   # things up to this far outside the picture stay in the scene, for their shadows
     "WIDEMELON_GRADE": "1", "WIDEMELON_GLOW": "1",   # colours, glow (WIDEMELON_STRONG: deeper sun shadows, too dark for most)
 }
 
@@ -856,7 +870,7 @@ def run_solo(rom, prep):
     inst["SaveFilePath"] = str(host_save.parent)
     inst["JoystickID"] = 0
     inst.setdefault("Firmware", {}).update(OverrideSettings=True, Username=player_names(1, ds_name, 10)[0])
-    inst["Joystick"] = dict(MELONDS_PAD)
+    inst["Joystick"] = dict(MELONDS_PAD, **(MELONDS_LETTERS if nintendo_pad() else {}))
     stylus = screens.stylus_for("nds", rom)
     inst["JoystickStylus"] = stylus != "off"
     inst["JoystickWalk"] = stylus == "walk"

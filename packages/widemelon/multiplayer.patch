@@ -58,7 +58,7 @@ index d16ce3e..413433c 100644
      // generate mosaic lookup texture
  
 diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
-index 9c29b15..949be97 100644
+index 9c29b15..cbcab5f 100644
 --- a/src/GPU3D.cpp
 +++ b/src/GPU3D.cpp
 @@ -19,6 +19,8 @@
@@ -82,7 +82,7 @@ index 9c29b15..949be97 100644
      file->Section("GP3D");
  
      CmdFIFO.DoSavestate(file);
-@@ -934,6 +941,100 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
+@@ -934,6 +941,103 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
             a->Position[3] == b->Position[3];
  }
  
@@ -124,7 +124,7 @@ index 9c29b15..949be97 100644
 +    if (static const bool tell = std::getenv("WIDEMELON_TELL_SCREENS") != nullptr; tell)
 +    {
 +        static int frames = 0;
-+        if (++frames % 60 == 0) { printf("screens: turns %x shift %.3f %.3f polygons %u, a picture every %d frames, %d%% found again, between %d\n", Join.Swaps, a, b, NumPolygons, Between.Period, Between.Found, Between.Running); fflush(stdout); }
++        if (++frames % 60 == 0) { printf("screens: turns %x shift %.3f %.3f polygons %u, a picture every %d frames, %d%% found again, between %d, sent %zu, asked for %d\n", Join.Swaps, a, b, NumPolygons, Between.Period, Between.Found, Between.Running, Between.Shown.Polygons.size(), Asked); fflush(stdout); Asked = 0; }
 +    }
 +    Join.Span = Join.Wanted && halves ? 1.f + std::fabs(a) : 1.f;
 +}
@@ -162,14 +162,17 @@ index 9c29b15..949be97 100644
 +    position[3] = (s32)neww;
 +}
 +
-+void GPU3D::KeepHiddenFace(int nverts) noexcept
++void GPU3D::KeepHiddenFace(int nverts, bool shadowonly) noexcept
 +{
 +    const u32 alpha = (CurPolygonAttr >> 16) & 0x1F, format = (TexParam >> 26) & 0x7;
-+    if (HiddenFaces.size() >= 4096 || alpha != 31 || format == 1 || format == 6 || (CurPolygonAttr & 0x30) == 0x30) return;
++    if (HiddenFaces.size() >= 8192 || alpha != 31 || format == 1 || format == 6 || (CurPolygonAttr & 0x30) == 0x30) return;
 +    HiddenFace face;
 +    PerspectiveScale(face.ViewScale);
 +    if (face.ViewScale[0] == 0.f) return;
 +    face.NumVertices = nverts;
++    face.ShadowOnly = shadowonly;
++    if (Between.Sending) face.New = Between.New;
++    else if (Between.Wanted) face.Of = (int)Between.Next.Polygons.size() - 1;
 +    const float shift = PictureShift(), rest = Join.Span > 1.f && std::fabs(shift) > 0.5f ? 0.f : shift;
 +    for (int i = 0; i < nverts; i++)
 +    {
@@ -183,7 +186,7 @@ index 9c29b15..949be97 100644
  void GPU3D::SubmitPolygon() noexcept
  {
      Vertex clippedvertices[10];
-@@ -944,6 +1045,42 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -944,6 +1048,44 @@ void GPU3D::SubmitPolygon() noexcept
      int nverts = PolygonMode & 0x1 ? 4:3;
      int prev, next;
  
@@ -209,12 +212,14 @@ index 9c29b15..949be97 100644
 +
 +    // The tail of a speech bubble and the like: shapes held flat right in front of the camera,
 +    // fitted to the 2D box they belong to. They stay where the game put them.
-+    if (Camera.On() && !Between.Sending)
++    bool display = false;
 +    {
-+        const float near = Camera.Focus[NDS.GPU.ScreenSwap ? 1 : 0] * 4096.f * 0.4f;
++        const float near = Camera.Focus[NDS.GPU.ScreenSwap ? 1 : 0] * 4096.f * 0.32f;
 +        bool front = near > 0.f;
 +        for (int i = 0; i < nverts; i++) front &= TempVertexBuffer[i].Own[3] < near && std::abs(TempVertexBuffer[i].Own[3] - TempVertexBuffer[0].Own[3]) < near * 0.005f;
-+        if (front)
++        // (its own colours, unlit: a model that happens to stand like this is lit)
++        display = front && !(CurPolygonAttr & 0xF);
++        if (front && Camera.On() && !Between.Sending)
 +            for (int i = 0; i < nverts; i++)
 +            {
 +                memcpy(TempVertexBuffer[i].Position, TempVertexBuffer[i].Own, sizeof(TempVertexBuffer[i].Own));
@@ -226,7 +231,7 @@ index 9c29b15..949be97 100644
      // submitting a polygon starts the polygon pipeline
      // noting that for now we are only reserving one vertex slot
      // further slots only get reserved if the polygon makes it through culling/clipping
-@@ -988,6 +1125,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -988,6 +1130,7 @@ void GPU3D::SubmitPolygon() noexcept
      {
          if (!(CurPolygonAttr & (1<<7)))
          {
@@ -234,7 +239,7 @@ index 9c29b15..949be97 100644
              LastStripPolygon = NULL;
              return;
          }
-@@ -996,6 +1134,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -996,6 +1139,7 @@ void GPU3D::SubmitPolygon() noexcept
      {
          if (!(CurPolygonAttr & (1<<6)))
          {
@@ -242,7 +247,26 @@ index 9c29b15..949be97 100644
              LastStripPolygon = NULL;
              return;
          }
-@@ -1076,7 +1215,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1067,7 +1211,18 @@ void GPU3D::SubmitPolygon() noexcept
+ 
+     // clipping
+ 
++    const int whole = nverts;
+     nverts = ClipPolygon<true>(*this, clippedvertices, nverts, clipstart);
++    // (what lies outside the picture, as a whole or in part, still throws a shadow into it)
++    if (KeepHiddenFaces)
++    {
++        bool cut = nverts == 0;
++        for (int i = 0; i < nverts; i++) cut |= clippedvertices[i].Clipped;
++        // (but no leaves or fences: only the whole triangle is kept here, not its picture's holes)
++        const u32 format = (TexParam >> 26) & 7;
++        const bool holes = format == 5 || format == 7 || (format >= 2 && format <= 4 && TexParam & (1 << 29));
++        if (cut && !holes) KeepHiddenFace(whole, true);
++    }
+     if (nverts == 0)
+     {
+         LastStripPolygon = NULL;
+@@ -1076,7 +1231,7 @@ void GPU3D::SubmitPolygon() noexcept
  
      // reject the polygon if it's not going to fit in polygon/vertex RAM
  
@@ -251,8 +275,12 @@ index 9c29b15..949be97 100644
      {
          LastStripPolygon = NULL;
          DispCnt |= (1<<13);
-@@ -1194,6 +1333,20 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1192,8 +1347,24 @@ void GPU3D::SubmitPolygon() noexcept
+ 
+     Polygon* poly = &CurPolygonRAM[NumPolygons++];
      poly->NumVertices = 0;
++    poly->New = Between.Sending ? Between.New : 0.f;
++    if (Between.Wanted && !Between.Sending && !Between.Next.Polygons.empty() && Between.Next.Polygons.size() < 6000) Between.Next.Polygons.back().Own = poly;
  
      poly->Attr = CurPolygonAttr;
 +    PerspectiveScale(poly->ViewScale);
@@ -272,7 +300,15 @@ index 9c29b15..949be97 100644
      poly->TexParam = TexParam;
      poly->TexPalette = TexPalette;
  
-@@ -1351,8 +1504,12 @@ void GPU3D::SubmitVertex() noexcept
+@@ -1201,6 +1372,7 @@ void GPU3D::SubmitPolygon() noexcept
+     poly->Type = 0;
+ 
+     poly->FacingView = facingview;
++    poly->Display = display;
+ 
+     u32 texfmt = (TexParam >> 26) & 0x7;
+     u32 polyalpha = (CurPolygonAttr >> 16) & 0x1F;
+@@ -1351,8 +1523,12 @@ void GPU3D::SubmitVertex() noexcept
      vertextrans->Position[2] = (vertex[0]*ClipMatrix[2] + vertex[1]*ClipMatrix[6] + vertex[2]*ClipMatrix[10] + vertex[3]*ClipMatrix[14]) >> 12;
      vertextrans->Position[3] = (vertex[0]*ClipMatrix[3] + vertex[1]*ClipMatrix[7] + vertex[2]*ClipMatrix[11] + vertex[3]*ClipMatrix[15]) >> 12;
  
@@ -285,7 +321,7 @@ index 9c29b15..949be97 100644
      // this probably shouldn't be.
      // the way color is handled during clipping needs investigation. TODO
      vertextrans->Color[0] = (VertexColor[0] << 12) + 0xFFF;
-@@ -1481,6 +1638,13 @@ void GPU3D::CalculateLighting() noexcept
+@@ -1481,6 +1657,13 @@ void GPU3D::CalculateLighting() noexcept
              // convert dot to signed 11 bit int
              // then we truncate the result of the multiplications to an unsigned 20 bits before adding to the vtx color
              s32 diffdot = (dot << 21) >> 21;
@@ -299,15 +335,24 @@ index 9c29b15..949be97 100644
              vtxbuff[0] += (MatDiffuse[0] * LightColor[i][0] * diffdot) & 0xFFFFF;
              vtxbuff[1] += (MatDiffuse[1] * LightColor[i][1] * diffdot) & 0xFFFFF;
              vtxbuff[2] += (MatDiffuse[2] * LightColor[i][2] * diffdot) & 0xFFFFF;
-@@ -1576,6 +1740,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
+@@ -1576,7 +1759,16 @@ void GPU3D::BoxTest(const u32* params) noexcept
          cube[i].Position[3] = ((s64)x*ClipMatrix[3] + (s64)y*ClipMatrix[7] + (s64)z*ClipMatrix[11] + (s64)0x1000*ClipMatrix[15]) >> 12;
      }
  
 +    if (Camera.On() || Join.Span > 1.f) for (auto& v : cube) MoveCamera(v.Position);
      for (auto& v : cube) v.Position[0] = WideMelon::ProjectX(v.Position[0]);
++    // The game asks whether a thing is in view, and leaves it out if not. What is just outside
++    // is still wanted: its shadow may fall into the picture. (WIDEMELON_KEEP: how much wider and
++    // higher than the picture the view is taken to be; only for scenes seen in perspective)
++    static const float keep = std::getenv("WIDEMELON_KEEP") ? std::clamp((float)std::atof(std::getenv("WIDEMELON_KEEP")), 1.f, 8.f) : 1.f;
++    Asked++;
++    if (keep > 1.f && (ProjMatrix[3] || ProjMatrix[7] || ProjMatrix[11]))
++        for (auto& v : cube)
++            for (int k = 0; k < 2; k++) v.Position[k] = (s32)(v.Position[k] / keep);
  
      // front face (-Z)
-@@ -2429,6 +2594,176 @@ bool YSort(Polygon* a, Polygon* b)
+     face[0] = cube[0]; face[1] = cube[1]; face[2] = cube[2]; face[3] = cube[3];
+@@ -2429,6 +2621,302 @@ bool YSort(Polygon* a, Polygon* b)
      return a->SortKey < b->SortKey;
  }
  
@@ -345,7 +390,8 @@ index 9c29b15..949be97 100644
 +    }
 +    Sent& sent = picture.Polygons.emplace_back();
 +    // (its corners' places in the model and what it looks like make up its shape)
-+    u64 shape = ((u64)TexParam << 32 | TexPalette) * 0x9E3779B97F4A7C15ull ^ (u64)(CurPolygonAttr & 0x3F0000F0) * 0xC2B2AE3D27D4EB4Full;
++    u64 shape = ((u64)TexParam << 32 | TexPalette) * 0x9E3779B97F4A7C15ull ^ (u64)(CurPolygonAttr & 0xF0) * 0xC2B2AE3D27D4EB4Full;
++    // (not its polygon ID: Zelda numbers its models anew in every picture)
 +    for (int i = 0; i < nverts; i++)
 +    {
 +        sent.V[i] = TempVertexBuffer[i];
@@ -354,7 +400,7 @@ index 9c29b15..949be97 100644
 +        shape ^= shape >> 29;
 +    }
 +    sent.Attr = CurPolygonAttr; sent.TexParam = TexParam; sent.TexPalette = TexPalette; sent.Flush = FlushAttributes;
-+    sent.Corners = nverts; sent.View = (int)picture.Views.size() - 1; sent.Was = -1; sent.Shape = shape;
++    sent.Corners = nverts; sent.View = (int)picture.Views.size() - 1; sent.Was = -1; sent.Shape = shape;    sent.New = 0.f; sent.Own = nullptr;
 +}
 +
 +// Finds every polygon of this picture in the one before. False when they have little in common.
@@ -375,30 +421,150 @@ index 9c29b15..949be97 100644
 +        auto [it, fresh] = first.try_emplace(before[i].Shape, i);
 +        if (!fresh) { next[i] = it->second; it->second = i; }
 +    }
-+    int found = 0, jumps = 0;
++    static thread_local std::vector<char> used;
++    used.assign(before.size(), 0);
++    int found = 0, jumps = 0, last = -1;    // last: where the polygon sent just before this one was
++    float moved[3] = {0.f, 0.f, 0.f};       // and how it moved
++    const int axes[3] = {0, 1, 3};
++    int crumpled = 0;
++    bool known = false;
++    s32 near[4] = {}, drift[4] = {};        // the last one followed: where it is, how it moved
 +    for (Sent& now : shown)
 +    {
 +        now.Was = -1;
-+        auto it = first.find(now.Shape);
-+        if (it == first.end()) continue;
-+        int best = -1, bestPrev = -1;
++        now.Turned = false;
++        memset(now.Way, 0, sizeof(now.Way));
++        // Do the corners move apart, by more than a part of the sides' length?
++        const auto torn = [&](int i, float part)
++        {
++            const Sent& b = before[i];
++            for (int k = 1; k < now.Corners; k++)
++            {
++                float apart = 0.f, side = 0.f, was = 0.f;
++                for (int a : axes)
++                {
++                    const float n = (float)now.V[k].Position[a] - now.V[0].Position[a], o = (float)b.V[k].Position[a] - b.V[0].Position[a];
++                    apart += (n - o) * (n - o); side += n * n; was += o * o;
++                }
++                if (apart > part * part * std::max(side, was)) return true;
++            }
++            return false;
++        };
++        const float away = std::max(std::fabs((float)now.V[0].Position[3]), 1.f);
++        const auto way = [&](int i, int a) { return (float)now.V[0].Position[axes[a]] - before[i].V[0].Position[axes[a]]; };
++        int best = -1;
 +        float least = 1e30f;
-+        for (int i = it->second, prev = -1; i >= 0; prev = i, i = next[i])
++        // A model is sent in the same order every time: the one after the last one, if it moved
++        // about the same way. So a model stays whole, however many like it there are.
++        const int after = last + 1;
++        bool follows = last >= 0 && after < (int)before.size() && !used[after];
++        if (follows)
++        {
++            float differs = 0.f, d = 0.f;
++            for (int a = 0; a < 3; a++) { const float w = way(after, a); differs += (w - moved[a]) * (w - moved[a]); d += w * w; }
++            follows = differs < away * away * 0.0036f;
++            if (follows && before[after].Shape == now.Shape) { best = after; least = d; }
++        }
++        if (best < 0)
++            if (auto it = first.find(now.Shape); it != first.end())
++                for (int i = it->second, prev = -1; i >= 0; i = next[i])
++                {
++                    // (each only once)
++                    if (used[i]) { if (prev < 0) it->second = next[i] >= 0 ? next[i] : i; else next[prev] = next[i]; continue; }
++                    float d = 0.f;
++                    for (int a = 0; a < 3; a++) d += way(i, a) * way(i, a);
++                    if (d < least) { least = d; best = i; }
++                    prev = i;
++                }
++        // Its shape changed (a shadow, a face, a flag): still the same one, if it comes in the
++        // same place in the order and looks the same
++        if (best < 0 && follows && before[after].Corners == now.Corners && before[after].TexParam == now.TexParam
++            && before[after].TexPalette == now.TexPalette && !((before[after].Attr ^ now.Attr) & 0xF0))
++        {
++            if (!torn(after, 0.35f)) { best = after; least = 0.f; }
++        }
++        now.New = 1.f;
++        // Not found, or found but turned so far that halfway it would be crumpled: it goes
++        // along with the one before it, if that is part of the same thing
++        const auto along = [&]()
 +        {
 +            float d = 0.f;
-+            for (int k : {0, 1, 3}) { const float e = (float)before[i].V[0].Position[k] - now.V[0].Position[k]; d += e * e; }
-+            if (d < least) { least = d; best = i; bestPrev = prev; }
-+        }
-+        if (best < 0) continue;
-+        // (each only once)
-+        if (bestPrev < 0) { if (next[best] >= 0) it->second = next[best]; else first.erase(it); }
-+        else next[bestPrev] = next[best];
++            for (int a = 0; a < 3; a++) { const float w = (float)now.V[0].Position[axes[a]] - near[axes[a]]; d += w * w; }
++            if (known && d < away * away * 0.02f) memcpy(now.Way, drift, sizeof(drift));
++        };
++        if (best < 0) { if (last >= 0) last++; along(); continue; }
++        now.New = std::max(before[best].New - Between.Period / 50.f, 0.f);
++        used[best] = 1;
++        last = best;
 +        found++;
-+        const float away = std::max(std::fabs((float)now.V[0].Position[3]), 1.f);
-+        if (std::sqrt(least) > away * 0.30f) { jumps++; continue; }
++        if (std::sqrt(least) > away * 0.30f) { for (int a = 0; a < 3; a++) moved[a] = way(best, a); jumps++; known = false; continue; }
++        now.Turned = torn(best, 0.7f);      // (by more than 40 degrees)
++        if (torn(best, 1.2f)) { along(); crumpled++; continue; }
++        for (int a = 0; a < 3; a++) moved[a] = way(best, a);
 +        now.Was = best;
++        known = true;
++        for (int k = 0; k < 4; k++) { near[k] = now.V[0].Position[k]; drift[k] = now.V[0].Position[k] - before[best].V[0].Position[k]; }
++    }
++    // (debugging: a triangle whose sides suddenly are far longer is torn, in the game's own picture)
++    if (static const bool tell = std::getenv("WIDEMELON_TELL_TORN") != nullptr; tell)
++    {
++        static int pictures = 0;
++        pictures++;
++        int longer = 0, shorter = 0, first = -1;
++        const auto side = [&](const Sent& s) { float most = 0.f; for (int k = 1; k < s.Corners; k++) { float d = 0.f; for (int a : axes) { const float w = (float)s.V[k].Own[a] - s.V[0].Own[a]; d += w * w; } most = std::max(most, d); } return std::sqrt(most); };
++        for (size_t i = 0; i < shown.size(); i++)
++        {
++            if (shown[i].Was < 0 || before[shown[i].Was].Shape != shown[i].Shape) continue;
++            const float n = side(shown[i]), o = side(before[shown[i].Was]);
++            if (n > o * 2.5f + 200.f) { longer++; if (first < 0) first = (int)i; }
++            if (o > n * 2.5f + 200.f) shorter++;
++        }
++        if (longer + shorter > 5) { printf("torn: picture %d, %d longer, %d shorter, of %zu, first %d, period %d\n", pictures, longer, shorter, shown.size(), first, Between.Period); fflush(stdout); }
++    }
++    // A figure that turns on the spot from one picture to the next has no halfway: every triangle
++    // would go straight through the middle. It takes its new pose at once, as a whole. (One
++    // thing: sent one after the other, close together.)
++    int poses = 0;
++    for (size_t from = 0, to = 0; from < shown.size(); from = to)
++    {
++        int turned = 0;
++        for (to = from; to < shown.size(); to++)
++        {
++            const Sent& s = shown[to];
++            if (to > from)
++            {
++                const Sent& p = shown[to - 1];
++                float d = 0.f;
++                for (int a : axes) { const float w = (float)s.V[0].Position[a] - p.V[0].Position[a]; d += w * w; }
++                const float away = std::max(std::fabs((float)s.V[0].Position[3]), 1.f);
++                if (d > away * away * 0.04f) break;
++            }
++            turned += s.Turned;
++        }
++        if (turned < 3 || turned * 8 < (int)(to - from)) continue;
++        for (size_t i = from; i < to; i++) { shown[i].Was = -1; memset(shown[i].Way, 0, sizeof(shown[i].Way)); }
++        poses++;
 +    }
 +    Between.Found = found * 100 / (int)shown.size();
++    if (static const bool tell = std::getenv("WIDEMELON_TELL_LOST") != nullptr; tell && poses) { printf("lost: %d new poses at once\n", poses); fflush(stdout); }
++    if (static const bool tell = std::getenv("WIDEMELON_TELL_LOST") != nullptr; tell)
++    {
++        static int pictures = 0;
++        if (++pictures % 60 == 0)
++        {
++            printf("lost: %zu before, %zu now, found %d, jumps %d, crumpled %d\n", before.size(), shown.size(), found, jumps, crumpled);
++            int told = 0;
++            for (size_t i = 0; i < shown.size() && told < 24; i++)
++            {
++                const Sent& n = shown[i];
++                if (n.Was >= 0 || i >= before.size()) continue;
++                const Sent& b = before[i];
++                const auto place = [](const Sent& s) { printf(" [%08x %08x %x c%d m %d %d %d | %d %d %d p %d %d %d]", s.Attr, s.TexParam, s.TexPalette, s.Corners, s.V[0].Model[0], s.V[0].Model[1], s.V[0].Model[2], s.V[1].Model[0], s.V[1].Model[1], s.V[1].Model[2], s.V[0].Position[0], s.V[0].Position[1], s.V[0].Position[3]); };
++                printf("lost: %zu", i); place(n); place(b); printf("\n"); told++;
++            }
++            fflush(stdout);
++        }
++    }
 +    return found * 2 > (int)shown.size() && jumps * 4 < found;
 +}
 +
@@ -434,7 +600,11 @@ index 9c29b15..949be97 100644
 +        {
 +            Vertex& v = TempVertexBuffer[i];
 +            v = sent.V[i];
-+            if (!was) continue;
++            if (!was)
++            {
++                for (int k = 0; k < 4; k++) v.Position[k] -= (s32)std::lround(sent.Way[k] * (1.0 - t));
++                continue;
++            }
 +            const Vertex& w = was->V[i];
 +            for (int k = 0; k < 4; k++) v.Position[k] = w.Position[k] + (s32)std::lround((v.Position[k] - w.Position[k]) * (double)t);
 +            for (int k = 0; k < 3; k++) v.Color[k] = w.Color[k] + (s32)((v.Color[k] - w.Color[k]) * t);
@@ -454,6 +624,7 @@ index 9c29b15..949be97 100644
 +        CurPolygonAttr = sent.Attr; TexParam = sent.TexParam; TexPalette = sent.TexPalette; FlushAttributes = sent.Flush;
 +        PolygonMode = sent.Corners == 4 ? 1 : 0;
 +        LastStripPolygon = nullptr;
++        Between.New = sent.New;
 +        SubmitPolygon();
 +    }
 +    FlushAttributes = flush;
@@ -484,7 +655,7 @@ index 9c29b15..949be97 100644
  void GPU3D::VBlank() noexcept
  {
      if (GeometryEnabled)
-@@ -2439,27 +2774,22 @@ void GPU3D::VBlank() noexcept
+@@ -2439,27 +2927,22 @@ void GPU3D::VBlank() noexcept
              {
                  if (NumPolygons)
                  {
@@ -524,7 +695,7 @@ index 9c29b15..949be97 100644
              }
              else
              {
-@@ -2491,6 +2821,30 @@ void GPU3D::VBlank() noexcept
+@@ -2491,6 +2974,41 @@ void GPU3D::VBlank() noexcept
              RenderClearAttr2 = ClearAttr2;
          }
  
@@ -539,16 +710,27 @@ index 9c29b15..949be97 100644
 +                std::swap(Between.Shown, Between.Next);
 +                Between.Next.Polygons.clear();
 +                Between.Next.Views.clear();
-+                // only at a steady pace, and not across a cut
-+                const bool steady = Between.Period >= 2 && Between.Period <= 4 && Between.Period == Between.LastPeriod;
-+                Between.Running = FollowPolygons() && steady;
-+            }
++                // Not across a cut. Where the pace changes (a busy scene) the shorter one of the
++                // last two is expected: a picture that comes later is waited for.
++                const bool steady = std::min(Between.Period, Between.LastPeriod) >= 2 && std::max(Between.Period, Between.LastPeriod) <= 4;
++                Between.Expect = std::min(Between.Period, Between.LastPeriod);
++                Between.Cut = !FollowPolygons();
++                Between.Running = !Between.Cut && steady;
++                // the game's own picture was sent before it was known what is new in it
++                auto& shown = Between.Shown.Polygons;
++                for (Sent& s : shown)
++                {
++                    if (Between.Cut) s.New = 0.f;
++                    if (s.Own) s.Own->New = s.New;
++                }
++                for (auto* faces : {&RenderHiddenFaces, &Between.OwnHidden})
++                    for (HiddenFace& face : *faces) if (face.Of >= 0 && face.Of < (int)shown.size()) face.New = shown[face.Of].New;            }
 +            else if (Between.Since < 100) Between.Since++;
 +            if (Between.Running)
 +            {
 +                const int step = Between.Since + 1;
-+                if (step < Between.Period) { SendBetween((float)step / Between.Period); RenderFrameIdentical = false; }
-+                else if (step == Between.Period) { ShowOwnPicture(); RenderFrameIdentical = false; }
++                if (step < Between.Expect) { SendBetween((float)step / Between.Expect); RenderFrameIdentical = false; }
++                else if (step == Between.Expect) { ShowOwnPicture(); RenderFrameIdentical = false; }
 +            }
 +        }
 +
@@ -556,7 +738,7 @@ index 9c29b15..949be97 100644
          {
              CurRAMBank = CurRAMBank?0:1;
 diff --git a/src/GPU3D.h b/src/GPU3D.h
-index fc9dafe..51077b2 100644
+index fc9dafe..93c2b88 100644
 --- a/src/GPU3D.h
 +++ b/src/GPU3D.h
 @@ -19,7 +19,10 @@
@@ -592,7 +774,16 @@ index fc9dafe..51077b2 100644
  
      u32 Attr;
      u32 TexParam;
-@@ -85,6 +96,15 @@ struct Polygon
+@@ -69,6 +80,8 @@ struct Polygon
+     bool Degenerate;
+ 
+     bool FacingView;
++    bool Display = false;   // belongs to the display, not to the scene: the tail of a speech bubble
++    float New = 0.f;        // 1: only just come into view, 0: there for a while. Its shadow fades in
+     bool Translucent;
+ 
+     bool IsShadowMask;
+@@ -85,6 +98,18 @@ struct Polygon
      void DoSavestate(Savestate* file) noexcept;
  };
  
@@ -603,12 +794,23 @@ index fc9dafe..51077b2 100644
 +    s32 Position[4][4];
 +    float ViewScale[2];
 +    int NumVertices;
++    bool ShadowOnly = false;    // out of the picture: no part of a shape that is seen
++    float New = 0.f;            // see Polygon::New
++    int Of = -1;               // which one of the picture's recorded polygons
 +};
 +
  class Renderer3D;
  class NDS;
  
-@@ -317,6 +337,123 @@ public:
+@@ -144,6 +169,7 @@ private:
+     void SubmitVertex() noexcept;
+     void CalculateLighting() noexcept;
+     void BoxTest(const u32* params) noexcept;
++    int Asked = 0;      // how often the game did that in the last second (for debugging)
+     void PosTest() noexcept;
+     void VecTest(u32 param) noexcept;
+     void CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept;
+@@ -317,6 +343,129 @@ public:
      u32 CurRAMBank = 0;
  
      std::array<Polygon*,2048> RenderPolygonRAM {};
@@ -696,14 +898,20 @@ index fc9dafe..51077b2 100644
 +        u32 Attr, TexParam, TexPalette, Flush;
 +        int Corners, View, Was;     // Was: the same polygon in the picture before (-1: none)
 +        u64 Shape;
++        bool Turned;                // far, since the picture before
++        s32 Way[4];                 // not found, but part of something that moved like this
++        float New;                  // see Polygon::New
++        Polygon* Own;              // what became of it in the game's own picture, if it is seen
 +    };
 +    struct SentView { s32 Projection[16]; u32 Viewport[6]; };
 +    struct Picture { std::vector<Sent> Polygons; std::vector<SentView> Views; };
 +    struct
 +    {
 +        bool Wanted = false, Sending = false, Running = false;
++        bool Cut = true;            // this picture has little in common with the one before
++        float New = 0.f;            // of the polygon being sent once more
 +        Picture Next, Shown, Before;
-+        int Since = 0, Period = 0, LastPeriod = 0;
++        int Since = 0, Period = 0, LastPeriod = 0, Expect = 0;
 +        int Found = 0;              // percent, for debugging
 +        std::vector<Vertex> Vertices;
 +        std::vector<Polygon> Polygons;
@@ -728,15 +936,21 @@ index fc9dafe..51077b2 100644
 +    bool KeepHiddenFaces = false;
 +    std::vector<HiddenFace> HiddenFaces, RenderHiddenFaces;
 +    void PerspectiveScale(float scale[2]) const noexcept;
-+    void KeepHiddenFace(int nverts) noexcept;
++    void KeepHiddenFace(int nverts, bool shadowonly = false) noexcept;
      u32 RenderNumPolygons = 0;
  
      u32 FlushRequest = 0;
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
-index ca10bff..a8d331f 100644
+index ca10bff..0b7ec2f 100644
 --- a/src/GPU3D_OpenGL.cpp
 +++ b/src/GPU3D_OpenGL.cpp
-@@ -25,6 +25,8 @@
+@@ -1,3 +1,5 @@
++#include <map>
++#include <string>
+ #include <chrono>
+ /*
+     Copyright 2016-2026 melonDS team
+@@ -25,6 +27,8 @@
  #include <string.h>
  #include <algorithm>
  #include <cmath>
@@ -745,7 +959,7 @@ index ca10bff..a8d331f 100644
  #include "NDS.h"
  #include "GPU.h"
  
-@@ -51,6 +53,14 @@ struct FrameStatTimer { explicit FrameStatTimer(int) {} };   // timing builds on
+@@ -51,6 +55,14 @@ struct FrameStatTimer { explicit FrameStatTimer(int) {} };   // timing builds on
  #include "OpenGL_shaders/3DFinalPassVS.h"
  #include "OpenGL_shaders/3DFinalPassEdgeFS.h"
  #include "OpenGL_shaders/3DFinalPassFogFS.h"
@@ -760,7 +974,7 @@ index ca10bff..a8d331f 100644
  
  bool GLRenderer3D::BuildRenderShader(bool wbuffer)
  {
-@@ -77,8 +87,8 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
+@@ -77,8 +89,8 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
      bool ret = OpenGL::CompileVertexFragmentProgram(prog,
          vsbuf, fsbuf,
          shadername,
@@ -771,7 +985,7 @@ index ca10bff..a8d331f 100644
  
      if (!ret) return false;
  
-@@ -93,6 +103,7 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
+@@ -93,6 +105,7 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
      glUniform1i(uni_id, 1);
      uni_id = glGetUniformLocation(prog, "Capture256Texture");
      glUniform1i(uni_id, 2);
@@ -779,7 +993,7 @@ index ca10bff..a8d331f 100644
  
      RenderShader[(int)wbuffer] = prog;
  
-@@ -136,6 +147,55 @@ bool GLRenderer3D::Init()
+@@ -136,6 +149,57 @@ bool GLRenderer3D::Init()
  {
      GLint uni_id;
  
@@ -815,6 +1029,8 @@ index ca10bff..a8d331f 100644
 +        Grade = amount("WIDEMELON_GRADE", 0.f);
 +        Glow = amount("WIDEMELON_GLOW", 0.f);
 +        StrongLight = amount("WIDEMELON_STRONG", 0.f);
++        Mood = amount("WIDEMELON_MOOD", 0.f);
++        if (std::getenv("WIDEMELON_SHOW_MOOD")) Mood = 2.f;
 +        const char* show = std::getenv("WIDEMELON_SHOW_SHARP");
 +        ShowSharp = show && show[0] == '1';
 +        if (std::getenv("WIDEMELON_TEST_ABOVE")) Sharp.Above = 1000;    // as if played from above for a while
@@ -835,7 +1051,7 @@ index ca10bff..a8d331f 100644
      glEnable(GL_DEPTH_TEST);
      glEnable(GL_STENCIL_TEST);
  
-@@ -264,13 +324,15 @@ bool GLRenderer3D::Init()
+@@ -264,13 +328,15 @@ bool GLRenderer3D::Init()
      glGenVertexArrays(1, &VertexArrayID);
      glBindVertexArray(VertexArrayID);
      glEnableVertexAttribArray(0); // position
@@ -855,7 +1071,7 @@ index ca10bff..a8d331f 100644
  
      glGenBuffers(1, &IndexBufferID);
      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBufferID);
-@@ -293,6 +355,10 @@ bool GLRenderer3D::Init()
+@@ -293,6 +359,10 @@ bool GLRenderer3D::Init()
      glGenTextures(1, &AttrBufferTex);
      SetupDefaultTexParams(AttrBufferTex);
  
@@ -866,7 +1082,7 @@ index ca10bff..a8d331f 100644
      Parent.OutputTex3D = ColorBufferTex;
  
      glEnable(GL_BLEND);
-@@ -313,6 +379,20 @@ GLRenderer3D::~GLRenderer3D()
+@@ -313,6 +383,24 @@ GLRenderer3D::~GLRenderer3D()
      glDeleteTextures(1, &ColorBufferTex);
      glDeleteTextures(1, &DepthBufferTex);
      glDeleteTextures(1, &AttrBufferTex);
@@ -879,6 +1095,10 @@ index ca10bff..a8d331f 100644
 +    glDeleteTextures(1, &HorizonTex);
 +    for (const GLuint tex : {SceneCopyTex, GlowTex[0], GlowTex[1], GlowTex[2], MeasureTex}) glDeleteTextures(1, &tex);
 +    for (const GLuint fb : {SceneCopyFramebuffer, GlowFramebuffer[0], GlowFramebuffer[1], GlowFramebuffer[2], MeasureFramebuffer}) glDeleteFramebuffers(1, &fb);
++    glDeleteTextures(1, &MoodTex);
++    glDeleteFramebuffers(1, &MoodFramebuffer);
++    glDeleteTextures(2, MoodState);
++    glDeleteFramebuffers(2, MoodStateFramebuffer);
 +    if (FinishShader) glDeleteProgram(FinishShader);
 +    glDeleteFramebuffers(1, &HorizonFramebuffer);
 +    glDeleteFramebuffers(1, &SunFramebuffer);
@@ -887,7 +1107,7 @@ index ca10bff..a8d331f 100644
  
      glDeleteVertexArrays(1, &VertexArrayID);
      glDeleteBuffers(1, &VertexBufferID);
-@@ -374,13 +454,41 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
+@@ -374,13 +462,41 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
      glBindTexture(GL_TEXTURE_2D, AttrBufferTex);
      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
  
@@ -931,7 +1151,7 @@ index ca10bff..a8d331f 100644
  
      glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
-@@ -574,6 +682,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
+@@ -574,6 +690,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
      *vptr++ = texlayer;
      *vptr++ = TextureWidth(poly->TexParam) | (TextureHeight(poly->TexParam) << 16);
  
@@ -1271,7 +1491,7 @@ index ca10bff..a8d331f 100644
      return vptr;
  }
  
-@@ -590,6 +1031,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -590,6 +1039,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
      GLuint curtexid = 0;
      u32 curtexlayer = (u32)-1;
  
@@ -1288,7 +1508,7 @@ index ca10bff..a8d331f 100644
      for (int i = 0; i < npolys; i++)
      {
          RendererPolygon* rp = &polygons[i];
-@@ -607,6 +1058,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -607,7 +1066,14 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          u32 alpha = (polyattr >> 16) & 0x1F;
  
          u32 vtxattr = polyattr & 0x1F00C8F0;
@@ -1298,9 +1518,12 @@ index ca10bff..a8d331f 100644
 +            if (format != 1 && format != 6) vtxattr |= (1<<12);
 +        }
          if (poly->FacingView) vtxattr |= (1<<8);
++        if (poly->Display)    vtxattr |= 2;
++        vtxattr |= (u32)std::clamp(poly->New * 7.99f, 0.f, 7.f) << 21;     // (for the sun's map)
          if (poly->WBuffer)    vtxattr |= (1<<9);
  
-@@ -673,6 +1129,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+         if ((texparam != curtexparam) || (texpal != curtexpal))
+@@ -673,6 +1139,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
  
          rp->TexID = curtexid;
          rp->TexRepeat = (poly->TexParam >> 16) & 0xF;
@@ -1342,7 +1565,7 @@ index ca10bff..a8d331f 100644
  
          // WideMelon: widen solid surfaces such as terrain (see SeamOffsets).
          // Translucent and shadow polygons would blend twice where they overlap,
-@@ -685,6 +1176,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -685,6 +1186,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          if (closeSeams)
              SeamOffsets(poly, seam);
  
@@ -1614,7 +1837,7 @@ index ca10bff..a8d331f 100644
          // assemble vertices
          if (poly->Type == 1) // line
          {
-@@ -832,6 +1588,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -832,6 +1598,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  *vptr++ = curtexlayer;
                  *vptr++ = TextureWidth(texparam) | (TextureHeight(texparam) << 16);
  
@@ -1634,7 +1857,7 @@ index ca10bff..a8d331f 100644
                  vidx++;
  
                  // build the final polygon
-@@ -863,6 +1632,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -863,6 +1642,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->EdgeIndicesOffset = eidx;
          rp->NumEdgeIndices = 0;
  
@@ -1672,7 +1895,7 @@ index ca10bff..a8d331f 100644
          u32 vidx_cur = vidx_first;
          for (u32 j = 1; j < poly->NumVertices; j++)
          {
-@@ -876,6 +1676,29 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -876,6 +1686,30 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->NumEdgeIndices += 2;
      }
  
@@ -1684,10 +1907,11 @@ index ca10bff..a8d331f 100644
 +            if (vidx + 4 >= MaxVertices || iidx + 6 >= EdgeIndicesOffset) break;
 +            bool behind = false;
 +            for (int j = 0; j < face.NumVertices; j++) behind |= face.Position[j][3] <= 0;
-+            if (behind) continue;
++            if (behind && !face.ShadowOnly) continue;
 +            for (int j = 0; j < face.NumVertices; j++)
 +            {
 +                memset(vptr, 0, 5 * sizeof(u32));
++                vptr[4] = (u32)std::clamp(face.New * 7.99f, 0.f, 7.f) << 21;
 +                vptr[5] = (u32)-1;
 +                vptr[6] = 8 | (8 << 16);
 +                const float view[3] = {face.Position[j][0] / 4096.f * face.ViewScale[0], face.Position[j][1] / 4096.f * face.ViewScale[1], face.Position[j][3] / 4096.f};
@@ -1702,7 +1926,7 @@ index ca10bff..a8d331f 100644
      NumVertices = vidx;
      NumIndices = iidx;
      NumEdgeIndices = eidx - EdgeIndicesOffset;
-@@ -976,39 +1799,2033 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
+@@ -976,39 +1810,2093 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
      return numpolys;
  }
  
@@ -2044,6 +2268,7 @@ index ca10bff..a8d331f 100644
 +        }
 +    for (const HiddenFace& hidden : GPU3D.RenderHiddenFaces)
 +    {
++        if (hidden.ShadowOnly) continue;
 +        Face f; f.Count = hidden.NumVertices;
 +        for (int j = 0; j < f.Count; j++) 
 +        {
@@ -2592,6 +2817,30 @@ index ca10bff..a8d331f 100644
 +    glGenFramebuffers(1, &SceneCopyFramebuffer);
 +    glGenFramebuffers(3, GlowFramebuffer);
 +    glGenFramebuffers(1, &MeasureFramebuffer);
++    {
++        glUniform1i(glGetUniformLocation(FinishShader, "MoodTex"), 5);
++        glGenTextures(1, &MoodTex);
++        SetupDefaultTexParams(MoodTex);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        const std::vector<float> white(32 * 18 * 4, 1.f);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 32, 18, 0, GL_RGBA, GL_FLOAT, white.data());
++        glGenFramebuffers(1, &MoodFramebuffer);
++        glBindFramebuffer(GL_FRAMEBUFFER, MoodFramebuffer);
++        glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, MoodTex, 0);
++
++        glUniform1i(glGetUniformLocation(FinishShader, "StateTex"), 6);
++        glGenTextures(2, MoodState);
++        glGenFramebuffers(2, MoodStateFramebuffer);
++        const float none[3 * 2 * 4] = {};
++        for (int i = 0; i < 2; i++)
++        {
++            SetupDefaultTexParams(MoodState[i]);
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, 2, 0, GL_RGBA, GL_FLOAT, none);
++            glBindFramebuffer(GL_FRAMEBUFFER, MoodStateFramebuffer[i]);
++            glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, MoodState[i], 0);
++        }
++    }
 +    glBindFramebuffer(GL_FRAMEBUFFER, MeasureFramebuffer);
 +    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, MeasureTex, 0);
 +    glGenTextures(1, &HorizonTex);
@@ -3080,6 +3329,41 @@ index ca10bff..a8d331f 100644
 +        if (Sharp.Picture % 60 == 0) { printf("sharp: follows %.1f, from %.1f to %.1f, strength %.2f, tint %.2f, moving %zu, %s, turning %d\n", Sharp.Focus, Sharp.From, Sharp.To, Sharp.Strength, Sharp.Tint, Sharp.Moving.size(), scene ? "scene" : slides ? "play" : "turns", Choice.Turning); fflush(stdout); }
 +}
 +
++// (debugging: WIDEMELON_TIME_GPU=1 prints what each step costs the graphics card. A step ends
++// where its name is told; "" starts a picture)
++static void TimeStep(const char* name)
++{
++    static const bool wanted = std::getenv("WIDEMELON_TIME_GPU") != nullptr;
++    if (!wanted) return;
++    constexpr int STEPS = 12, PICTURES = 6;
++    static GLuint marks[PICTURES][STEPS] = {};
++    static const char* names[PICTURES][STEPS] = {};
++    static int counts[PICTURES] = {}, now = 0, pictures = 0;
++    static std::map<std::string, double> sums;
++    if (!marks[0][0]) glGenQueries(PICTURES * STEPS, &marks[0][0]);
++    if (!*name)
++    {
++        now = (now + 1) % PICTURES;
++        for (int i = 1; i < counts[now]; i++)
++        {
++            GLuint64 from = 0, to = 0;
++            glGetQueryObjectui64v(marks[now][i - 1], GL_QUERY_RESULT, &from);
++            glGetQueryObjectui64v(marks[now][i], GL_QUERY_RESULT, &to);
++            sums[names[now][i]] += (double)(to - from) / 1e6;
++        }
++        counts[now] = 0;
++        if (++pictures % 120 == 0)
++        {
++            printf("gpu ms:");
++            for (auto& [step, sum] : sums) { printf("  %s %.2f", step.c_str(), sum / 120.0); sum = 0.0; }
++            printf("\n"); fflush(stdout);
++        }
++    }
++    if (counts[now] >= STEPS) return;
++    names[now][counts[now]] = name;
++    glQueryCounter(marks[now][counts[now]++], GL_TIMESTAMP);
++}
++
 +void GLRenderer3D::ApplyDistance()
 +{
 +    if (!SceneFound || Sharp.Focus <= 0.f || (Sharp.Strength < 0.05f && Sharp.Tint < 0.005f && !ShowSharp)) return;
@@ -3548,9 +3832,10 @@ index ca10bff..a8d331f 100644
 +        const float around = std::fabs((turn[2][1] - turn[1][2]) * up[0] + (turn[0][2] - turn[2][0]) * up[1] + (turn[1][0] - turn[0][1]) * up[2]) * 0.5f;
 +        if (around > 0.003f && around < 0.3f) { Choice.Turning = std::min(Choice.Turning + 6, 1200); Choice.Turned = true; Sharp.TurnedAt = Sharp.Picture; }
 +    }
-+    const bool first = (kept[0] == 0.f && kept[1] == 0.f && kept[2] == 0.f) || !same;
++    // (scenery that isn't recognised for a moment is no cut yet: most of the picture must be new)
++    const bool first = (kept[0] == 0.f && kept[1] == 0.f && kept[2] == 0.f) || (!same && (!GPU3D.Between.Wanted || GPU3D.Between.Cut));
 +    if (first) SunSure[screen] = false;
-+    else
++    else if (same)
 +    {
 +        const float v[3] = {kept[0], kept[1], kept[2]};
 +        for (int r = 0; r < 3; r++) kept[r] = turn[r][0]*v[0] + turn[r][1]*v[1] + turn[r][2]*v[2];
@@ -3559,14 +3844,11 @@ index ca10bff..a8d331f 100644
 +        const float level = std::sqrt(std::max(1.f - rise * rise, 0.f)), before = SunRise[screen];
 +        if (level > 0.05f) for (int k = 0; k < 3; k++) kept[k] = (kept[k] - up[k] * rise) / level * std::sqrt(1.f - before * before) + up[k] * before;
 +    }
-+    // A clear clue, and the light far off: it turns there in one step, while its shadows are
-+    // faded out for a moment
-+    const bool off = !first && castTrust > 0.f && want[0]*kept[0] + want[1]*kept[1] + want[2]*kept[2] < 0.9f;
-+    float& shown = SunShown[screen];
-+    shown = first ? 1.f : std::clamp(shown + (off ? -0.12f : 0.08f), 0.f, 1.f);
-+    const bool wrong = off && shown <= 0.f;
++    // It never jumps, except at a cut: it glides there, by a quarter of a degree a frame at most
 +    const float then[3] = {kept[0], kept[1], kept[2]};
-+    const float follow = first || wrong ? 1.f : off ? 0.f : castTrust > 0.f ? 0.08f : SunSure[screen] ? 0.f : 0.03f;
++    float follow = first ? 1.f : castTrust > 0.f ? 0.04f : SunSure[screen] ? 0.f : 0.02f, far = 0.f;
++    for (int k = 0; k < 3; k++) far += (want[k] - kept[k]) * (want[k] - kept[k]);
++    if (!first) follow = std::min(follow, 0.0045f / std::max(std::sqrt(far), 1e-4f));
 +    if (castTrust > 0.f) SunSure[screen] = true;
 +    for (int k = 0; k < 3; k++) { kept[k] += (want[k] - kept[k]) * follow; length += kept[k] * kept[k]; }
 +    length = std::sqrt(length);
@@ -3579,7 +3861,7 @@ index ca10bff..a8d331f 100644
 +        static int frames = 0, cuts = 0;
 +        static float jump = 0.f;
 +        cuts += first;
-+        if (!first && shown > 0.f) jump = std::max(jump, std::acos(std::min(kept[0]*then[0] + kept[1]*then[1] + kept[2]*then[2], 1.f)) * 57.3f);
++        if (!first) jump = std::max(jump, std::acos(std::min(kept[0]*then[0] + kept[1]*then[1] + kept[2]*then[2], 1.f)) * 57.3f);
 +        if (++frames % 60 == 0)
 +        {
 +            printf("light: cuts %d, biggest step %.2f degrees, sure %d\n", cuts, jump, SunSure[screen]);
@@ -3660,13 +3942,14 @@ index ca10bff..a8d331f 100644
 +    glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
 +    glBindVertexArray(ClearVertexArrayID);
 +
++    TimeStep("sun map");
 +    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, LightFramebuffer);
 +    glUseProgram(LightShader);
 +    glUniformMatrix4fv(glGetUniformLocation(LightShader, "uSun"), 1, GL_FALSE, matrix);
 +    glUniform3fv(glGetUniformLocation(LightShader, "uSunDir"), 1, sun);
 +    glUniform3fv(glGetUniformLocation(LightShader, "uUp"), 1, up);
 +    glUniform4f(glGetUniformLocation(LightShader, "uAmount"), AmbientOcclusion, OcclusionReach,
-+                SunShadows * (FindSun ? SunShown[GPU.ScreenSwap ? 1 : 0] : 1.f), SceneDistance);
++                SunShadows, SceneDistance);
 +    glUniform2fv(glGetUniformLocation(LightShader, "uProject"), 1, ProjectScale);
 +    glUniform1f(glGetUniformLocation(LightShader, "uRim"), RimLight);
 +    glUniform1f(glGetUniformLocation(LightShader, "uStrong"), StrongLight);
@@ -3676,6 +3959,7 @@ index ca10bff..a8d331f 100644
 +    glActiveTexture(GL_TEXTURE0);
 +    glBindTexture(GL_TEXTURE_2D, ViewTex);
 +    glDrawArrays(GL_TRIANGLES, 0, 2*3);
++    TimeStep("light found");
 +
 +    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
 +    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
@@ -3760,26 +4044,31 @@ index ca10bff..a8d331f 100644
  
      glDepthFunc(GL_LESS);
      glDepthMask(GL_TRUE);
-@@ -1044,6 +3861,14 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1044,6 +3932,17 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
          i += RenderPolygonBatch(i);
      }
  
 +    if (Lighting())
 +    {
 +        glColorMaski(2, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
++        TimeStep("solid");
 +        ApplyLighting();
++        TimeStep("light laid on");
 +        if (Mist > 0.f || Lens > 0.f) ApplyDistance();
++        TimeStep("distance");
 +        UseRenderShader(flags);
 +    }
 +
      // if edge marking is enabled, mark all opaque edges
      // TODO BETTER EDGE MARKING!!! THIS SUCKS
      /*if (RenderDispCnt & (1<<5))
-@@ -1375,6 +4200,88 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1375,6 +4274,113 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
              glDrawArrays(GL_TRIANGLES, 0, 2*3);
          }
      }
-+    if ((Grade > 0.f || Glow > 0.f) && FinishShader && Lighting() && SceneFound) ApplyFinish();
++    TimeStep("clear things");
++    if ((Grade > 0.f || Glow > 0.f || Mood > 0.f) && FinishShader && Lighting() && SceneFound) ApplyFinish();
++    TimeStep("finish");
 +}
 +
 +// Glow, contrast and the light's colours on the finished scene. Text and menus are laid over it
@@ -3819,6 +4108,29 @@ index ca10bff..a8d331f 100644
 +
 +    glActiveTexture(GL_TEXTURE3);
 +    glBindTexture(GL_TEXTURE_2D, ViewTex);
++    glUniform1f(glGetUniformLocation(FinishShader, "uMood"), Mood);
++    if (Mood > 0.f)
++    {
++        // the three colours one step on, from the last state to the other; then spread
++        glActiveTexture(GL_TEXTURE5);
++        glBindTexture(GL_TEXTURE_2D, 0);
++        glActiveTexture(GL_TEXTURE6);
++        glBindTexture(GL_TEXTURE_2D, MoodState[MoodNow]);
++        MoodNow ^= 1;
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MoodStateFramebuffer[MoodNow]);
++        glViewport(0, 0, 3, 2);
++        glUniform1i(pass, 6);
++        MoodTurn = (MoodTurn + 1) % 4;
++        glUniform1i(glGetUniformLocation(FinishShader, "uTurn"), MoodTurn);
++        glDrawArrays(GL_TRIANGLES, 0, 2*3);
++        glBindTexture(GL_TEXTURE_2D, MoodState[MoodNow]);
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MoodFramebuffer);
++        glViewport(0, 0, 32, 18);
++        glUniform1i(pass, 5);
++        glDrawArrays(GL_TRIANGLES, 0, 2*3);
++        glActiveTexture(GL_TEXTURE5);
++        glBindTexture(GL_TEXTURE_2D, MoodTex);
++    }
 +    if (Glow > 0.f)
 +    {
 +        glViewport(0, 0, ScreenW / 8, ScreenH / 8);
@@ -3864,7 +4176,7 @@ index ca10bff..a8d331f 100644
  }
  
  
-@@ -1557,6 +4464,14 @@ void GLRenderer3D::RenderFrame()
+@@ -1557,6 +4563,14 @@ void GLRenderer3D::RenderFrame()
          glUniform1ui(ClearUniformLoc[3], fog);
      }
  
@@ -3879,7 +4191,7 @@ index ca10bff..a8d331f 100644
      glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
      glBindVertexArray(ClearVertexArrayID);
      glDrawArrays(GL_TRIANGLES, 0, 2*3);
-@@ -1568,6 +4483,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1568,6 +4582,7 @@ void GLRenderer3D::RenderFrame()
          for (u32 i = 0; i < GPU3D.RenderNumPolygons; i++)
          {
              if (GPU3D.RenderPolygonRAM[i]->Degenerate) continue;
@@ -3887,7 +4199,7 @@ index ca10bff..a8d331f 100644
  
              SetupPolygon(&PolygonList[npolys], GPU3D.RenderPolygonRAM[i]);
              if (firsttrans < 0 && GPU3D.RenderPolygonRAM[i]->Translucent)
-@@ -1578,12 +4494,53 @@ void GLRenderer3D::RenderFrame()
+@@ -1578,12 +4593,53 @@ void GLRenderer3D::RenderFrame()
          NumFinalPolys = npolys;
          NumOpaqueFinalPolys = firsttrans;
  
@@ -3942,8 +4254,16 @@ index ca10bff..a8d331f 100644
  
          // bind to access the index buffer
          glBindVertexArray(VertexArrayID);
+@@ -1591,6 +4647,7 @@ void GLRenderer3D::RenderFrame()
+         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, NumIndices * 2, IndexBuffer);
+         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, EdgeIndicesOffset * 2, NumEdgeIndices * 2, IndexBuffer + EdgeIndicesOffset);
+ 
++        TimeStep("");
+         RenderSceneChunk(0, 192);
+     }
+ }
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 9d99c0e..3e01125 100644
+index 9d99c0e..a38c0ec 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
 @@ -17,11 +17,14 @@
@@ -3982,7 +4302,7 @@ index 9d99c0e..3e01125 100644
  
      int ScaleFactor {};
      bool BetterPolygons {};
-@@ -168,6 +173,204 @@ private:
+@@ -168,6 +173,206 @@ private:
      GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
  
      GLuint MainFramebuffer {};
@@ -4119,7 +4439,6 @@ index 9d99c0e..3e01125 100644
 +    std::vector<Piece> Pieces[2];
 +    bool SunSure[2] = {};
 +    float SunRise[2] = {0.7f, 0.7f};    // the sine of its height
-+    float SunShown[2] = {1.f, 1.f};     // shadows fade out while the light turns elsewhere
 +    bool CameraTurn(int screen, float turn[3][3]);
 +    // one per screen. Sun: towards the light as guessed from the scene (view space, all 0: not
 +    // looked yet)
@@ -4165,7 +4484,10 @@ index 9d99c0e..3e01125 100644
 +    // The last touch (WIDEMELON_GRADE: contrast, warm light and cool shade, darker corners;
 +    // WIDEMELON_GLOW), and how much deeper the sun's shadows are (WIDEMELON_STRONG)
 +    float Grade = 0.f, Glow = 0.f, StrongLight = 0.f, SunNow[3] = {0.f, 1.f, 0.f};
-+    GLuint FinishShader = 0, SceneCopyTex = 0, SceneCopyFramebuffer = 0, GlowTex[3] = {}, GlowFramebuffer[3] = {}, MeasureTex = 0, MeasureFramebuffer = 0;
++    GLuint FinishShader = 0, SceneCopyTex = 0, SceneCopyFramebuffer = 0, GlowTex[3] = {}, GlowFramebuffer[3] = {}, MeasureTex = 0, MeasureFramebuffer = 0, MoodTex = 0, MoodFramebuffer = 0, MoodState[2] = {}, MoodStateFramebuffer[2] = {};
++    int MoodNow = 0;            // which of the two states is the last one
++    int MoodTurn = 0;           // which quarter of the points is looked at
++    float Mood = 0.f;           // WIDEMELON_MOOD: three colours of the scene laid softly over all of it
 +    void ApplyFinish();
 +    float Mist = 0.f, Lens = 0.f;
 +    GLuint FarShader = 0;
@@ -5378,10 +5700,10 @@ index 0000000..bbff9ed
 +}
 diff --git a/src/OpenGL_shaders/3DFinishFS.glsl b/src/OpenGL_shaders/3DFinishFS.glsl
 new file mode 100644
-index 0000000..e90a083
+index 0000000..a9ea589
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DFinishFS.glsl
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,236 @@
 +#version 140
 +// The last touch on the 3D scene, before text and menus are laid over it: bright things glow,
 +// a washed-out picture gets more contrast, light is a little warm and shade a little cool
@@ -5396,11 +5718,35 @@ index 0000000..e90a083
 +uniform int uPass;              // 0: measure, 1: what glows, 2 and 3: spread it, 4: the picture
 +uniform vec2 uAmount;           // colours, glow
 +
++uniform sampler2D MoodTex;      // three colours of the scene, spread wide (32 x 18)
++uniform float uMood;
++
++flat in vec4 vColor[3];
++flat in vec4 vPlace[3];
 +flat in vec4 vMeasure;
 +
 +out vec4 oColor;
 +
 +const vec3 GREY = vec3(0.30, 0.59, 0.11);
++
++// How close a colour is to one of the mood's three (0 to 1), by its hue; grey is close to none
++float Fits(vec3 c)
++{
++    if (uMood <= 0.0) return 0.4;
++    vec3 own = c - dot(c, vec3(0.3333));
++    float strength = length(own), best = 0.0;
++    if (strength < 0.03) return 0.0;
++    for (int i = 0; i < 3; i++)
++    {
++        vec3 mood = vColor[i].rgb - dot(vColor[i].rgb, vec3(0.3333));
++        if (vColor[i].a <= 0.0 || length(mood) < 0.01) continue;
++        best = max(best, smoothstep(0.75, 0.97, dot(own / strength, normalize(mood))) * (0.55 + 0.45 * vColor[i].a));
++    }
++    return best * smoothstep(0.05, 0.30, strength);
++}
++
++// Part of the display, not of the scene (see Polygon::Display)
++bool OfDisplay(ivec2 at, vec4 view) { return view.w < 0.5; }
 +
 +// What shines turns to the bright colour nearest to its own on the colour wheel, and grows
 +// paler: red over orange to yellow, blue to cyan, purple to pink. White stays white.
@@ -5422,20 +5768,45 @@ index 0000000..e90a083
 +void main()
 +{
 +    if (uPass == 0) { oColor = vec4(vMeasure.rgb, 1.0) * vMeasure.a * 0.02; return; }
++    if (uPass == 6)
++    {
++        ivec2 at = ivec2(gl_FragCoord.xy);
++        oColor = at.y == 0 ? vColor[at.x] : vPlace[at.x];
++        return;
++    }
++    if (uPass == 5)
++    {
++        // The mood: the scene's three colours, each spread over half the picture around the
++        // place where most of it is, flowing into each other
++        vec2 at = gl_FragCoord.xy / vec2(32.0, 18.0);
++        vec4 sum = vec4(0.0);
++        for (int i = 0; i < 3; i++)
++        {
++            if (vColor[i].a <= 0.0) continue;
++            vec2 off = (at - vPlace[i].xy) * vec2(1.0, 0.6);
++            // (as strong a colour as it can be: only the hue matters)
++            vec3 c = vColor[i].rgb;
++            float top = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
++            c = mix(vec3(1.0), (c - low) / max(top - low, 0.001), 0.8);
++            sum += vec4(c, 1.0) * vColor[i].a * exp(-dot(off, off) / mix(0.045, 0.13, clamp((vColor[i].a - 0.45) / 0.55, 0.0, 1.0)));
++        }
++        oColor = sum.a > 0.0001 ? vec4(sum.rgb / sum.a, 1.0) : vec4(1.0);
++        return;
++    }
 +
 +    vec2 size = vec2(textureSize(uPass == 1 || uPass == 4 ? SceneTex : GlowTex, 0));
 +    if (uPass == 2 || uPass == 3)
 +    {
 +        vec2 step_ = (uPass == 2 ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) / size, uv = gl_FragCoord.xy / size;
-+        vec3 sum = vec3(0.0);
++        vec4 sum = vec4(0.0);
 +        float weight = 0.0;
 +        for (int i = -10; i <= 10; i++)
 +        {
 +            float w = exp(-float(i * i) / 32.0);
-+            sum += textureLod(GlowTex, uv + step_ * float(i) * uReach, 0.0).rgb * w;
++            sum += textureLod(GlowTex, uv + step_ * float(i) * uReach, 0.0) * w;
 +            weight += w;
 +        }
-+        oColor = vec4(sum / weight, 1.0);
++        oColor = sum / weight;
 +        return;
 +    }
 +
@@ -5448,6 +5819,7 @@ index 0000000..e90a083
 +        // brighter than the brightest tenth usually is: in snow or on a white wall that is
 +        // little, at night a lamp or a window
 +        vec3 sum = vec3(0.0);
++        float fitting = 0.0;    // how much of it is in the mood's colours
 +        // small bright spots: brighter than what is around them, so no snow field, no sand
 +        float around = 0.0, near = 0.0;
 +        for (int i = 0; i < 28; i++)
@@ -5459,18 +5831,24 @@ index 0000000..e90a083
 +        around /= near;
 +        float from = max(around + 0.20, 0.66);
 +        // (faces are small and bright too, but no lamps: cartoon-shaded figures hardly glow)
-+        vec4 view = textureLod(ViewTex, gl_FragCoord.xy * 8.0 / size, 0.0);
-+        float glows = view.w < 0.5 || view.z < uFrontOf ? 0.0 : view.w > 0.55 && view.w < 0.95 ? 0.12 : 1.0;
++        ivec2 here = min(ivec2(gl_FragCoord.xy * 8.0), ivec2(size) - 1);
++        vec4 view = texelFetch(ViewTex, here, 0);
++        // (nor does the light painted on a treetop)
++        float glows = OfDisplay(here, view) ? 0.0 : view.w > 0.55 && view.w < 0.95 ? 0.12 : view.w > 1.55 ? 0.2 : 1.0;
 +        for (int y = 0; y < 4; y++)
 +            for (int x = 0; x < 4; x++)
 +            {
 +                vec4 c = texelFetch(SceneTex, min(ivec2(gl_FragCoord.xy) * 8 + ivec2(x, y) * 2 + 1, ivec2(size) - 1), 0);
 +                // (strong colours count a little more than they are bright: fire, magic. But a
 +                // red cap is no lamp)
++                // (what has one of the mood's colours glows sooner, and more than the rest)
++                float fits = Fits(c.rgb);
 +                float light = max(dot(c.rgb, GREY), max(c.r, max(c.g, c.b)) * 0.70);
-+                sum += c.rgb * step(0.02, c.a) * smoothstep(from, from + 0.16, light);
++                vec3 lit = c.rgb * step(0.02, c.a) * smoothstep(from - 0.02 * fits, from - 0.02 * fits + 0.16, light) * mix(0.9, 1.05, fits);
++                sum += lit;
++                fitting += dot(lit, vec3(0.3333)) * fits;
 +            }
-+        oColor = vec4(sum / 16.0 * glows, 1.0);
++        oColor = vec4(sum, fitting) / 16.0 * glows;
 +        return;
 +    }
 +
@@ -5486,7 +5864,7 @@ index 0000000..e90a083
 +    // (held right in front of the camera: the tail of a speech bubble, which is no part of the
 +    // scene. Like all text and menus it lies over the glow)
 +    // (or without any depth at all: menus some games draw in 3D)
-+    if (view.w < 0.5 || view.z < uFrontOf) discard;
++    if (OfDisplay(pix, view)) discard;
 +    float kind = view.w;
 +    float plain = kind > 0.55 && kind < 0.95 ? 0.0 : 1.0;
 +    // In a picture that is rather dark on the whole, the lit places shine: a moonlit street,
@@ -5505,21 +5883,51 @@ index 0000000..e90a083
 +    // the glow, added like light: the brighter it already is, the less
 +    // a bright core, and light that reaches far over what is around it
 +    vec3 glow = textureLod(GlowTex, gl_FragCoord.xy / size, 0.0).rgb * uAmount.y;
-+    vec3 far = textureLod(WideTex, gl_FragCoord.xy / size, 0.0).rgb;
++    vec4 reach = textureLod(WideTex, gl_FragCoord.xy / size, 0.0);
++    vec3 far = reach.rgb;
 +    // There is only so much glow for a picture. Beyond that the large spots give up most of
 +    // theirs (much light far around them), and the small ones next to nothing.
-+    const float BUDGET = 0.012;
++    // Those in the mood's colours give up a little less.
++    const float BUDGET = 0.013;
 +    float over = max(vMeasure.x / BUDGET - 1.0, 0.0), large = dot(far, vec3(0.3333)) / max(vMeasure.x, 0.0001);
-+    float left = 1.0 / (1.0 + over * large * 0.8);
++    float spared = clamp(reach.a / max(dot(far, vec3(0.3333)), 0.00001), 0.0, 1.0);
++    float left = 1.0 / (1.0 + over * large * mix(1.0, 0.75, spared));
 +    glow *= left;
 +    far = min(far * left * 2.6, 0.5) * uAmount.y;
 +    c = clamp(c, 0.0, 1.0);
 +    // the spot itself shines too
-+    float core = smoothstep(0.40, 0.75, max(light, max(c.r, max(c.g, c.b)) * 0.75)) * min(dot(glow, vec3(0.4)) * 2.2, 1.0) * plain;
++    float core = smoothstep(0.40, 0.75, max(light, max(c.r, max(c.g, c.b)) * 0.75)) * min(dot(glow, vec3(0.4)) * 1.6, 0.5) * plain;
 +    c = clamp(Hot(c, core), 0.0, 1.0);
 +    // (right around it the light is still hot, farther out it has the spot's own colour)
 +    glow = (Hot(glow, 0.6) * 0.8 + far) * mix(0.35, 1.0, plain);
 +    c += glow * (1.0 - c);
++    // The mood lies over the whole scene: it turns the colours a little towards its own, as
++    // bright as they were, and lifts dark places by a breath of it
++    if (uMood > 0.0)
++    {
++        vec3 mood = textureLod(MoodTex, gl_FragCoord.xy / size, 0.0).rgb;
++        if (uMood > 1.5)
++        {
++            // to look at it alone: the three colours as they were found, where they were put
++            oColor = vec4(mood, 1.0);
++            for (int i = 0; i < 3; i++)
++            {
++                float away = length((gl_FragCoord.xy / size - vPlace[i].xy) * vec2(size.x / size.y, 1.0));
++                float wide = 0.085 * vColor[i].a;       // (the larger, the stronger)
++                if (vColor[i].a <= 0.0 || away > wide) continue;
++                oColor.rgb = away > wide - 0.008 ? vec3(1.0) : vColor[i].rgb;
++            }
++            return;
++        }
++        float much = uMood * mix(0.6, 1.0, plain), was = dot(c, GREY);
++        // every colour a little stronger, and grey things turned less than colourful ones
++        float strong = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / max(max(c.r, max(c.g, c.b)), 0.05);
++        c = max(mix(vec3(was), c, 1.0 + 0.10 * much), 0.0);
++        vec3 turned = c * mix(vec3(1.0), mood / max(dot(mood, GREY), 0.15), mix(0.12, 0.22, smoothstep(0.1, 0.5, strong)) * much);
++        c = turned * was / max(dot(turned, GREY), 0.001);
++        c += mood * 0.07 * much * (1.0 - was) * (1.0 - was);
++    }
++
 +    // Nothing turns white by this: no brighter than a limit well below it, and no paler, except
 +    // for what was so already
 +    float most = max(dot(own.rgb, GREY), 0.80), now = dot(c, GREY);
@@ -5534,10 +5942,10 @@ index 0000000..e90a083
 +}
 diff --git a/src/OpenGL_shaders/3DFinishVS.glsl b/src/OpenGL_shaders/3DFinishVS.glsl
 new file mode 100644
-index 0000000..dd08412
+index 0000000..f02f9b0
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DFinishVS.glsl
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,218 @@
 +#version 140
 +// How dark and how bright the scene is, for 3DFinishFS
 +
@@ -5545,14 +5953,182 @@ index 0000000..dd08412
 +
 +uniform sampler2D SceneTex;
 +uniform sampler2D WideTex;
++uniform sampler2D ViewTex;
++uniform sampler2D StateTex;     // the three colours (a: how strong) and their places, as last used
++flat out vec4 vColor[3];
++flat out vec4 vPlace[3];
 +uniform int uPass;
++uniform float uMood;
++uniform int uTurn;              // 0 to 3, one after the other
 +
 +flat out vec4 vMeasure;     // the darkest tenth ends here, the brightest tenth starts here, mean; a: 1 if there is a scene
++
++// How well two of the wheel's 24 parts go together here: neighbours not at all, far apart well,
++// opposite each other best
++float Harmony(int i, int j)
++{
++    float apart = abs(float(i - j));
++    apart = min(apart, 24.0 - apart);
++    return smoothstep(1.5, 7.0, apart) * (1.0 + 1.5 * smoothstep(7.5, 12.0, apart));
++}
 +
 +void main()
 +{
 +    gl_Position = vec4(vPosition, 0, 1);
 +    vMeasure = vec4(0.0);
++    for (int i = 0; i < 3; i++) { vColor[i] = vec4(0.0); vPlace[i] = vec4(0.5); }
++    if (uPass == 5 || uPass == 1 || uPass == 4 && uMood > 1.5)
++        for (int i = 0; i < 3; i++) { vColor[i] = texelFetch(StateTex, ivec2(i, 0), 0); vPlace[i] = texelFetch(StateTex, ivec2(i, 1), 0); }
++    if (uPass == 6)
++    {
++        // Three colours that take up much of the picture and lie far apart on the colour wheel:
++        // what they are (a: how much of it there is), and where the middle of each is
++        // (24 parts of the painters' wheel, on which yellow, red and blue are equally far apart)
++        vec4 sum[24];
++        vec2 place[24];
++        float count[24];
++        for (int i = 0; i < 24; i++) { sum[i] = vec4(0.0); place[i] = vec2(0.0); count[i] = 0.0; }
++        // (64 x 36 points, a quarter of them in each picture, in turns)
++        const float POINTS = 576.0;
++        for (int y = uTurn / 2; y < 36; y += 2)
++            for (int x = uTurn % 2; x < 64; x += 2)
++            {
++                vec2 at = vec2((float(x) + 0.5) / 64.0, (float(y) + 0.5) / 36.0);
++                vec4 c = textureLod(SceneTex, at, 0.0);
++                if (c.a < 0.02 || textureLod(ViewTex, at, 0.0).w < 0.5) continue;
++                float top = max(c.r, max(c.g, c.b)), span = top - min(c.r, min(c.g, c.b));
++                if (span < 0.10) continue;      // (grey is no colour)
++                float hue = top == c.r ? mod((c.g - c.b) / span, 6.0) : top == c.g ? (c.b - c.r) / span + 2.0 : (c.r - c.g) / span + 4.0;
++                // red 0, yellow 8, green 12, cyan 14, blue 15.5, violet blue 19, magenta 21.5
++                float wheel = hue < 1.0 ? hue * 8.0 : hue < 2.0 ? 8.0 + (hue - 1.0) * 4.0 : hue < 3.0 ? 12.0 + (hue - 2.0) * 2.0
++                            : hue < 3.5 ? 14.0 + (hue - 3.0) * 3.0 : hue < 4.0 ? 15.5 + (hue - 3.5) * 7.0
++                            : hue < 5.0 ? 19.0 + (hue - 4.0) * 2.5 : 21.5 + (hue - 5.0) * 2.5;
++                int bin = int(mod(floor(wheel + 0.5), 24.0));
++                float vivid = span * span / max(top, 0.1);
++                sum[bin] += vec4(c.rgb, 1.0) * vivid;
++                place[bin] += at * vivid;
++                count[bin] += 1.0;
++            }
++        // What sticks out is what differs most from the picture as a whole: in hue (opposite on
++        // the wheel), in strength (vivid among dull) and in brightness. A colour that is
++        // everywhere is the whole, and doesn't. How much there is of it hardly matters.
++        vec2 chroma[24], whole = vec2(0.0);
++        float bright = 0.0, catches[24];
++        for (int i = 0; i < 24; i++)
++        {
++            chroma[i] = vec2(0.0);
++            if (count[i] < 1.0) continue;
++            vec3 c = sum[i].rgb / sum[i].a;
++            chroma[i] = vec2(cos(float(i) * 0.2617994), sin(float(i) * 0.2617994)) * (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)));
++            whole += chroma[i] * count[i] / POINTS;
++            bright += dot(c, vec3(0.30, 0.59, 0.11)) * count[i] / POINTS;
++        }
++        for (int i = 0; i < 24; i++)
++        {
++            catches[i] = 0.0;
++            if (count[i] < 1.0) continue;
++            float lighter = dot(sum[i].rgb / sum[i].a, vec3(0.30, 0.59, 0.11)) - bright;
++            catches[i] = (length(chroma[i] - whole) + 0.4 * max(lighter, 0.0)) * length(chroma[i]) * pow(count[i] / POINTS, 0.18);
++        }
++        int taken[3];
++        float first = 0.0;
++        // The first two as a pair: both stick out, and they lie opposite each other on the wheel
++        // (red and green, blue and orange, yellow and purple), as far as the picture has such
++        int one = -1, two = -1;
++        float pair = 0.0;
++        for (int i = 0; i < 24; i++)
++            for (int j = i + 1; j < 24; j++)
++            {
++                float score = catches[i] * catches[j] * Harmony(i, j);
++                if (score > pair) { pair = score; one = catches[i] >= catches[j] ? i : j; two = i + j - one; }
++            }
++        for (int n = 0; n < 3; n++)
++        {
++            float best = 0.0;
++            taken[n] = -1;
++            for (int i = 0; i < 24; i++)
++            {
++                float score = catches[i];
++                if (one >= 0 && n < 2 && i != (n == 0 ? one : two)) continue;
++                for (int k = 0; k < n; k++) if (taken[k] >= 0) score *= Harmony(i, taken[k]);
++                if (score > best) { best = score; taken[n] = i; }
++            }
++            if (n == 0) first = best;
++            // (a colour that hardly occurs is none of the scene's)
++            if (taken[n] < 0 || n > 1 && best < first * 0.03)
++            {
++                taken[n] = -1;
++                // (two at least: a scene of one colour gets a little of its opposite, as
++                // painters put it into the shadows)
++                if (n == 1 && taken[0] >= 0)
++                {
++                    vec3 c = vColor[0].rgb;
++                    vColor[1] = vec4(max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b)) - c, 0.35);
++                    vPlace[1] = vec4(vec2(1.0) - vPlace[0].xy + vec2(0.05), 0.0, 0.0);
++                }
++                continue;
++            }
++            int i = taken[n];
++            // (the first the strongest, the third the weakest)
++            vColor[n] = vec4(sum[i].rgb / sum[i].a, n == 0 ? 1.0 : n == 1 ? 0.7 : 0.45);
++            vPlace[n] = vec4(place[i] / sum[i].a, 0.0, 0.0);
++        }
++        // Moved apart, each the way it lies already, so that they don't mix to one brown
++        vec2 middle = vec2(0.0);
++        float found = 0.0;
++        for (int n = 0; n < 3; n++) if (vColor[n].a > 0.0) { middle += vPlace[n].xy; found += 1.0; }
++        if (found > 1.0)
++        {
++            middle /= found;
++            float widest = 0.0;
++            for (int n = 0; n < 3; n++) if (vColor[n].a > 0.0) widest = max(widest, length(vPlace[n].xy - middle));
++            float more = max(0.42 / max(widest, 0.03), 1.0);
++            for (int n = 0; n < 3; n++) vPlace[n].xy = clamp(mix(middle, vec2(0.5), 0.6) + (vPlace[n].xy - middle) * more, 0.08, 0.92);
++        }
++
++        // From one picture to the next they only move a little. Each of the three from before
++        // goes on as the one most like it, so that two that change ranks don't jump across.
++        vec4 oldColor[3], oldPlace[3], newColor[3], newPlace[3];
++        float known = 0.0, least = 1e9;
++        for (int i = 0; i < 3; i++)
++        {
++            oldColor[i] = texelFetch(StateTex, ivec2(i, 0), 0); oldPlace[i] = texelFetch(StateTex, ivec2(i, 1), 0);
++            newColor[i] = vColor[i]; newPlace[i] = vPlace[i];
++            known += oldColor[i].a;
++        }
++        if (known > 0.0)
++        {
++            const ivec3 orders[6] = ivec3[6](ivec3(0, 1, 2), ivec3(0, 2, 1), ivec3(1, 0, 2), ivec3(1, 2, 0), ivec3(2, 0, 1), ivec3(2, 1, 0));
++            ivec3 order = orders[0];
++            for (int o = 0; o < 6; o++)
++            {
++                float cost = 0.0;
++                for (int i = 0; i < 3; i++)
++                {
++                    int j = orders[o][i];
++                    cost += min(oldColor[i].a, newColor[j].a) * (length(oldColor[i].rgb - newColor[j].rgb) + 0.5 * length(oldPlace[i].xy - newPlace[j].xy))
++                          + abs(oldColor[i].a - newColor[j].a) * 0.2;
++                }
++                if (cost < least) { least = cost; order = orders[o]; }
++            }
++            for (int i = 0; i < 3; i++)
++            {
++                vec4 color = newColor[order[i]], place = newPlace[order[i]];
++                // (one that is gone fades where it was; a new one starts at its own place)
++                if (color.a <= 0.0) { color.rgb = oldColor[i].rgb; place = oldPlace[i]; }
++                if (oldColor[i].a < 0.02) { oldColor[i].rgb = color.rgb; oldPlace[i] = place; }
++                vec3 turn = (color.rgb - oldColor[i].rgb) * 0.015;
++                turn *= min(1.0, 0.003 / max(length(turn), 1e-6));
++                vColor[i] = vec4(oldColor[i].rgb + turn, oldColor[i].a + clamp((color.a - oldColor[i].a) * 0.015, -0.003, 0.003));
++                // The place glides: it has a speed (zw) that builds up and fades out, without
++                // swinging past; most of the way takes about five seconds
++                const float PULL = 0.012;
++                vec2 speed = oldPlace[i].zw + (place.xy - oldPlace[i].xy) * PULL * PULL - oldPlace[i].zw * 2.0 * PULL;
++                vPlace[i] = vec4(oldPlace[i].xy + speed, speed);
++            }
++        }
++        return;
++    }
 +    if (uPass == 4)
 +    {
 +        // how much glows altogether, for the budget
@@ -5643,10 +6219,10 @@ index 0000000..5062752
 +}
 diff --git a/src/OpenGL_shaders/3DLightFS.glsl b/src/OpenGL_shaders/3DLightFS.glsl
 new file mode 100644
-index 0000000..6e9bad0
+index 0000000..61f546e
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DLightFS.glsl
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,170 @@
 +#version 140
 +// Ambient occlusion and sun shadows from the scene's view-space positions.
 +// r: light left by the occlusion, g: by the sun's shadow
@@ -5698,7 +6274,8 @@ index 0000000..6e9bad0
 +    if (uAmount.x > 0.0)
 +    {
 +        vec2 span = reach * uProject / here.z * 0.5;
-+        const int COUNT = 20;
++        // (few, but others in each of the 4x4 pixels, which are then blurred together)
++        const int COUNT = 11;
 +        for (int i = 0; i < COUNT; i++)
 +        {
 +            float t = (float(i) + turn) / float(COUNT);
@@ -5736,7 +6313,7 @@ index 0000000..6e9bad0
 +            }
 +            float soft = mix(2.5, 18.0, far / 12.0);
 +            float lit = 0.0;
-+            const int TAPS = 20;
++            const int TAPS = 11;
 +            for (int i = 0; i < TAPS; i++)
 +            {
 +                float t = sqrt((float(i) + 0.5) / float(TAPS));
@@ -5771,7 +6348,7 @@ index 0000000..6e9bad0
 +        bool round_ = curved > 0.02;
 +        float wide = round_ ? 5.0 : 3.0;
 +        float pixels = clamp(uAmount.w * 0.012 * wide * uProject.y / here.z * 0.5 * size.y, 2.0 * wide, size.y * 0.013 * wide);
-+        const int STEPS = 8;
++        const int STEPS = 4;
 +        for (int side = 0; side < 8; side++)
 +        {
 +            float bend = float(side) * 0.785398;
@@ -5817,7 +6394,7 @@ index 0000000..6e9bad0
 +    oColor = vec4(1.0 - occlusion * place, toon ? sun : mix(1.0, sun, place), rim * place, glow * place);
 +}
 diff --git a/src/OpenGL_shaders/3DRenderFS.glsl b/src/OpenGL_shaders/3DRenderFS.glsl
-index cb7ad07..88ecd9a 100644
+index cb7ad07..8ebb09c 100644
 --- a/src/OpenGL_shaders/3DRenderFS.glsl
 +++ b/src/OpenGL_shaders/3DRenderFS.glsl
 @@ -21,6 +21,8 @@ uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask
@@ -5908,7 +6485,7 @@ index cb7ad07..88ecd9a 100644
          else if (fPolygonAttr.z == 1)
              tcol = texture(Capture128Texture, texcoord);
          else
-@@ -91,8 +145,61 @@ vec4 FinalColor()
+@@ -91,8 +145,62 @@ vec4 FinalColor()
      return col.rgba;
  }
  
@@ -5936,6 +6513,7 @@ index cb7ad07..88ecd9a 100644
  {
 +    // (w 0.75: shaded like a cartoon, by the game's own bands)
 +    oView = vec4(fView, fView.z > 0.0 ? (((fPolygonAttr.x >> 4) & 3) == 2 ? 0.75 : 1.0) : 0.0);
++    if ((fPolygonAttr.x & ((1 << 13) | 2)) == 2) oView.w = 0.0;     // part of the display
 +    if ((fPolygonAttr.x & (1 << 13)) != 0)
 +    {
 +        vec2 size = vec2(textureSize(CurTexture, 0).xy);
@@ -5970,7 +6548,7 @@ index cb7ad07..88ecd9a 100644
      if (uRenderMode == 2)
      {
          oColor = vec4(0,0,0,1);
-@@ -100,6 +207,11 @@ void main()
+@@ -100,6 +208,11 @@ void main()
      else
      {
          vec4 col = FinalColor();
@@ -6019,28 +6597,32 @@ index 4942221..f755092 100644
  }
 diff --git a/src/OpenGL_shaders/3DShadowFS.glsl b/src/OpenGL_shaders/3DShadowFS.glsl
 new file mode 100644
-index 0000000..8b9c8bc
+index 0000000..b78cfa3
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DShadowFS.glsl
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,16 @@
 +#version 140
 +
 +uniform usampler2DArray CurTexture;
 +
 +smooth in vec2 fTexcoord;
 +flat in ivec2 fTex;
++flat in float fNew;
 +
 +void main()
 +{
++    // what has just come into view is full of holes at first, which the soft edge of the
++    // shadows blurs to a light shadow: it fades in
++    if (fNew > 0.0 && fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) < fNew) discard;
 +    // leaves, fences: only their solid parts cast a shadow
 +    if (fTex.x != 0xFFFF && fTex.y == 0 && texture(CurTexture, vec3(fTexcoord, fTex.x)).a < 16u) discard;
 +}
 diff --git a/src/OpenGL_shaders/3DShadowVS.glsl b/src/OpenGL_shaders/3DShadowVS.glsl
 new file mode 100644
-index 0000000..e90e9ec
+index 0000000..9c5cf34
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DShadowVS.glsl
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,20 @@
 +#version 140
 +
 +uniform mat4 uSun; // view space to the sun's map
@@ -6051,12 +6633,14 @@ index 0000000..e90e9ec
 +
 +smooth out vec2 fTexcoord;
 +flat out ivec2 fTex; // layer (0xFFFF: none), display capture
++flat out float fNew; // see Polygon::New
 +
 +void main()
 +{
 +    vec2 size = vec2(vPolygonAttr.z & 0x7FF,(vPolygonAttr.z >> 16) & 0xFFFF);
 +    fTexcoord = vec2(vTexcoord) / (16.0 * size);
 +    fTex = ivec2(vPolygonAttr.y & 0xFFFF, (vPolygonAttr.y >> 16) != -1);
++    fNew = float((vPolygonAttr.x >> 21) & 7) / 8.0;
 +    gl_Position = uSun * vec4(vView, 1.0);
 +}
 diff --git a/src/OpenGL_shaders/CMakeLists.txt b/src/OpenGL_shaders/CMakeLists.txt
