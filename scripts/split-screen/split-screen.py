@@ -908,8 +908,12 @@ def run_solo(rom, prep):
     started = time.time()
     failed = None
     try:
-        proc = spawn(steam_cmd([os.environ["SPLIT_SOLO"], str(rom)]),
-                     env=child_env(MELONDS_NO_MENUBAR="1", **env, **sound_env(combine)))
+        # The combined window has Steam's overlay. With a second one in the emulator, whose
+        # window nobody sees, the two open and close against each other.
+        settings = child_env(MELONDS_NO_MENUBAR="1", **env, **sound_env(combine))
+        if combine:
+            settings["SPLIT_LD_PRELOAD"] = ":".join(p for p in PRELOAD.split(":") if "gameoverlayrenderer" not in p)
+        proc = spawn(steam_cmd([os.environ["SPLIT_SOLO"], str(rom)]), env=settings)
         wid = None
         while not wid and proc.poll() is None and time.time() - started < 20:
             wid = wait_window(timeout=1, pid=str(proc.pid), name="MultiMelon")

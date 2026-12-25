@@ -941,7 +941,7 @@ index fc9dafe..93c2b88 100644
  
      u32 FlushRequest = 0;
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
-index ca10bff..0b7ec2f 100644
+index ca10bff..42f40df 100644
 --- a/src/GPU3D_OpenGL.cpp
 +++ b/src/GPU3D_OpenGL.cpp
 @@ -1,3 +1,5 @@
@@ -1082,7 +1082,7 @@ index ca10bff..0b7ec2f 100644
      Parent.OutputTex3D = ColorBufferTex;
  
      glEnable(GL_BLEND);
-@@ -313,6 +383,24 @@ GLRenderer3D::~GLRenderer3D()
+@@ -313,6 +383,26 @@ GLRenderer3D::~GLRenderer3D()
      glDeleteTextures(1, &ColorBufferTex);
      glDeleteTextures(1, &DepthBufferTex);
      glDeleteTextures(1, &AttrBufferTex);
@@ -1093,8 +1093,10 @@ index ca10bff..0b7ec2f 100644
 +    glDeleteTextures(1, &FarTex);
 +    glDeleteFramebuffers(1, &FarFramebuffer);
 +    glDeleteTextures(1, &HorizonTex);
-+    for (const GLuint tex : {SceneCopyTex, GlowTex[0], GlowTex[1], GlowTex[2], MeasureTex}) glDeleteTextures(1, &tex);
-+    for (const GLuint fb : {SceneCopyFramebuffer, GlowFramebuffer[0], GlowFramebuffer[1], GlowFramebuffer[2], MeasureFramebuffer}) glDeleteFramebuffers(1, &fb);
++    for (const GLuint tex : {SceneCopyTex, MeasureTex}) glDeleteTextures(1, &tex);
++    for (const GLuint fb : {SceneCopyFramebuffer, MeasureFramebuffer}) glDeleteFramebuffers(1, &fb);
++    glDeleteTextures(5, GlowTex);
++    glDeleteFramebuffers(5, GlowFramebuffer);
 +    glDeleteTextures(1, &MoodTex);
 +    glDeleteFramebuffers(1, &MoodFramebuffer);
 +    glDeleteTextures(2, MoodState);
@@ -1107,7 +1109,7 @@ index ca10bff..0b7ec2f 100644
  
      glDeleteVertexArrays(1, &VertexArrayID);
      glDeleteBuffers(1, &VertexBufferID);
-@@ -374,13 +462,41 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
+@@ -374,13 +464,44 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
      glBindTexture(GL_TEXTURE_2D, AttrBufferTex);
      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
  
@@ -1123,13 +1125,16 @@ index ca10bff..0b7ec2f 100644
 +            glBindFramebuffer(GL_FRAMEBUFFER, FarFramebuffer);
 +            glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, FarTex, 0);
 +            const struct { GLuint Tex, Framebuffer; int Part; GLint Format; } more[] = {{SceneCopyTex, SceneCopyFramebuffer, 1, GL_RGBA8},
-+                {GlowTex[0], GlowFramebuffer[0], 8, GL_RGBA16F}, {GlowTex[1], GlowFramebuffer[1], 8, GL_RGBA16F}, {GlowTex[2], GlowFramebuffer[2], 8, GL_RGBA16F}};
++                {GlowTex[0], GlowFramebuffer[0], 8, GL_RGBA16F}, {GlowTex[1], GlowFramebuffer[1], 8, GL_RGBA16F}, {GlowTex[2], GlowFramebuffer[2], 8, GL_RGBA16F},
++                {GlowTex[3], GlowFramebuffer[3], 8, GL_RGBA16F}, {GlowTex[4], GlowFramebuffer[4], 8, GL_RGBA16F}};
 +            for (const auto& m : more)
 +            {
 +                glBindTexture(GL_TEXTURE_2D, m.Tex);
 +                glTexImage2D(GL_TEXTURE_2D, 0, m.Format, ScreenW / m.Part, ScreenH / m.Part, 0, GL_RGBA, GL_FLOAT, nullptr);
 +                glBindFramebuffer(GL_FRAMEBUFFER, m.Framebuffer);
 +                glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, m.Tex, 0);
++                const float nothing[4] = {};
++                glClearBufferfv(GL_COLOR, 0, nothing);      // (some are added to, picture by picture)
 +            }
 +        }
 +        glBindTexture(GL_TEXTURE_2D, LightTex);
@@ -1151,7 +1156,7 @@ index ca10bff..0b7ec2f 100644
  
      glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
-@@ -574,6 +690,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
+@@ -574,6 +695,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
      *vptr++ = texlayer;
      *vptr++ = TextureWidth(poly->TexParam) | (TextureHeight(poly->TexParam) << 16);
  
@@ -1491,7 +1496,7 @@ index ca10bff..0b7ec2f 100644
      return vptr;
  }
  
-@@ -590,6 +1039,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -590,6 +1044,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
      GLuint curtexid = 0;
      u32 curtexlayer = (u32)-1;
  
@@ -1508,7 +1513,7 @@ index ca10bff..0b7ec2f 100644
      for (int i = 0; i < npolys; i++)
      {
          RendererPolygon* rp = &polygons[i];
-@@ -607,7 +1066,14 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -607,7 +1071,14 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          u32 alpha = (polyattr >> 16) & 0x1F;
  
          u32 vtxattr = polyattr & 0x1F00C8F0;
@@ -1523,7 +1528,7 @@ index ca10bff..0b7ec2f 100644
          if (poly->WBuffer)    vtxattr |= (1<<9);
  
          if ((texparam != curtexparam) || (texpal != curtexpal))
-@@ -673,6 +1139,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -673,6 +1144,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
  
          rp->TexID = curtexid;
          rp->TexRepeat = (poly->TexParam >> 16) & 0xF;
@@ -1565,7 +1570,7 @@ index ca10bff..0b7ec2f 100644
  
          // WideMelon: widen solid surfaces such as terrain (see SeamOffsets).
          // Translucent and shadow polygons would blend twice where they overlap,
-@@ -685,6 +1186,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -685,6 +1191,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          if (closeSeams)
              SeamOffsets(poly, seam);
  
@@ -1837,7 +1842,7 @@ index ca10bff..0b7ec2f 100644
          // assemble vertices
          if (poly->Type == 1) // line
          {
-@@ -832,6 +1598,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -832,6 +1603,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  *vptr++ = curtexlayer;
                  *vptr++ = TextureWidth(texparam) | (TextureHeight(texparam) << 16);
  
@@ -1857,7 +1862,7 @@ index ca10bff..0b7ec2f 100644
                  vidx++;
  
                  // build the final polygon
-@@ -863,6 +1642,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -863,6 +1647,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->EdgeIndicesOffset = eidx;
          rp->NumEdgeIndices = 0;
  
@@ -1895,7 +1900,7 @@ index ca10bff..0b7ec2f 100644
          u32 vidx_cur = vidx_first;
          for (u32 j = 1; j < poly->NumVertices; j++)
          {
-@@ -876,6 +1686,30 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -876,6 +1691,30 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->NumEdgeIndices += 2;
      }
  
@@ -1926,7 +1931,7 @@ index ca10bff..0b7ec2f 100644
      NumVertices = vidx;
      NumIndices = iidx;
      NumEdgeIndices = eidx - EdgeIndicesOffset;
-@@ -976,39 +1810,2093 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
+@@ -976,39 +1815,2098 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
      return numpolys;
  }
  
@@ -2800,7 +2805,7 @@ index ca10bff..0b7ec2f 100644
 +    glUniform1i(glGetUniformLocation(FinishShader, "MeasureTex"), 2);
 +    glUniform1i(glGetUniformLocation(FinishShader, "ViewTex"), 3);
 +    glUniform1i(glGetUniformLocation(FinishShader, "WideTex"), 4);
-+    for (GLuint* tex : {&SceneCopyTex, &GlowTex[0], &GlowTex[1], &GlowTex[2], &MeasureTex})
++    for (GLuint* tex : {&SceneCopyTex, &GlowTex[0], &GlowTex[1], &GlowTex[2], &GlowTex[3], &GlowTex[4], &MeasureTex})
 +    {
 +        glGenTextures(1, tex);
 +        SetupDefaultTexParams(*tex);
@@ -2815,7 +2820,7 @@ index ca10bff..0b7ec2f 100644
 +        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, unknown);
 +    }
 +    glGenFramebuffers(1, &SceneCopyFramebuffer);
-+    glGenFramebuffers(3, GlowFramebuffer);
++    glGenFramebuffers(5, GlowFramebuffer);
 +    glGenFramebuffers(1, &MeasureFramebuffer);
 +    {
 +        glUniform1i(glGetUniformLocation(FinishShader, "MoodTex"), 5);
@@ -2916,14 +2921,17 @@ index ca10bff..0b7ec2f 100644
 +    }
 +    if (seen <= 0.f || distance <= 0.f) return false;
 +    distance = seen / distance;
-+    SceneFar = farthest;
 +
-+    const bool cut = SceneDistance <= 0.f || distance > SceneDistance * 1.6f || distance < SceneDistance / 1.6f;
++    // Everything here glides, or the whole look would flicker with it. Only at a cut it jumps:
++    // most of the picture is new, and far nearer or farther
++    const bool cut = SceneDistance <= 0.f || ((!GPU3D.Between.Wanted || GPU3D.Between.Cut) && (distance > SceneDistance * 1.6f || distance < SceneDistance / 1.6f));
++    float& far = SceneFars[GPU.ScreenSwap ? 1 : 0];
++    far += (farthest - far) * (cut || far <= 0.f ? 1.f : 0.05f);
++    SceneFar = far;
 +    SceneDistance += (distance - SceneDistance) * (cut ? 1.f : 0.05f);
 +    if (total > 0.f)
 +    {
-+        const float same = sum[0]*SceneUp[0] + sum[1]*SceneUp[1] + sum[2]*SceneUp[2];
-+        const float follow = (cut || same < 0.9f) ? 1.f : 0.1f;
++        const float follow = cut ? 1.f : 0.06f;
 +        float len = 0.f;
 +        for (int k = 0; k < 3; k++) { SceneUp[k] += (sum[k] - SceneUp[k]) * follow; len += SceneUp[k]*SceneUp[k]; }
 +        len = std::sqrt(len);
@@ -3270,7 +3278,7 @@ index ca10bff..0b7ec2f 100644
 +    if (!level) Sharp.Above = std::min(Sharp.Above + 1, 100000);
 +    if (Sharp.Follow <= 0.f || Sharp.Cells.empty()) return;
 +
-+    const bool cut = Sharp.Focus <= 0.f || Sharp.Follow > Sharp.Focus * 2.f || Sharp.Follow < Sharp.Focus / 2.f;
++    const bool cut = Sharp.Focus <= 0.f || ((!GPU3D.Between.Wanted || GPU3D.Between.Cut) && (Sharp.Follow > Sharp.Focus * 2.f || Sharp.Follow < Sharp.Focus / 2.f));
 +    Sharp.Focus += (Sharp.Follow - Sharp.Focus) * (cut ? 1.f : 0.05f);
 +    const bool turning = Choice.Turning > TurnsItself, slides = Sharp.Above > 300 && !turning;
 +    const bool scene = slides && level;
@@ -3314,9 +3322,11 @@ index ca10bff..0b7ec2f 100644
 +        static thread_local std::vector<float> land;
 +        land = Sharp.Cells;
 +        std::sort(land.begin(), land.end());
-+        Sharp.Sky = land.back() * 2.f;
++        float sky = land.back() * 2.f;
 +        for (size_t i = 1; i < land.size(); i++)
-+            if (land[i] > Sharp.Focus * 3.f && land[i] > land[i - 1] * 2.2f) { Sharp.Sky = std::sqrt(land[i] * land[i - 1]); land.resize(i); break; }
++            if (land[i] > Sharp.Focus * 3.f && land[i] > land[i - 1] * 2.2f) { sky = std::sqrt(land[i] * land[i - 1]); land.resize(i); break; }
++        // (whether there is such a gap changes from one look to the next: it follows slowly)
++        Sharp.Sky = cut || Sharp.Sky <= 0.f ? sky : Sharp.Sky * std::pow(sky / Sharp.Sky, 0.04f);
 +        if (!land.empty())
 +        {
 +            const size_t last = std::min(land.size() * 97 / 100, land.size() - 1);
@@ -4044,7 +4054,7 @@ index ca10bff..0b7ec2f 100644
  
      glDepthFunc(GL_LESS);
      glDepthMask(GL_TRUE);
-@@ -1044,6 +3932,17 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1044,6 +3942,17 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
          i += RenderPolygonBatch(i);
      }
  
@@ -4062,7 +4072,7 @@ index ca10bff..0b7ec2f 100644
      // if edge marking is enabled, mark all opaque edges
      // TODO BETTER EDGE MARKING!!! THIS SUCKS
      /*if (RenderDispCnt & (1<<5))
-@@ -1375,6 +4274,113 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1375,6 +4284,123 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
              glDrawArrays(GL_TRIANGLES, 0, 2*3);
          }
      }
@@ -4135,7 +4145,10 @@ index ca10bff..0b7ec2f 100644
 +    {
 +        glViewport(0, 0, ScreenW / 8, ScreenH / 8);
 +        // what glows; spread a little, sideways and upwards; and from there on once more, far
-+        static constexpr struct { int Pass, From, To; float Reach; } steps[] = {{1, -1, 0, 0.f}, {2, 0, 1, 0.6f}, {3, 1, 0, 0.6f}, {2, 0, 1, 3.f}, {3, 1, 2, 3.f}};
++        // What glows is blended over the last pictures: a spot fades in and out instead of
++        // blinking when it just passes for bright, or moves by a fraction of a point.
++        const int kept = 3 + (GPU.ScreenSwap ? 1 : 0);
++        const struct { int Pass, From, To; float Reach; } steps[] = {{1, -1, kept, 0.f}, {2, kept, 1, 0.6f}, {3, 1, 0, 0.6f}, {2, 0, 1, 3.f}, {3, 1, 2, 3.f}};
 +        const GLint reach = glGetUniformLocation(FinishShader, "uReach");
 +        glActiveTexture(GL_TEXTURE4);
 +        glBindTexture(GL_TEXTURE_2D, 0);
@@ -4146,7 +4159,14 @@ index ca10bff..0b7ec2f 100644
 +            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GlowFramebuffer[step.To]);
 +            glUniform1i(pass, step.Pass);
 +            glUniform1f(reach, step.Reach);
++            if (step.To == kept)
++            {
++                glEnable(GL_BLEND);
++                glBlendColor(0.f, 0.f, 0.f, 0.14f);
++                glBlendFuncSeparate(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
++            }
 +            glDrawArrays(GL_TRIANGLES, 0, 2*3);
++            glDisable(GL_BLEND);
 +        }
 +    }
 +    glActiveTexture(GL_TEXTURE4);
@@ -4176,7 +4196,7 @@ index ca10bff..0b7ec2f 100644
  }
  
  
-@@ -1557,6 +4563,14 @@ void GLRenderer3D::RenderFrame()
+@@ -1557,6 +4583,14 @@ void GLRenderer3D::RenderFrame()
          glUniform1ui(ClearUniformLoc[3], fog);
      }
  
@@ -4191,7 +4211,7 @@ index ca10bff..0b7ec2f 100644
      glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
      glBindVertexArray(ClearVertexArrayID);
      glDrawArrays(GL_TRIANGLES, 0, 2*3);
-@@ -1568,6 +4582,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1568,6 +4602,7 @@ void GLRenderer3D::RenderFrame()
          for (u32 i = 0; i < GPU3D.RenderNumPolygons; i++)
          {
              if (GPU3D.RenderPolygonRAM[i]->Degenerate) continue;
@@ -4199,7 +4219,7 @@ index ca10bff..0b7ec2f 100644
  
              SetupPolygon(&PolygonList[npolys], GPU3D.RenderPolygonRAM[i]);
              if (firsttrans < 0 && GPU3D.RenderPolygonRAM[i]->Translucent)
-@@ -1578,12 +4593,53 @@ void GLRenderer3D::RenderFrame()
+@@ -1578,12 +4613,53 @@ void GLRenderer3D::RenderFrame()
          NumFinalPolys = npolys;
          NumOpaqueFinalPolys = firsttrans;
  
@@ -4254,7 +4274,7 @@ index ca10bff..0b7ec2f 100644
  
          // bind to access the index buffer
          glBindVertexArray(VertexArrayID);
-@@ -1591,6 +4647,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1591,6 +4667,7 @@ void GLRenderer3D::RenderFrame()
          glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, NumIndices * 2, IndexBuffer);
          glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, EdgeIndicesOffset * 2, NumEdgeIndices * 2, IndexBuffer + EdgeIndicesOffset);
  
@@ -4263,7 +4283,7 @@ index ca10bff..0b7ec2f 100644
      }
  }
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 9d99c0e..a38c0ec 100644
+index 9d99c0e..b4f5e6e 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
 @@ -17,11 +17,14 @@
@@ -4302,7 +4322,7 @@ index 9d99c0e..a38c0ec 100644
  
      int ScaleFactor {};
      bool BetterPolygons {};
-@@ -168,6 +173,206 @@ private:
+@@ -168,6 +173,208 @@ private:
      GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
  
      GLuint MainFramebuffer {};
@@ -4433,6 +4453,7 @@ index 9d99c0e..a38c0ec 100644
 +    // the scene as last seen: which way is up, how far away it is
 +    float SceneUp[3] = {0.f, 1.f, 0.f}, SceneDistance = 0.f;
 +    float SceneFar = 0.f;       // the farthest thing in it, the sky if there is one
++    float SceneFars[2] = {};    // (per screen)
 +    // Pieces of the scenery as last seen, per screen: two sides of each, to tell how the camera
 +    // turned. SunSure: the light was read from a shadow of the game's since the last cut
 +    struct Piece { u64 Key, Picture; float A[3], B[3], Size; };
@@ -4484,7 +4505,8 @@ index 9d99c0e..a38c0ec 100644
 +    // The last touch (WIDEMELON_GRADE: contrast, warm light and cool shade, darker corners;
 +    // WIDEMELON_GLOW), and how much deeper the sun's shadows are (WIDEMELON_STRONG)
 +    float Grade = 0.f, Glow = 0.f, StrongLight = 0.f, SunNow[3] = {0.f, 1.f, 0.f};
-+    GLuint FinishShader = 0, SceneCopyTex = 0, SceneCopyFramebuffer = 0, GlowTex[3] = {}, GlowFramebuffer[3] = {}, MeasureTex = 0, MeasureFramebuffer = 0, MoodTex = 0, MoodFramebuffer = 0, MoodState[2] = {}, MoodStateFramebuffer[2] = {};
++    GLuint FinishShader = 0, SceneCopyTex = 0, SceneCopyFramebuffer = 0, GlowTex[5] = {}, GlowFramebuffer[5] = {},   // (3 and 4: what glows, per screen, over the last pictures)
++ MeasureTex = 0, MeasureFramebuffer = 0, MoodTex = 0, MoodFramebuffer = 0, MoodState[2] = {}, MoodStateFramebuffer[2] = {};
 +    int MoodNow = 0;            // which of the two states is the last one
 +    int MoodTurn = 0;           // which quarter of the points is looked at
 +    float Mood = 0.f;           // WIDEMELON_MOOD: three colours of the scene laid softly over all of it
@@ -6166,10 +6188,10 @@ index 0000000..f02f9b0
 +}
 diff --git a/src/OpenGL_shaders/3DLightApplyFS.glsl b/src/OpenGL_shaders/3DLightApplyFS.glsl
 new file mode 100644
-index 0000000..5062752
+index 0000000..db5e6a2
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DLightApplyFS.glsl
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +#version 140
 +// Blurs the light over the pattern's 4x4 cells, within one surface, and tints the scene with it
 +
@@ -6204,6 +6226,9 @@ index 0000000..5062752
 +    vec3 corners = mix(vec3(0.30, 0.27, 0.32), vec3(1.0), sum.r);
 +    // (see-through: the ground's picture stays readable in it)
 +    vec3 shadow = mix(here.w < 0.9 ? vec3(0.72, 0.65, 0.66) : vec3(0.44, 0.50, 0.66), vec3(1.0), sum.g);
++    // where light turns into shadow the colours are warmest, as painters do it: cool shadows
++    // seem to glow at their edge (as light as before, only the hue)
++    shadow *= mix(vec3(1.0), vec3(1.14, 0.97, 0.86), 4.0 * sum.g * (1.0 - sum.g) * 0.7);
 +    // and what the sun does reach is brighter, in the light's colour
 +    vec3 warm = mix(vec3(1.0), uSunTint * (1.0 + 0.04 * uStrong), sum.a);
 +    // strong light: deeper shadows, still with their colour
@@ -7277,7 +7302,7 @@ index 3409a67..2ef5c00 100644
  inline Table GetGlobalTable() { return GetLocalTable(-1); }
  
 diff --git a/src/frontend/qt_sdl/EmuInstance.h b/src/frontend/qt_sdl/EmuInstance.h
-index 5f646c3..e5e5c25 100755
+index 5f646c3..e46e954 100755
 --- a/src/frontend/qt_sdl/EmuInstance.h
 +++ b/src/frontend/qt_sdl/EmuInstance.h
 @@ -22,6 +22,7 @@
@@ -7297,16 +7322,18 @@ index 5f646c3..e5e5c25 100755
      void releaseScreen();
  
      // mic start/stop control from core
-@@ -323,6 +326,8 @@ public:
+@@ -323,6 +326,10 @@ public:
      // WideMelon: a Pokémon battle is running and the battle layout is enabled (see BattleDetector)
      std::atomic<bool> battleLayoutActive {false};
      std::atomic<bool> threeDSActive {false};   // MultiMelon: a 3DS game runs in place of the DS (ThreeDS.h)
 +    std::atomic<bool> peek {false};    // a look at the other screen: it comes to the middle, large
 +    bool peekTrigger = false, peekWas = false;
++    std::atomic<bool> swapWanted {false};   // the screens are to change places
++    bool swapTrigger = false;
      std::atomic<int> screenMode {0};   // WideMelon: the Overlay layout's mode now (ScreenLayout::OverlayMode)
  private:
  
-@@ -401,6 +406,9 @@ private:
+@@ -401,6 +408,9 @@ private:
  
      melonDS::u32 inputMask;
  
@@ -7317,7 +7344,7 @@ index 5f646c3..e5e5c25 100755
      melonDS::u16 touchX, touchY;
  
 diff --git a/src/frontend/qt_sdl/EmuInstanceInput.cpp b/src/frontend/qt_sdl/EmuInstanceInput.cpp
-index ee05860..8204a97 100644
+index ee05860..2a51030 100644
 --- a/src/frontend/qt_sdl/EmuInstanceInput.cpp
 +++ b/src/frontend/qt_sdl/EmuInstanceInput.cpp
 @@ -16,6 +16,7 @@
@@ -7340,15 +7367,16 @@ index ee05860..8204a97 100644
      setJoystick(localCfg.GetInt("JoystickID"));
      SDL_UnlockMutex(joyMutex.get());
  }
-@@ -339,6 +343,7 @@ int getEventKeyVal(QKeyEvent* event)
+@@ -339,6 +343,8 @@ int getEventKeyVal(QKeyEvent* event)
  
  void EmuInstance::onKeyPress(QKeyEvent* event)
  {
 +    if (event->key() == Qt::Key_M && !event->isAutoRepeat()) peek = true;
++    if (event->key() == Qt::Key_N && !event->isAutoRepeat()) swapWanted = true;
      int keyHK = getEventKeyVal(event);
      int keyKP = keyHK;
      if (event->modifiers() != Qt::KeypadModifier)
-@@ -355,6 +360,7 @@ void EmuInstance::onKeyPress(QKeyEvent* event)
+@@ -355,6 +361,7 @@ void EmuInstance::onKeyPress(QKeyEvent* event)
  
  void EmuInstance::onKeyRelease(QKeyEvent* event)
  {
@@ -7356,26 +7384,28 @@ index ee05860..8204a97 100644
      int keyHK = getEventKeyVal(event);
      int keyKP = keyHK;
      if (event->modifiers() != Qt::KeypadModifier)
-@@ -467,6 +473,32 @@ void EmuInstance::inputProcess()
+@@ -467,6 +474,34 @@ void EmuInstance::inputProcess()
      const u32 phoneInputMask = phoneBridge ? phoneBridge->remoteKeyMask() : 0xFFF;
      inputMask = keyInputMask & joyInputMask & phoneInputMask;
  
 +    if (joystick && controller)
 +    {
-+        // the triggers (the DS has none): held, the other screen slides in. With the stylus on
-+        // the right stick the right one presses it. Apart on and off, so a half-held one
-+        // doesn't flutter.
-+        int pull = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-+        if (!stickStylusEnabled) pull = std::max(pull, (int)SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
++        // the triggers (the DS has none). Left: while it is held, the other screen slides in.
++        // Right: the two change places, until it is pressed again. Apart on and off, so a
++        // half-held one doesn't flutter.
++        const int pull = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
 +        if (pull > 12000) peekTrigger = true; else if (pull < 8000) peekTrigger = false;
 +        if (peekTrigger != peekWas) { peekWas = peekTrigger; peek = peekTrigger; }
++        const int swap = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
++        if (swap > 12000 && !swapTrigger) { swapTrigger = true; swapWanted = true; }
++        else if (swap < 8000) swapTrigger = false;
 +    }
 +
 +    if (stickStylusEnabled && joystick && controller)
 +    {
 +        stickStylus.Update(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX),
 +                           SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTY),
-+                           SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT),
++                           0,   // (the right trigger swaps the screens)
 +                           SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSTICK),
 +                           SDL_GetTicks());
 +        if (stickWalkEnabled)
@@ -7390,9 +7420,18 @@ index ee05860..8204a97 100644
      if (joystick)
      {
 diff --git a/src/frontend/qt_sdl/EmuThread.cpp b/src/frontend/qt_sdl/EmuThread.cpp
-index f7de1f7..0dcdd0f 100755
+index f7de1f7..4640b19 100755
 --- a/src/frontend/qt_sdl/EmuThread.cpp
 +++ b/src/frontend/qt_sdl/EmuThread.cpp
+@@ -280,7 +280,7 @@ void EmuThread::run()
+ 
+         if (emuInstance->hotkeyPressed(HK_FullscreenToggle)) emit windowFullscreenToggle();
+ 
+-        if (emuInstance->hotkeyPressed(HK_SwapScreens)) emit swapScreensToggle();
++        if (emuInstance->hotkeyPressed(HK_SwapScreens) || emuInstance->swapWanted.exchange(false)) emit swapScreensToggle();
+         if (emuInstance->hotkeyPressed(HK_SwapScreenEmphasis)) emit screenEmphasisToggle();
+ 
+         if (emuStatus == emuStatus_Running || emuStatus == emuStatus_FrameStep)
 @@ -388,8 +388,45 @@ void EmuThread::run()
                  emuInstance->nds->TouchScreen(phoneTouch & 0xFF, (phoneTouch >> 8) & 0xFF);
              else if (emuInstance->isTouching)
