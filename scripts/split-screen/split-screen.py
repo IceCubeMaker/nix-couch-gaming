@@ -792,6 +792,7 @@ SOLO_LOOK = {
     "WIDEMELON_AO": "1", "WIDEMELON_SUN": "0.8", "WIDEMELON_RIM": "1",
     "WIDEMELON_ROUND": "0.9", "WIDEMELON_PUFF": "1",
     "WIDEMELON_FRAMES": "1", "WIDEMELON_JOIN": "1", "WIDEMELON_CORNER": "tr",
+    "WIDEMELON_MIST": "0.8", "WIDEMELON_LENS": "1",   # far things paler, blur outside the sharp range
 }
 
 

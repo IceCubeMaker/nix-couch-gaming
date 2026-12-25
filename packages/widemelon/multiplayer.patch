@@ -58,7 +58,7 @@ index d16ce3e..413433c 100644
      // generate mosaic lookup texture
  
 diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
-index 9c29b15..c055d1c 100644
+index 9c29b15..949be97 100644
 --- a/src/GPU3D.cpp
 +++ b/src/GPU3D.cpp
 @@ -19,6 +19,8 @@
@@ -188,7 +188,7 @@ index 9c29b15..c055d1c 100644
      int prev, next;
  
 +    // solid surfaces of a scene seen in perspective (not menus, not shadows)
-+    if (Camera.Auto && !Between.Sending && Camera.Pieces.size() < 6144 && ((CurPolygonAttr >> 16) & 0x1F) == 31 && (CurPolygonAttr & 0x30) != 0x30
++    if (Camera.Collect && !Between.Sending && Camera.Pieces.size() < 6144 && ((CurPolygonAttr >> 16) & 0x1F) == 31 && (CurPolygonAttr & 0x30) != 0x30
 +        && (ProjMatrix[3] != 0 || ProjMatrix[7] != 0 || ProjMatrix[11] != 0))
 +    {
 +        auto& piece = Camera.Pieces.emplace_back();
@@ -511,7 +511,7 @@ index 9c29b15..c055d1c 100644
                  RenderNumPolygons = NumPolygons;
                  RenderFrameIdentical = false;
 +                RenderHiddenFaces.swap(HiddenFaces);
-+                if (Camera.Auto) { Camera.RenderPieces.swap(Camera.Pieces); Camera.Pieces.clear(); }
++                if (Camera.Collect) { Camera.RenderPieces.swap(Camera.Pieces); Camera.Pieces.clear(); }
 +                WatchScreens();
 +                memcpy(RenderLight, LightSum, sizeof(RenderLight));
 +                memset(LightSum, 0, sizeof(LightSum));
@@ -556,7 +556,7 @@ index 9c29b15..c055d1c 100644
          {
              CurRAMBank = CurRAMBank?0:1;
 diff --git a/src/GPU3D.h b/src/GPU3D.h
-index fc9dafe..7655f50 100644
+index fc9dafe..51077b2 100644
 --- a/src/GPU3D.h
 +++ b/src/GPU3D.h
 @@ -19,7 +19,10 @@
@@ -608,7 +608,7 @@ index fc9dafe..7655f50 100644
  class Renderer3D;
  class NDS;
  
-@@ -317,6 +337,122 @@ public:
+@@ -317,6 +337,123 @@ public:
      u32 CurRAMBank = 0;
  
      std::array<Polygon*,2048> RenderPolygonRAM {};
@@ -628,6 +628,7 @@ index fc9dafe..7655f50 100644
 +        // WIDEMELON_CAMERA=auto: the renderer looks for the angle that shows the most of the
 +        // scene, from every surface the game sends, also those that end up out of the picture
 +        bool Auto = false;
++        bool Collect = false;       // the surfaces are wanted, for this or for what is sharp
 +        // right, up, away; Wide and High make the first two as long as the third
 +        // Key: the same surface in every picture. Sides: which of its two the game shows (1 back, 2 front)
 +        struct Piece { float P[4][3], Wide, High; int Corners; u32 Sides; u64 Key; };
@@ -732,7 +733,7 @@ index fc9dafe..7655f50 100644
  
      u32 FlushRequest = 0;
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
-index ca10bff..158739a 100644
+index ca10bff..3a6eca3 100644
 --- a/src/GPU3D_OpenGL.cpp
 +++ b/src/GPU3D_OpenGL.cpp
 @@ -25,6 +25,8 @@
@@ -744,7 +745,7 @@ index ca10bff..158739a 100644
  #include "NDS.h"
  #include "GPU.h"
  
-@@ -51,6 +53,10 @@ struct FrameStatTimer { explicit FrameStatTimer(int) {} };   // timing builds on
+@@ -51,6 +53,12 @@ struct FrameStatTimer { explicit FrameStatTimer(int) {} };   // timing builds on
  #include "OpenGL_shaders/3DFinalPassVS.h"
  #include "OpenGL_shaders/3DFinalPassEdgeFS.h"
  #include "OpenGL_shaders/3DFinalPassFogFS.h"
@@ -752,10 +753,12 @@ index ca10bff..158739a 100644
 +#include "OpenGL_shaders/3DShadowFS.h"
 +#include "OpenGL_shaders/3DLightFS.h"
 +#include "OpenGL_shaders/3DLightApplyFS.h"
++#include "OpenGL_shaders/3DFarVS.h"
++#include "OpenGL_shaders/3DFarFS.h"
  
  bool GLRenderer3D::BuildRenderShader(bool wbuffer)
  {
-@@ -77,8 +83,8 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
+@@ -77,8 +85,8 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
      bool ret = OpenGL::CompileVertexFragmentProgram(prog,
          vsbuf, fsbuf,
          shadername,
@@ -766,7 +769,7 @@ index ca10bff..158739a 100644
  
      if (!ret) return false;
  
-@@ -93,6 +99,7 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
+@@ -93,6 +101,7 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
      glUniform1i(uni_id, 1);
      uni_id = glGetUniformLocation(prog, "Capture256Texture");
      glUniform1i(uni_id, 2);
@@ -774,7 +777,7 @@ index ca10bff..158739a 100644
  
      RenderShader[(int)wbuffer] = prog;
  
-@@ -136,6 +143,46 @@ bool GLRenderer3D::Init()
+@@ -136,6 +145,52 @@ bool GLRenderer3D::Init()
  {
      GLint uni_id;
  
@@ -805,6 +808,12 @@ index ca10bff..158739a 100644
 +    {
 +        const char* camera = std::getenv("WIDEMELON_CAMERA");
 +        GPU3D.Camera.Auto = camera && !strcmp(camera, "auto");
++        Mist = amount("WIDEMELON_MIST", 0.f);
++        Lens = amount("WIDEMELON_LENS", 0.f);
++        const char* show = std::getenv("WIDEMELON_SHOW_SHARP");
++        ShowSharp = show && show[0] == '1';
++        if (std::getenv("WIDEMELON_TEST_ABOVE")) Sharp.Above = 1000;    // as if played from above for a while
++        GPU3D.Camera.Collect = GPU3D.Camera.Auto || Mist > 0.f || Lens > 0.f;
 +    }
 +    GPU3D.Camera.FullNearer = 1.f - 0.5f * amount("WIDEMELON_DEPTH", 0.f);
 +    {
@@ -821,7 +830,7 @@ index ca10bff..158739a 100644
      glEnable(GL_DEPTH_TEST);
      glEnable(GL_STENCIL_TEST);
  
-@@ -264,13 +311,15 @@ bool GLRenderer3D::Init()
+@@ -264,13 +319,15 @@ bool GLRenderer3D::Init()
      glGenVertexArrays(1, &VertexArrayID);
      glBindVertexArray(VertexArrayID);
      glEnableVertexAttribArray(0); // position
@@ -841,7 +850,7 @@ index ca10bff..158739a 100644
  
      glGenBuffers(1, &IndexBufferID);
      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBufferID);
-@@ -293,6 +342,10 @@ bool GLRenderer3D::Init()
+@@ -293,6 +350,10 @@ bool GLRenderer3D::Init()
      glGenTextures(1, &AttrBufferTex);
      SetupDefaultTexParams(AttrBufferTex);
  
@@ -852,7 +861,7 @@ index ca10bff..158739a 100644
      Parent.OutputTex3D = ColorBufferTex;
  
      glEnable(GL_BLEND);
-@@ -313,6 +366,13 @@ GLRenderer3D::~GLRenderer3D()
+@@ -313,6 +374,17 @@ GLRenderer3D::~GLRenderer3D()
      glDeleteTextures(1, &ColorBufferTex);
      glDeleteTextures(1, &DepthBufferTex);
      glDeleteTextures(1, &AttrBufferTex);
@@ -860,13 +869,17 @@ index ca10bff..158739a 100644
 +    glDeleteTextures(1, &LightTex);
 +    glDeleteTextures(1, &SunMapTex);
 +    glDeleteFramebuffers(1, &LightFramebuffer);
++    glDeleteTextures(1, &FarTex);
++    glDeleteFramebuffers(1, &FarFramebuffer);
++    glDeleteTextures(1, &HorizonTex);
++    glDeleteFramebuffers(1, &HorizonFramebuffer);
 +    glDeleteFramebuffers(1, &SunFramebuffer);
-+    for (GLuint prog : {SunShader, LightShader, LightApplyShader})
++    for (GLuint prog : {SunShader, LightShader, LightApplyShader, FarShader})
 +        if (prog) glDeleteProgram(prog);
  
      glDeleteVertexArrays(1, &VertexArrayID);
      glDeleteBuffers(1, &VertexBufferID);
-@@ -374,13 +434,25 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
+@@ -374,13 +446,32 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, bool closes
      glBindTexture(GL_TEXTURE_2D, AttrBufferTex);
      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
  
@@ -875,6 +888,13 @@ index ca10bff..158739a 100644
 +    {
 +        glBindTexture(GL_TEXTURE_2D, ViewTex);
 +        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, ScreenW, ScreenH, 0, GL_RGBA, GL_FLOAT, NULL);
++        if (FarTex)
++        {
++            glBindTexture(GL_TEXTURE_2D, FarTex);
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ScreenW / 2, ScreenH / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++            glBindFramebuffer(GL_FRAMEBUFFER, FarFramebuffer);
++            glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, FarTex, 0);
++        }
 +        glBindTexture(GL_TEXTURE_2D, LightTex);
 +        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
 +        glBindFramebuffer(GL_FRAMEBUFFER, LightFramebuffer);
@@ -894,7 +914,7 @@ index ca10bff..158739a 100644
  
      glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
-@@ -574,6 +646,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
+@@ -574,6 +665,339 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
      *vptr++ = texlayer;
      *vptr++ = TextureWidth(poly->TexParam) | (TextureHeight(poly->TexParam) << 16);
  
@@ -1234,7 +1254,7 @@ index ca10bff..158739a 100644
      return vptr;
  }
  
-@@ -590,6 +995,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -590,6 +1014,16 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
      GLuint curtexid = 0;
      u32 curtexlayer = (u32)-1;
  
@@ -1251,7 +1271,7 @@ index ca10bff..158739a 100644
      for (int i = 0; i < npolys; i++)
      {
          RendererPolygon* rp = &polygons[i];
-@@ -607,6 +1022,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -607,6 +1041,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          u32 alpha = (polyattr >> 16) & 0x1F;
  
          u32 vtxattr = polyattr & 0x1F00C8F0;
@@ -1263,7 +1283,7 @@ index ca10bff..158739a 100644
          if (poly->FacingView) vtxattr |= (1<<8);
          if (poly->WBuffer)    vtxattr |= (1<<9);
  
-@@ -673,6 +1093,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -673,6 +1112,41 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
  
          rp->TexID = curtexid;
          rp->TexRepeat = (poly->TexParam >> 16) & 0xF;
@@ -1305,7 +1325,7 @@ index ca10bff..158739a 100644
  
          // WideMelon: widen solid surfaces such as terrain (see SeamOffsets).
          // Translucent and shadow polygons would blend twice where they overlap,
-@@ -685,6 +1140,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -685,6 +1159,271 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          if (closeSeams)
              SeamOffsets(poly, seam);
  
@@ -1577,7 +1597,7 @@ index ca10bff..158739a 100644
          // assemble vertices
          if (poly->Type == 1) // line
          {
-@@ -832,6 +1552,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -832,6 +1571,19 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  *vptr++ = curtexlayer;
                  *vptr++ = TextureWidth(texparam) | (TextureHeight(texparam) << 16);
  
@@ -1597,7 +1617,7 @@ index ca10bff..158739a 100644
                  vidx++;
  
                  // build the final polygon
-@@ -863,6 +1596,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -863,6 +1615,37 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->EdgeIndicesOffset = eidx;
          rp->NumEdgeIndices = 0;
  
@@ -1635,7 +1655,7 @@ index ca10bff..158739a 100644
          u32 vidx_cur = vidx_first;
          for (u32 j = 1; j < poly->NumVertices; j++)
          {
-@@ -876,6 +1640,29 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -876,6 +1659,29 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          rp->NumEdgeIndices += 2;
      }
  
@@ -1665,7 +1685,7 @@ index ca10bff..158739a 100644
      NumVertices = vidx;
      NumIndices = iidx;
      NumEdgeIndices = eidx - EdgeIndicesOffset;
-@@ -976,42 +1763,1720 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
+@@ -976,41 +1782,1983 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
      return numpolys;
  }
  
@@ -1676,8 +1696,6 @@ index ca10bff..158739a 100644
 -    UseRenderShader(flags);
 -
 -    //if (h != 192) glScissor(0, y<<ScaleFactor, 256<<ScaleFactor, h<<ScaleFactor);
--
--    GLboolean fogenable = (GPU3D.RenderDispCnt & (1<<7)) ? GL_TRUE : GL_FALSE;
 +    // from clip space: x and y by the field of view, w is the distance
 +    const float w = vtx->Position[3] / 4096.f;
 +    const bool flat = poly->ViewScale[0] == 0.f || w <= 0.f;
@@ -1686,9 +1704,7 @@ index ca10bff..158739a 100644
 +    out[2] = flat ? 0.f : w;
 +}
  
--    // TODO: proper 'equal' depth test!
--    // (has margin of +-0x200 in Z-buffer mode, +-0xFF in W-buffer mode)
--    // for now we're using GL_LEQUAL to make it work to some extent
+-    GLboolean fogenable = (GPU3D.RenderDispCnt & (1<<7)) ? GL_TRUE : GL_FALSE;
 +GLRenderer3D::Patch GLRenderer3D::MakePatch(const Polygon* poly, const Rounded& round, const u32 id[3]) const
 +{
 +    Patch patch;
@@ -1730,12 +1746,9 @@ index ca10bff..158739a 100644
 +    return patch;
 +}
  
--    // STENCIL BUFFER VALUES
--    // 1111'1111 : background (clear plane)
--    // 1111'1110 : shadow mask against background
--    // 00pp'pppp : opaque polygon ID p
--    // 01pp'pppp : translucent polygon ID p
--    // 1___'____ : shadow mask
+-    // TODO: proper 'equal' depth test!
+-    // (has margin of +-0x200 in Z-buffer mode, +-0xFF in W-buffer mode)
+-    // for now we're using GL_LEQUAL to make it work to some extent
 +void GLRenderer3D::Patch::At(float v, float w, float out[3]) const
 +{
 +    const float u = 1.f - v - w;
@@ -1745,12 +1758,12 @@ index ca10bff..158739a 100644
 +                   + w*w*u*Edge[2][0][m] + w*w*v*Edge[2][1][m]) + 6.f*u*v*w*Middle[m];
 +}
  
--    // POLYGON ID BASED RENDERING RULES
--    // opaque polygons: polygon ID ignored
--    // translucent polygons: if dst is opaque
--    //                       OR if dst is translucent and polygon ID is different
--    // shadow polygons: if (dst is opaque AND dst opaque polygon ID is different)
--    //                  OR (dst is translucent and dst translucent polygon ID is different)
+-    // STENCIL BUFFER VALUES
+-    // 1111'1111 : background (clear plane)
+-    // 1111'1110 : shadow mask against background
+-    // 00pp'pppp : opaque polygon ID p
+-    // 01pp'pppp : translucent polygon ID p
+-    // 1___'____ : shadow mask
 +// Moves a point of the flat surface as far, seen from its middle, as the rim behind it moved
 +void GLRenderer3D::Plate::Bend(float view[3]) const
 +{
@@ -1780,7 +1793,12 @@ index ca10bff..158739a 100644
 +    memcpy(view, out, sizeof(out));
 +}
  
--    // pass 1: opaque pixels
+-    // POLYGON ID BASED RENDERING RULES
+-    // opaque polygons: polygon ID ignored
+-    // translucent polygons: if dst is opaque
+-    //                       OR if dst is translucent and polygon ID is different
+-    // shadow polygons: if (dst is opaque AND dst opaque polygon ID is different)
+-    //                  OR (dst is translucent and dst translucent polygon ID is different)
 +// Moves a point that lies on a rounded face, as it was flat, to where that face is now
 +// (and if asked, its cartoon shade there)
 +bool GLRenderer3D::FollowSurface(float view[3], float reach, float* shade) const
@@ -1824,8 +1842,7 @@ index ca10bff..158739a 100644
 +    return true;
 +}
  
--    glUniform1i(RenderModeULoc, RenderMode_Opaque);
--    glLineWidth(1.0);
+-    // pass 1: opaque pixels
 +u32* GLRenderer3D::RoundedVertex(const Polygon* poly, const float view[3], const float color[3], const float tex[2],
 +                                 u32 vtxattr, u32 texlayer, float wscale, u32* vptr) const
 +{
@@ -1843,7 +1860,8 @@ index ca10bff..158739a 100644
 +    u32 zshift = 0;
 +    while (z > 0xFFFF) { z >>= 1; zshift++; }
  
--    glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
+-    glUniform1i(RenderModeULoc, RenderMode_Opaque);
+-    glLineWidth(1.0);
 +    *vptr++ = x | (y << 16);
 +    *vptr++ = z | (neww << 16);
 +    *vptr++ = (u32)std::clamp(color[0], 0.f, 255.f) | ((u32)std::clamp(color[1], 0.f, 255.f) << 8)
@@ -1856,8 +1874,7 @@ index ca10bff..158739a 100644
 +    return vptr + 3;
 +}
  
--    glDepthFunc(GL_LESS);
--    glDepthMask(GL_TRUE);
+-    glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
 +namespace
 +{
 +// A hash table that is emptied for free every frame and never gives memory back
@@ -1903,7 +1920,8 @@ index ca10bff..158739a 100644
 +    size_t Count = 0;
 +};
 +}
-+
+ 
+-    glDepthFunc(GL_LESS);
 +// Works out the surfaces the DS's flat faces stand for. Faces that share corners make up an
 +// object; the ground and buildings (large ones) stay as they are. In the others an edge
 +// between faces at a gentle angle is a curved surface; a sharp one stays an edge, and where it
@@ -2521,6 +2539,27 @@ index ca10bff..158739a 100644
 +    glUniform1i(glGetUniformLocation(LightApplyShader, "ViewTex"), 0);
 +    glUniform1i(glGetUniformLocation(LightApplyShader, "LightTex"), 1);
 +
++    if (!OpenGL::CompileVertexFragmentProgram(FarShader, k3DFarVS, k3DFarFS, "FarShader", {{"vPosition", 0}}, {{"oColor", 0}}))
++        return false;
++    glUseProgram(FarShader);
++    glUniform1i(glGetUniformLocation(FarShader, "ViewTex"), 0);
++    glUniform1i(glGetUniformLocation(FarShader, "ColorTex"), 1);
++    glUniform1i(glGetUniformLocation(FarShader, "WholeTex"), 2);
++    glGenTextures(1, &FarTex);
++    SetupDefaultTexParams(FarTex);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glGenFramebuffers(1, &FarFramebuffer);
++    glUniform1i(glGetUniformLocation(FarShader, "HorizonTex"), 3);
++    glGenTextures(1, &HorizonTex);
++    SetupDefaultTexParams(HorizonTex);
++    const float nothing[4] = {};
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, nothing);
++    glGenFramebuffers(1, &HorizonFramebuffer);
++    glBindFramebuffer(GL_FRAMEBUFFER, HorizonFramebuffer);
++    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, HorizonTex, 0);
++    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++
 +    glGenTextures(1, &LightTex);
 +    SetupDefaultTexParams(LightTex);
 +    glGenFramebuffers(1, &LightFramebuffer);
@@ -2694,6 +2733,21 @@ index ca10bff..158739a 100644
 +        }
 +    }
 +
++    if (Sharp.Take)
++    {
++        Sharp.Cells.clear();
++        std::vector<float> near;
++        for (int i = 0; i < W * H; i++)
++        {
++            if (whose[i] < 0) continue;
++            Sharp.Cells.push_back(1.f / nearest[i]);
++            const int px = i % W, py = i / W;
++            if (px >= W * 2 / 5 && px < W * 3 / 5 && py >= H * 3 / 8 && py < H * 3 / 4) near.push_back(1.f / nearest[i]);
++        }
++        Sharp.Follow = 0.f;
++        if (!near.empty()) { std::nth_element(near.begin(), near.begin() + near.size() / 2, near.end()); Sharp.Follow = near[near.size() / 2]; }
++    }
++
 +    View view;
 +    if (learn)
 +    {
@@ -2815,9 +2869,235 @@ index ca10bff..158739a 100644
 +    }
 +    const bool off = Choice.Turning > TurnsItself;
 +    const float angle = off ? 0.f : angles[Choice.Chosen % Angles] * 3.14159265f / 180.f, zoom = off ? 1.f : zooms[Choice.Chosen / Angles];
-+    const auto glide = [](float from, float to, float most) { const float step = (to - from) * 0.04f; return std::fabs(to - from) < most * 0.05f ? to : from + std::clamp(step, -most, most); };
-+    const float nextangle = glide(camera.Angle, angle, 0.0035f), nextzoom = glide(camera.Zoom, zoom, 0.002f);
++    // a spring that never overshoots: picks up speed gently, and comes to rest gently
++    const auto glide = [](float from, float to, float& speed, float still) {
++        constexpr float pull = 0.045f;      // about two seconds for the whole way
++        speed += (to - from) * pull * pull - speed * 2.f * pull;
++        if (std::fabs(to - from) < still && std::fabs(speed) < still) { speed = 0.f; return to; }
++        return from + speed;
++    };
++    const float nextangle = glide(camera.Angle, angle, Choice.Speed[0], 1e-5f), nextzoom = glide(camera.Zoom, zoom, Choice.Speed[1], 1e-5f);
 +    if (nextangle != camera.Angle || nextzoom != camera.Zoom) camera.Turn(nextangle, nextzoom);
++}
++
++// What moves by itself: when the camera slides, the whole scenery moves by the same amount, and
++// whatever doesn't is on its own way. Looked at four times a second, so that swaying leaves,
++// which come back to where they were, hardly count.
++void GLRenderer3D::FindMoving(float focus)
++{
++    const auto& pieces = GPU3D.Camera.RenderPieces;
++    struct Seen { float At[3], Size; int Times; };
++    static thread_local std::unordered_map<u64, Seen> now;
++    now.clear();
++    for (const auto& piece : pieces)
++    {
++        Seen seen = {{}, 0.f, 1};
++        for (int i = 0; i < piece.Corners; i++)
++        {
++            const float at[3] = {piece.P[i][0] * piece.Wide, piece.P[i][1] * piece.High, piece.P[i][2]};
++            float apart = 0.f;
++            for (int k = 0; k < 3; k++) { seen.At[k] += at[k] / piece.Corners; const float d = at[k] - piece.P[0][k] * (k == 0 ? piece.Wide : k == 1 ? piece.High : 1.f); apart += d * d; }
++            seen.Size = std::max(seen.Size, std::sqrt(apart));
++        }
++        // (the same model standing in several places can't be told apart)
++        const auto [it, fresh] = now.try_emplace(piece.Key, seen);
++        if (!fresh) it->second.Times++;
++    }
++
++    static thread_local std::vector<float> moves[3];
++    for (auto& m : moves) m.clear();
++    for (const auto& [key, seen] : now)
++    {
++        const auto was = Sharp.Places.find(key);
++        if (seen.Times == 1 && was != Sharp.Places.end() && was->second.Until >= 0) for (int k = 0; k < 3; k++) moves[k].push_back(seen.At[k] - was->second.At[k]);
++    }
++    float together[3] = {};
++    const bool known = moves[0].size() >= 24;
++    if (known)
++        for (int k = 0; k < 3; k++) { std::nth_element(moves[k].begin(), moves[k].begin() + moves[k].size() / 2, moves[k].end()); together[k] = moves[k][moves[k].size() / 2]; }
++
++    std::unordered_map<u64, Mover> places;
++    Sharp.Moving.clear();
++    int alone = 0, all = 0;
++    for (const auto& [key, seen] : now)
++    {
++        if (seen.Times > 1) continue;
++        Mover place = {{seen.At[0], seen.At[1], seen.At[2]}, 0};
++        const auto was = Sharp.Places.find(key);
++        if (known && was != Sharp.Places.end())
++        {
++            float d = 0.f;
++            for (int k = 0; k < 3; k++) { const float m = seen.At[k] - was->second.At[k] - together[k]; d += m * m; }
++            d = std::sqrt(d);
++            place.Until = was->second.Until;
++            all++;
++            // neither a jump, nor something as large as a cloud's shadow or a lake
++            if (d > focus * 0.02f && d < focus && seen.Size < focus * 0.35f && seen.At[2] < focus * 5.f) { place.Until = Sharp.Picture + 600; alone++; }
++        }
++        places.emplace(key, place);
++    }
++    // half the world on its own way: the camera turned, so nothing can be said
++    if (alone * 2 <= all)
++    {
++        for (const auto& [key, place] : places) if (place.Until > Sharp.Picture) Sharp.Moving.push_back({place.At[0], place.At[1], place.At[2]});
++        Sharp.Places.swap(places);
++    }
++    else for (auto& [key, place] : places)
++    {
++        const auto was = Sharp.Places.find(key);
++        if (was != Sharp.Places.end()) for (int k = 0; k < 3; k++) was->second.At[k] = place.At[k];
++        else Sharp.Places.emplace(key, place);
++    }
++    if (Sharp.Places.size() > 20000) Sharp.Places.clear();
++}
++
++// The sharp range: from the nearest to the farthest of what the camera follows and what moves.
++// The rest is blurred like by a lens, as strongly as a share of the picture that has to stay
++// sharp allows: 90% while playing, 60% where a game that is played from above comes down to eye
++// level, which it does to let somebody speak. A game that turns its camera itself keeps
++// everything sharp but the far distance, by fixed measures, so nothing pumps while looking around.
++void GLRenderer3D::ChooseSharp(float focus, bool level, bool both)
++{
++    Sharp.Picture++;
++    const auto& camera = GPU3D.Camera;
++    if (focus <= 0.f || camera.RenderPieces.empty()) return;
++    if (Sharp.Picture % 3 == 0)
++    {
++        std::vector<u32> none;
++        Sharp.Take = true;
++        LookFrom(camera.Angle, camera.Zoom, focus, none, false);
++        Sharp.Take = false;
++    }
++    if (Sharp.Picture % 15 == 0) FindMoving(focus);
++    if (!level) Sharp.Above = std::min(Sharp.Above + 1, 100000);
++    if (Sharp.Follow <= 0.f || Sharp.Cells.empty()) return;
++
++    const bool cut = Sharp.Focus <= 0.f || Sharp.Follow > Sharp.Focus * 2.f || Sharp.Follow < Sharp.Focus / 2.f;
++    Sharp.Focus += (Sharp.Follow - Sharp.Focus) * (cut ? 1.f : 0.05f);
++    const bool turning = Choice.Turning > TurnsItself, slides = Sharp.Above > 300 && !turning;
++    const bool scene = slides && level;
++    float from = Sharp.Focus * 0.7f, to = Sharp.Focus * 1.35f, strength = 0.f;
++    if (slides && !both)
++    {
++        const float s = std::sin(camera.Angle), c = std::cos(camera.Angle);
++        const float nearest = scene ? Sharp.Focus * 0.6f : 0.f, farthest = Sharp.Focus * (scene ? 1.7f : 5.f);
++        for (const auto& at : Sharp.Moving)
++        {
++            const float away = at[1] * s + (at[2] - focus) * c + focus * camera.Nearer;
++            if (away <= nearest || away > farthest) continue;
++            from = std::min(from, away * 0.9f); to = std::max(to, away * 1.1f);
++        }
++        // how strong the lens may be: see 3DFarFS for the same formula
++        static thread_local std::vector<float> outside;
++        outside.clear();
++        for (const float z : Sharp.Cells) outside.push_back(z > to ? (z - to) / z : z < from ? 0.5f * (from - z) / z : 0.f);
++        const size_t at = std::min((size_t)(outside.size() * (scene ? 0.4f : 0.9f)), outside.size() - 1);
++        std::nth_element(outside.begin(), outside.begin() + at, outside.end());
++        strength = std::min(scene ? 16.f : 7.f, 1.2f / std::max(outside[at], 0.01f)) * Lens;
++    }
++    else if (!both)
++    {
++        // only the far distance, hardly noticeable; gone while the camera turns
++        from = 0.f; to = std::max(Sharp.Focus * 3.f, Sharp.Land * 0.45f);
++        strength = Sharp.Picture - Sharp.TurnedAt < 20 ? 0.f : 5.f * Lens;
++    }
++    // opens quickly, so nothing that matters is blurred for long, and closes slowly
++    const auto follow = [&](float& now, float then, bool opens) { now += (then - now) * (cut || now <= 0.f ? 1.f : opens ? 0.12f : 0.025f); };
++    follow(Sharp.From, from, from < Sharp.From); follow(Sharp.To, to, to > Sharp.To);
++    Sharp.Strength += (strength - Sharp.Strength) * (strength < Sharp.Strength ? 0.12f : 0.03f);
++    // (the game has fog of its own: no second one)
++    // where the land ends: almost the farthest of what is no sky. Grows with the view, and
++    // shrinks so slowly that things don't change colour while the player looks around
++    {
++        // a sky drawn in 3D is a shell far behind everything else: after a wide gap
++        static thread_local std::vector<float> land;
++        land = Sharp.Cells;
++        std::sort(land.begin(), land.end());
++        Sharp.Sky = land.back() * 2.f;
++        for (size_t i = 1; i < land.size(); i++)
++            if (land[i] > Sharp.Focus * 3.f && land[i] > land[i - 1] * 2.2f) { Sharp.Sky = std::sqrt(land[i] * land[i - 1]); land.resize(i); break; }
++        if (!land.empty())
++        {
++            const size_t last = std::min(land.size() * 97 / 100, land.size() - 1);
++            Sharp.Land += (land[last] - Sharp.Land) * (cut ? 1.f : land[last] > Sharp.Land ? 0.04f : 0.004f);
++        }
++    }
++    const float tint = (GPU3D.RenderDispCnt & (1 << 7)) || both ? 0.f : 0.45f * Mist;
++    Sharp.Tint += (tint - Sharp.Tint) * 0.05f;
++    if (static const bool tell = std::getenv("WIDEMELON_TELL_CAMERA") != nullptr; tell)
++        if (Sharp.Picture % 60 == 0) { printf("sharp: follows %.1f, from %.1f to %.1f, strength %.2f, tint %.2f, moving %zu, %s, turning %d\n", Sharp.Focus, Sharp.From, Sharp.To, Sharp.Strength, Sharp.Tint, Sharp.Moving.size(), scene ? "scene" : slides ? "play" : "turns", Choice.Turning); fflush(stdout); }
++}
++
++void GLRenderer3D::ApplyDistance()
++{
++    if (!SceneFound || Sharp.Focus <= 0.f || (Sharp.Strength < 0.05f && Sharp.Tint < 0.005f && !ShowSharp)) return;
++
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFramebuffer);
++    glReadBuffer(GL_COLOR_ATTACHMENT0);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, FarFramebuffer);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glDisable(GL_SCISSOR_TEST);
++    glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, ScreenW / 2, ScreenH / 2, GL_COLOR_BUFFER_BIT, GL_LINEAR);
++
++    glBindFramebuffer(GL_FRAMEBUFFER, MainFramebuffer);
++    glDisable(GL_STENCIL_TEST);
++    glDisable(GL_DEPTH_TEST);
++    glDepthMask(GL_FALSE);
++    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
++    glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
++    glColorMaski(2, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
++    glEnable(GL_BLEND);
++    glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
++    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
++    glUseProgram(FarShader);
++    const float sky = Sharp.Sky;
++    glUniform1f(glGetUniformLocation(FarShader, "uSky"), sky);
++    if (static const bool tell = std::getenv("WIDEMELON_TELL_CAMERA") != nullptr; tell)
++        if (Sharp.Picture % 60 == 0) { printf("far: farthest %.1f, sky from %.1f, follows %.1f, land to %.1f\n", SceneFar, sky, Sharp.Focus, Sharp.Land); fflush(stdout); }
++    glUniform1f(glGetUniformLocation(FarShader, "uWideRatio"), WideMelon::Width() / 256.f);
++    glUniform4f(glGetUniformLocation(FarShader, "uSharp"), Sharp.From, Sharp.To, Sharp.Strength, 9.f);
++    // nothing up to twice as far as the followed thing; and a small place has no distance to show
++    const float start = Sharp.Focus * 2.f, depth = std::clamp((Sharp.Land / Sharp.Focus - 2.5f) / 2.5f, 0.f, 1.f);
++    glUniform3f(glGetUniformLocation(FarShader, "uTint"), start, std::max(Sharp.Land, start * 1.2f), Sharp.Tint * depth);
++    glActiveTexture(GL_TEXTURE2);
++    glBindTexture(GL_TEXTURE_2D, Parent.OutputTex2D[0]);
++    glActiveTexture(GL_TEXTURE1);
++    glBindTexture(GL_TEXTURE_2D, FarTex);
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, ViewTex);
++    glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
++    glBindVertexArray(ClearVertexArrayID);
++
++    // the horizon's colour, remembered: it lasts while the player looks at the ground for a while
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, HorizonFramebuffer);
++    glViewport(0, 0, 1, 1);
++    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glBlendColor(0.f, 0.f, 0.f, 0.997f);
++    glBlendFuncSeparate(GL_ONE, GL_CONSTANT_ALPHA, GL_ONE, GL_CONSTANT_ALPHA);
++    glUniform1i(glGetUniformLocation(FarShader, "uShow"), 2);
++    glDrawArrays(GL_TRIANGLES, 0, 2*3);
++
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
++    glViewport(0, 0, ScreenW, ScreenH);
++    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
++    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
++    glUniform1i(glGetUniformLocation(FarShader, "uShow"), ShowSharp);
++    glActiveTexture(GL_TEXTURE3);
++    glBindTexture(GL_TEXTURE_2D, HorizonTex);
++    glDrawArrays(GL_TRIANGLES, 0, 2*3);
++    glBindTexture(GL_TEXTURE_2D, 0);
++
++    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glEnable(GL_DEPTH_TEST);
++    glEnable(GL_STENCIL_TEST);
++    glDepthMask(GL_TRUE);
++    glBindVertexArray(VertexArrayID);
++    glActiveTexture(GL_TEXTURE1);
++    glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput128Tex);
++    glActiveTexture(GL_TEXTURE2);
++    glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput256Tex);
++    glActiveTexture(GL_TEXTURE0);
++    CurShaderID = -1;
 +}
 +
 +// How the camera turned since the last picture of this screen, from the scenery: the sides of a
@@ -3196,11 +3476,13 @@ index ca10bff..158739a 100644
 +    float* kept = Scenes[screen].Sun;
 +    float turn[3][3];
 +    const bool same = CameraTurn(screen, turn);
-+    if (same && GPU3D.Camera.Auto)
++    // nothing is seen again, picture after picture: a race, too fast to follow
++    if (!same && GPU3D.Camera.Collect) Choice.Turning = std::min(Choice.Turning + 3, 1200);
++    if (same && GPU3D.Camera.Collect)
 +    {
 +        // around the upright axis only: a world that rolls by underneath is no turn
 +        const float around = std::fabs((turn[2][1] - turn[1][2]) * up[0] + (turn[0][2] - turn[2][0]) * up[1] + (turn[1][0] - turn[0][1]) * up[2]) * 0.5f;
-+        if (around > 0.003f && around < 0.3f) { Choice.Turning = std::min(Choice.Turning + 6, 1200); Choice.Turned = true; }
++        if (around > 0.003f && around < 0.3f) { Choice.Turning = std::min(Choice.Turning + 6, 1200); Choice.Turned = true; Sharp.TurnedAt = Sharp.Picture; }
 +    }
 +    const bool first = (kept[0] == 0.f && kept[1] == 0.f && kept[2] == 0.f) || !same;
 +    if (first) SunSure[screen] = false;
@@ -3410,11 +3692,10 @@ index ca10bff..158739a 100644
 +    if (Lighting()) glColorMaski(2, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 +
 +    glDepthFunc(GL_LESS);
-+    glDepthMask(GL_TRUE);
+     glDepthMask(GL_TRUE);
  
      glBindVertexArray(VertexArrayID);
- 
-@@ -1044,6 +3509,13 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1044,6 +3792,14 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
          i += RenderPolygonBatch(i);
      }
  
@@ -3422,13 +3703,14 @@ index ca10bff..158739a 100644
 +    {
 +        glColorMaski(2, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 +        ApplyLighting();
++        if (Mist > 0.f || Lens > 0.f) ApplyDistance();
 +        UseRenderShader(flags);
 +    }
 +
      // if edge marking is enabled, mark all opaque edges
      // TODO BETTER EDGE MARKING!!! THIS SUCKS
      /*if (RenderDispCnt & (1<<5))
-@@ -1557,6 +4029,14 @@ void GLRenderer3D::RenderFrame()
+@@ -1557,6 +4313,14 @@ void GLRenderer3D::RenderFrame()
          glUniform1ui(ClearUniformLoc[3], fog);
      }
  
@@ -3443,7 +3725,7 @@ index ca10bff..158739a 100644
      glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
      glBindVertexArray(ClearVertexArrayID);
      glDrawArrays(GL_TRIANGLES, 0, 2*3);
-@@ -1568,6 +4048,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1568,6 +4332,7 @@ void GLRenderer3D::RenderFrame()
          for (u32 i = 0; i < GPU3D.RenderNumPolygons; i++)
          {
              if (GPU3D.RenderPolygonRAM[i]->Degenerate) continue;
@@ -3451,7 +3733,7 @@ index ca10bff..158739a 100644
  
              SetupPolygon(&PolygonList[npolys], GPU3D.RenderPolygonRAM[i]);
              if (firsttrans < 0 && GPU3D.RenderPolygonRAM[i]->Translucent)
-@@ -1578,12 +4059,48 @@ void GLRenderer3D::RenderFrame()
+@@ -1578,12 +4343,53 @@ void GLRenderer3D::RenderFrame()
          NumFinalPolys = npolys;
          NumOpaqueFinalPolys = firsttrans;
  
@@ -3467,10 +3749,14 @@ index ca10bff..158739a 100644
 +            // passed on when it really changed, so the picture doesn't breathe
 +            float& focus = GPU3D.Camera.Focus[GPU.ScreenSwap ? 1 : 0];
 +            const float own = focus > 0.f ? SceneDistance + (1.f - GPU3D.Camera.Nearer) * focus : SceneDistance;
-+            if (SceneFound && (focus <= 0.f || own > focus * 1.25f || own < focus / 1.25f)) focus = own;
++            float& pivot = Choice.Pivot[GPU.ScreenSwap ? 1 : 0];     // where it is going
++            if (SceneFound && (pivot <= 0.f || own > pivot * 1.25f || own < pivot / 1.25f)) pivot = own;
++            // another scene: at once; the same one, only farther away now: glide there
++            if (focus <= 0.f || pivot > focus * 1.6f || pivot < focus / 1.6f) focus = pivot;
++            else focus += (pivot - focus) * 0.04f;
 +
 +            auto& camera = GPU3D.Camera;
-+            if (camera.Wanted())
++            if (camera.Wanted() || camera.Collect)
 +            {
 +                // how steeply the game itself looks down: the measured upwards direction with
 +                // our own tilt taken off again. From about 19 degrees on, until under 15
@@ -3480,6 +3766,7 @@ index ca10bff..158739a 100644
 +                if (camera.Auto) ChooseCamera(focus, camera.Down && !turns);
 +                const float strength = camera.Auto ? camera.Strength : turns ? 0.f : std::clamp(camera.Strength + (camera.Down ? 0.025f : -0.05f), 0.f, 1.f);
 +                if (strength != camera.Strength) camera.Use(strength);
++                if (Mist > 0.f || Lens > 0.f) ChooseSharp(focus, !camera.Down, turns);
 +                if (static const bool tell = std::getenv("WIDEMELON_TELL_CAMERA") != nullptr; tell)
 +                    if (static int frames = 0; ++frames % 60 == 0) { printf("camera: looks down %.2f, strength %.2f, turns %d, turns itself %d, angle %.1f zoom %.2f\n", down, camera.Strength, turns, Choice.Turning, camera.Angle * 57.3f, camera.Zoom); fflush(stdout); }
 +            }
@@ -3502,7 +3789,7 @@ index ca10bff..158739a 100644
          // bind to access the index buffer
          glBindVertexArray(VertexArrayID);
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 9d99c0e..59cd62c 100644
+index 9d99c0e..4c23450 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
 @@ -17,11 +17,14 @@
@@ -3541,7 +3828,7 @@ index 9d99c0e..59cd62c 100644
  
      int ScaleFactor {};
      bool BetterPolygons {};
-@@ -168,6 +173,179 @@ private:
+@@ -168,6 +173,199 @@ private:
      GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
  
      GLuint MainFramebuffer {};
@@ -3667,7 +3954,7 @@ index 9d99c0e..59cd62c 100644
 +    u32* RoundedVertex(const Polygon* poly, const float view[3], const float color[3], const float tex[2],
 +                       u32 vtxattr, u32 texlayer, float wscale, u32* vptr) const;
 +    static constexpr int SunMapSize = 4096;
-+    GLuint ViewTex {}, LightTex {}, SunMapTex {}, LightFramebuffer {}, SunFramebuffer {};
++    GLuint ViewTex {}, LightTex {}, SunMapTex {}, LightFramebuffer {}, SunFramebuffer {}, FarTex {}, FarFramebuffer {}, HorizonTex {}, HorizonFramebuffer {};
 +    GLuint SunShader {}, LightShader {}, LightApplyShader {};
 +    // the scene as last seen: which way is up, how far away it is
 +    float SceneUp[3] = {0.f, 1.f, 0.f}, SceneDistance = 0.f;
@@ -3716,8 +4003,28 @@ index 9d99c0e..59cd62c 100644
 +    // Turning: above 60 the game turns its camera itself (a 3D platformer, a race): hands off.
 +    // Goes down only while the scene moves by without a turn, not while the player stands still
 +    static constexpr int TurnsItself = 60;
-+    struct { int Next = 0, Chosen = 0, Wins = 0, Turning = 0; bool Turned = false; float Focus = 0.f, Follow[2] = {}; View Seen[Angles * Zooms]; std::vector<u32> Middle; } Choice;
++    struct { int Next = 0, Chosen = 0, Wins = 0, Turning = 0; bool Turned = false; float Focus = 0.f, Follow[2] = {}, Speed[2] = {}, Pivot[2] = {}; View Seen[Angles * Zooms]; std::vector<u32> Middle; } Choice;
 +    void ApplyLighting();
++    // Distance (WIDEMELON_DISTANCE): far things take on the horizon's colour (Mist), and what is
++    // outside the sharp range is blurred (Lens). Sharp is what the camera follows and all that
++    // moves by itself; most of what can be seen has to stay so
++    float Mist = 0.f, Lens = 0.f;
++    GLuint FarShader = 0;
++    int ShowSharp = 0;
++    struct Mover { float At[3]; int Until; };
++    struct
++    {
++        std::vector<float> Cells;                   // how far away everything in the picture is
++        float Follow = 0.f;                         // and what the camera follows
++        std::unordered_map<u64, Mover> Places;      // the scenery a moment ago
++        std::vector<std::array<float, 3>> Moving;   // what moved lately: right, up, away
++        bool Take = false;          // this look is at the picture itself, not at an angle being tried
++        int Picture = 0, Above = 0, TurnedAt = -1000;
++        float From = 0.f, To = 0.f, Strength = 0.f, Tint = 0.f, Focus = 0.f, Land = 0.f, Sky = 1e9f;
++    } Sharp;
++    void FindMoving(float focus);
++    void ChooseSharp(float focus, bool level, bool both);
++    void ApplyDistance();
  };
  }
  #endif
@@ -4741,6 +5048,139 @@ index 6bb0c4f..b3a52ed 100644
      }
  
      if (col.a == 0) discard;
+diff --git a/src/OpenGL_shaders/3DFarFS.glsl b/src/OpenGL_shaders/3DFarFS.glsl
+new file mode 100644
+index 0000000..bc93fcd
+--- /dev/null
++++ b/src/OpenGL_shaders/3DFarFS.glsl
+@@ -0,0 +1,75 @@
++#version 140
++// Distance: far things take on the colour of the horizon, and what lies outside the sharp
++// range is blurred like by a lens
++
++uniform sampler2D ViewTex;
++uniform sampler2D ColorTex;     // the scene, half as large
++uniform float uSky;
++uniform vec4 uSharp;            // from, to; strength (radius in pixels of a 1080 line picture); beyond which nothing blurs more
++uniform vec3 uTint;             // from this distance on, to where the land ends, how much there
++uniform int uShow;              // for testing, 1: the sharp range in green, the rest in red; 2: see main
++uniform sampler2D HorizonTex;   // the horizon's colour, added up over the last seconds (a: how much)
++
++flat in vec4 vHorizon;
++
++out vec4 oColor;
++
++// How blurred something at this distance is, as a radius (see uSharp)
++float Blur(float z)
++{
++    float out_ = z > uSharp.y ? (z - uSharp.y) / z : z < uSharp.x ? 0.5 * (uSharp.x - z) / z : 0.0;
++    return min(uSharp.z * out_, uSharp.w);
++}
++
++void main()
++{
++    // the first of two passes: what the horizon looks like now goes into HorizonTex
++    if (uShow == 2) { oColor = vec4(vHorizon.rgb, 1.0) * vHorizon.a * 0.05; return; }
++    vec4 seen = texelFetch(HorizonTex, ivec2(0), 0);
++    vec4 horizon = vec4(seen.rgb / max(seen.a, 0.0001), clamp(seen.a, 0.0, 1.0));
++
++    ivec2 pix = ivec2(gl_FragCoord.xy);
++    vec4 here = texelFetch(ViewTex, pix, 0);
++    if (here.w < 0.5) discard;
++    vec2 size = vec2(textureSize(ViewTex, 0));
++    vec2 uv = gl_FragCoord.xy / size;
++    float own = Blur(here.z), pixel = size.y / 1080.0;
++    float mist = uTint.z * horizon.a * smoothstep(uTint.x, uTint.y, here.z) * (1.0 - smoothstep(uSky * 0.8, uSky, here.z));
++    if (own < 0.35 && mist < 0.004 && uShow == 0) discard;
++
++    vec4 color = vec4(0.0);
++    if (own >= 0.35)
++    {
++        vec4 sum = vec4(textureLod(ColorTex, uv, 0.0).rgb, 1.0);
++        float turn = 6.2831853 * fract(52.9829189 * fract(dot(vec2(pix), vec2(0.06711056, 0.00583715))));
++        for (int i = 0; i < 20; i++)
++        {
++            float t = sqrt((float(i) + 0.5) / 20.0), a = 2.39996 * float(i) + turn;
++            vec2 at = uv + vec2(cos(a), sin(a)) * t * own * pixel / size;
++            vec4 there = textureLod(ViewTex, at, 0.0);
++            if (there.w < 0.5) continue;
++            // something sharp in front must not smear into this
++            float share = there.z > here.z * 0.97 ? 1.0 : clamp(Blur(there.z) / own - t + 0.2, 0.0, 1.0);
++            sum += vec4(textureLod(ColorTex, at, 0.0).rgb, 1.0) * share;
++        }
++        // (faded in, so that no line shows where the sharp range ends)
++        color = vec4(sum.rgb / sum.a, smoothstep(0.35, 1.2, own));
++    }
++    // Far things grow pale, but keep a colour of their own: half the horizon's, less strong
++    // than it is, half the thing's, made as light as the horizon
++    const vec3 GREY = vec3(0.30, 0.59, 0.11);
++    vec3 self = own >= 0.35 ? color.rgb : textureLod(ColorTex, uv, 0.0).rgb;
++    float light = dot(horizon.rgb, GREY);
++    vec3 lifted = min(self * clamp(light / max(dot(self, GREY), 0.05), 0.6, 2.2), 1.0);
++    horizon.rgb = mix(mix(vec3(light), horizon.rgb, 0.6), lifted, 0.5);
++
++    // both laid over the sharp scene in one go
++    float cover = 1.0 - (1.0 - color.a) * (1.0 - mist);
++    vec3 mixed = cover > 0.0 ? (color.rgb * color.a * (1.0 - mist) + horizon.rgb * mist) / cover : vec3(0.0);
++    if (uShow != 0)
++    {
++        mixed = own < 0.35 ? vec3(0.1, 0.9, 0.3) : vec3(1.0, 0.25, 0.1);
++        cover = own < 0.35 ? 0.30 : 0.25 + 0.35 * clamp(own / 5.0, 0.0, 1.0);
++    }
++    oColor = vec4(mixed, cover);
++}
+diff --git a/src/OpenGL_shaders/3DFarVS.glsl b/src/OpenGL_shaders/3DFarVS.glsl
+new file mode 100644
+index 0000000..bbff9ed
+--- /dev/null
++++ b/src/OpenGL_shaders/3DFarVS.glsl
+@@ -0,0 +1,46 @@
++#version 140
++// The colour of the sky just above the horizon, which far things take on
++
++in vec2 vPosition;
++
++uniform sampler2D ViewTex;      // z: how far away, w: 0 where the 3D scene has nothing
++uniform sampler2D ColorTex;     // the 3D scene
++uniform sampler2D WholeTex;     // the last whole picture, for a sky drawn in 2D
++uniform float uSky;             // from here on it is the painted sky
++uniform float uWideRatio;
++
++flat out vec4 vHorizon;         // a: how much of the picture's width has a sky over land
++
++void main()
++{
++    gl_Position = vec4(vPosition, 0, 1);
++    vec3 sum = vec3(0.0);
++    float found = 0.0;
++    for (int c = 0; c < 24; c++)
++    {
++        float x = (float(c) + 0.5) / 24.0;
++        vec3 last = vec3(0.0);
++        bool sky = false;
++        for (int r = 0; r < 24; r++)
++        {
++            // from the top down (the DS's first line comes first in these textures)
++            vec2 at = vec2(x, (float(r) + 0.5) / 24.0);
++            vec4 view = textureLod(ViewTex, at, 0.0);
++            if (view.w < 0.5 || view.z > uSky)
++            {
++                vec2 middle = vec2((x - 0.5) * uWideRatio + 0.5, at.y);
++                if (view.w >= 0.5) last = textureLod(ColorTex, at, 0.0).rgb;
++                else if (middle.x > 0.0 && middle.x < 1.0) last = textureLod(WholeTex, middle, 0.0).rgb;
++                else break;
++                sky = true;
++            }
++            else
++            {
++                // land below a sky (black is no sky, but the end of a room)
++                if (sky && max(last.r, max(last.g, last.b)) > 0.08) { sum += last; found += 1.0; }
++                break;
++            }
++        }
++    }
++    vHorizon = found > 0.0 ? vec4(sum / found, clamp(found / 10.0, 0.0, 1.0)) : vec4(0.0);
++}
 diff --git a/src/OpenGL_shaders/3DLightApplyFS.glsl b/src/OpenGL_shaders/3DLightApplyFS.glsl
 new file mode 100644
 index 0000000..eecefb4
@@ -5205,10 +5645,10 @@ index 0000000..e90e9ec
 +    gl_Position = uSun * vec4(vView, 1.0);
 +}
 diff --git a/src/OpenGL_shaders/CMakeLists.txt b/src/OpenGL_shaders/CMakeLists.txt
-index 0b48bca..a8ba6e8 100644
+index 0b48bca..fb284f2 100644
 --- a/src/OpenGL_shaders/CMakeLists.txt
 +++ b/src/OpenGL_shaders/CMakeLists.txt
-@@ -24,6 +24,10 @@ set(OPENGL_SHADER_FILES
+@@ -24,6 +24,12 @@ set(OPENGL_SHADER_FILES
      3DFinalPassVS.glsl
      3DFinalPassEdgeFS.glsl
      3DFinalPassFogFS.glsl
@@ -5216,6 +5656,8 @@ index 0b48bca..a8ba6e8 100644
 +    3DShadowFS.glsl
 +    3DLightFS.glsl
 +    3DLightApplyFS.glsl
++    3DFarVS.glsl
++    3DFarFS.glsl
  )
  
  foreach(SH_INPUT ${OPENGL_SHADER_FILES})
