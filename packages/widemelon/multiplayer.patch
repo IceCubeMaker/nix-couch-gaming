@@ -733,7 +733,7 @@ index fc9dafe..51077b2 100644
  
      u32 FlushRequest = 0;
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
-index ca10bff..8faad66 100644
+index ca10bff..a8d331f 100644
 --- a/src/GPU3D_OpenGL.cpp
 +++ b/src/GPU3D_OpenGL.cpp
 @@ -25,6 +25,8 @@
@@ -877,8 +877,8 @@ index ca10bff..8faad66 100644
 +    glDeleteTextures(1, &FarTex);
 +    glDeleteFramebuffers(1, &FarFramebuffer);
 +    glDeleteTextures(1, &HorizonTex);
-+    for (const GLuint tex : {SceneCopyTex, GlowTex[0], GlowTex[1], MeasureTex}) glDeleteTextures(1, &tex);
-+    for (const GLuint fb : {SceneCopyFramebuffer, GlowFramebuffer[0], GlowFramebuffer[1], MeasureFramebuffer}) glDeleteFramebuffers(1, &fb);
++    for (const GLuint tex : {SceneCopyTex, GlowTex[0], GlowTex[1], GlowTex[2], MeasureTex}) glDeleteTextures(1, &tex);
++    for (const GLuint fb : {SceneCopyFramebuffer, GlowFramebuffer[0], GlowFramebuffer[1], GlowFramebuffer[2], MeasureFramebuffer}) glDeleteFramebuffers(1, &fb);
 +    if (FinishShader) glDeleteProgram(FinishShader);
 +    glDeleteFramebuffers(1, &HorizonFramebuffer);
 +    glDeleteFramebuffers(1, &SunFramebuffer);
@@ -903,7 +903,7 @@ index ca10bff..8faad66 100644
 +            glBindFramebuffer(GL_FRAMEBUFFER, FarFramebuffer);
 +            glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, FarTex, 0);
 +            const struct { GLuint Tex, Framebuffer; int Part; GLint Format; } more[] = {{SceneCopyTex, SceneCopyFramebuffer, 1, GL_RGBA8},
-+                {GlowTex[0], GlowFramebuffer[0], 8, GL_RGBA16F}, {GlowTex[1], GlowFramebuffer[1], 8, GL_RGBA16F}};
++                {GlowTex[0], GlowFramebuffer[0], 8, GL_RGBA16F}, {GlowTex[1], GlowFramebuffer[1], 8, GL_RGBA16F}, {GlowTex[2], GlowFramebuffer[2], 8, GL_RGBA16F}};
 +            for (const auto& m : more)
 +            {
 +                glBindTexture(GL_TEXTURE_2D, m.Tex);
@@ -1702,7 +1702,7 @@ index ca10bff..8faad66 100644
      NumVertices = vidx;
      NumIndices = iidx;
      NumEdgeIndices = eidx - EdgeIndicesOffset;
-@@ -976,39 +1799,2031 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
+@@ -976,39 +1799,2033 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
      return numpolys;
  }
  
@@ -2573,11 +2573,13 @@ index ca10bff..8faad66 100644
 +    glUniform1i(glGetUniformLocation(FinishShader, "SceneTex"), 0);
 +    glUniform1i(glGetUniformLocation(FinishShader, "GlowTex"), 1);
 +    glUniform1i(glGetUniformLocation(FinishShader, "MeasureTex"), 2);
-+    for (GLuint* tex : {&SceneCopyTex, &GlowTex[0], &GlowTex[1], &MeasureTex})
++    glUniform1i(glGetUniformLocation(FinishShader, "ViewTex"), 3);
++    glUniform1i(glGetUniformLocation(FinishShader, "WideTex"), 4);
++    for (GLuint* tex : {&SceneCopyTex, &GlowTex[0], &GlowTex[1], &GlowTex[2], &MeasureTex})
 +    {
 +        glGenTextures(1, tex);
 +        SetupDefaultTexParams(*tex);
-+        if (tex == &GlowTex[0] || tex == &GlowTex[1])
++        if (tex != &SceneCopyTex && tex != &MeasureTex)
 +        {
 +            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 +            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -2588,7 +2590,7 @@ index ca10bff..8faad66 100644
 +        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, unknown);
 +    }
 +    glGenFramebuffers(1, &SceneCopyFramebuffer);
-+    glGenFramebuffers(2, GlowFramebuffer);
++    glGenFramebuffers(3, GlowFramebuffer);
 +    glGenFramebuffers(1, &MeasureFramebuffer);
 +    glBindFramebuffer(GL_FRAMEBUFFER, MeasureFramebuffer);
 +    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, MeasureTex, 0);
@@ -3758,7 +3760,7 @@ index ca10bff..8faad66 100644
  
      glDepthFunc(GL_LESS);
      glDepthMask(GL_TRUE);
-@@ -1044,6 +3859,14 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1044,6 +3861,14 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
          i += RenderPolygonBatch(i);
      }
  
@@ -3773,7 +3775,7 @@ index ca10bff..8faad66 100644
      // if edge marking is enabled, mark all opaque edges
      // TODO BETTER EDGE MARKING!!! THIS SUCKS
      /*if (RenderDispCnt & (1<<5))
-@@ -1375,6 +4198,74 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1375,6 +4200,88 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
              glDrawArrays(GL_TRIANGLES, 0, 2*3);
          }
      }
@@ -3798,6 +3800,7 @@ index ca10bff..8faad66 100644
 +    glUseProgram(FinishShader);
 +    const GLint pass = glGetUniformLocation(FinishShader, "uPass");
 +    glUniform2f(glGetUniformLocation(FinishShader, "uAmount"), Grade, Glow);
++    glUniform1f(glGetUniformLocation(FinishShader, "uFrontOf"), GPU3D.Camera.Focus[GPU.ScreenSwap ? 1 : 0] * 0.4f * 0.8f);
 +    glActiveTexture(GL_TEXTURE0);
 +    glBindTexture(GL_TEXTURE_2D, SceneCopyTex);
 +
@@ -3814,18 +3817,28 @@ index ca10bff..8faad66 100644
 +    glActiveTexture(GL_TEXTURE2);
 +    glBindTexture(GL_TEXTURE_2D, MeasureTex);
 +
++    glActiveTexture(GL_TEXTURE3);
++    glBindTexture(GL_TEXTURE_2D, ViewTex);
 +    if (Glow > 0.f)
 +    {
 +        glViewport(0, 0, ScreenW / 8, ScreenH / 8);
-+        for (int step = 1; step <= 3; step++)
++        // what glows; spread a little, sideways and upwards; and from there on once more, far
++        static constexpr struct { int Pass, From, To; float Reach; } steps[] = {{1, -1, 0, 0.f}, {2, 0, 1, 0.6f}, {3, 1, 0, 0.6f}, {2, 0, 1, 3.f}, {3, 1, 2, 3.f}};
++        const GLint reach = glGetUniformLocation(FinishShader, "uReach");
++        glActiveTexture(GL_TEXTURE4);
++        glBindTexture(GL_TEXTURE_2D, 0);
++        for (const auto& step : steps)
 +        {
 +            glActiveTexture(GL_TEXTURE1);
-+            glBindTexture(GL_TEXTURE_2D, step == 1 ? 0 : GlowTex[step & 1 ? 1 : 0]);
-+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GlowFramebuffer[step == 2 ? 1 : 0]);
-+            glUniform1i(pass, step);
++            glBindTexture(GL_TEXTURE_2D, step.From < 0 ? 0 : GlowTex[step.From]);
++            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GlowFramebuffer[step.To]);
++            glUniform1i(pass, step.Pass);
++            glUniform1f(reach, step.Reach);
 +            glDrawArrays(GL_TRIANGLES, 0, 2*3);
 +        }
 +    }
++    glActiveTexture(GL_TEXTURE4);
++    glBindTexture(GL_TEXTURE_2D, GlowTex[2]);
 +
 +    glActiveTexture(GL_TEXTURE1);
 +    glBindTexture(GL_TEXTURE_2D, GlowTex[0]);
@@ -3836,6 +3849,9 @@ index ca10bff..8faad66 100644
 +    glColorMaski(2, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 +    glUniform1i(pass, 4);
 +    glDrawArrays(GL_TRIANGLES, 0, 2*3);
++    glActiveTexture(GL_TEXTURE3);
++    glBindTexture(GL_TEXTURE_2D, 0);
++    glActiveTexture(GL_TEXTURE1);
 +
 +    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 +    glEnable(GL_BLEND);
@@ -3848,7 +3864,7 @@ index ca10bff..8faad66 100644
  }
  
  
-@@ -1557,6 +4448,14 @@ void GLRenderer3D::RenderFrame()
+@@ -1557,6 +4464,14 @@ void GLRenderer3D::RenderFrame()
          glUniform1ui(ClearUniformLoc[3], fog);
      }
  
@@ -3863,7 +3879,7 @@ index ca10bff..8faad66 100644
      glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
      glBindVertexArray(ClearVertexArrayID);
      glDrawArrays(GL_TRIANGLES, 0, 2*3);
-@@ -1568,6 +4467,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1568,6 +4483,7 @@ void GLRenderer3D::RenderFrame()
          for (u32 i = 0; i < GPU3D.RenderNumPolygons; i++)
          {
              if (GPU3D.RenderPolygonRAM[i]->Degenerate) continue;
@@ -3871,7 +3887,7 @@ index ca10bff..8faad66 100644
  
              SetupPolygon(&PolygonList[npolys], GPU3D.RenderPolygonRAM[i]);
              if (firsttrans < 0 && GPU3D.RenderPolygonRAM[i]->Translucent)
-@@ -1578,12 +4478,53 @@ void GLRenderer3D::RenderFrame()
+@@ -1578,12 +4494,53 @@ void GLRenderer3D::RenderFrame()
          NumFinalPolys = npolys;
          NumOpaqueFinalPolys = firsttrans;
  
@@ -3927,7 +3943,7 @@ index ca10bff..8faad66 100644
          // bind to access the index buffer
          glBindVertexArray(VertexArrayID);
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 9d99c0e..288c54d 100644
+index 9d99c0e..3e01125 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
 @@ -17,11 +17,14 @@
@@ -4149,7 +4165,7 @@ index 9d99c0e..288c54d 100644
 +    // The last touch (WIDEMELON_GRADE: contrast, warm light and cool shade, darker corners;
 +    // WIDEMELON_GLOW), and how much deeper the sun's shadows are (WIDEMELON_STRONG)
 +    float Grade = 0.f, Glow = 0.f, StrongLight = 0.f, SunNow[3] = {0.f, 1.f, 0.f};
-+    GLuint FinishShader = 0, SceneCopyTex = 0, SceneCopyFramebuffer = 0, GlowTex[2] = {}, GlowFramebuffer[2] = {}, MeasureTex = 0, MeasureFramebuffer = 0;
++    GLuint FinishShader = 0, SceneCopyTex = 0, SceneCopyFramebuffer = 0, GlowTex[3] = {}, GlowFramebuffer[3] = {}, MeasureTex = 0, MeasureFramebuffer = 0;
 +    void ApplyFinish();
 +    float Mist = 0.f, Lens = 0.f;
 +    GLuint FarShader = 0;
@@ -5362,15 +5378,19 @@ index 0000000..bbff9ed
 +}
 diff --git a/src/OpenGL_shaders/3DFinishFS.glsl b/src/OpenGL_shaders/3DFinishFS.glsl
 new file mode 100644
-index 0000000..97cc532
+index 0000000..e90a083
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DFinishFS.glsl
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,150 @@
 +#version 140
 +// The last touch on the 3D scene, before text and menus are laid over it: bright things glow,
 +// a washed-out picture gets more contrast, light is a little warm and shade a little cool
 +
 +uniform sampler2D SceneTex;
++uniform sampler2D ViewTex;      // (w: what kind of thing it is, see 3DRenderFS)
++uniform sampler2D WideTex;      // the glow once more, spread far
++uniform float uFrontOf;         // what is nearer than this belongs to the display
++uniform float uReach;          // how far apart the points of the blur are
 +uniform sampler2D GlowTex;
 +uniform sampler2D MeasureTex;   // see 3DFinishVS, added up over the last seconds (a: how much)
 +uniform int uPass;              // 0: measure, 1: what glows, 2 and 3: spread it, 4: the picture
@@ -5381,6 +5401,23 @@ index 0000000..97cc532
 +out vec4 oColor;
 +
 +const vec3 GREY = vec3(0.30, 0.59, 0.11);
++
++// What shines turns to the bright colour nearest to its own on the colour wheel, and grows
++// paler: red over orange to yellow, blue to cyan, purple to pink. White stays white.
++vec3 Hot(vec3 c, float much)
++{
++    float top = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b)), span = top - low;
++    if (top <= 0.0001) return c;
++    float strong = span / top, hue = 0.0;   // the hue in sixths of the wheel: 0 red, 1 yellow, 3 cyan, 4 blue
++    if (span > 0.0001)
++        hue = top == c.r ? mod((c.g - c.b) / span, 6.0) : top == c.g ? (c.b - c.r) / span + 2.0 : (c.r - c.g) / span + 4.0;
++    // (purple lies between: over magenta to pink)
++    float goal = hue < 2.0 ? 1.0 : hue < 4.6 ? 3.0 : hue < 5.5 ? 5.4 : 7.0;
++    hue = mod(hue + clamp(goal - hue, -0.85, 0.85) * much, 6.0);
++    vec3 pure = clamp(abs(mod(hue + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
++    strong *= 1.0 - 0.22 * much;
++    return top * (1.0 + 0.35 * much) * mix(vec3(1.0), pure, strong);
++}
 +
 +void main()
 +{
@@ -5394,9 +5431,8 @@ index 0000000..97cc532
 +        float weight = 0.0;
 +        for (int i = -10; i <= 10; i++)
 +        {
-+            // a narrow bright core in a wide faint one
-+            float w = exp(-float(i * i) / 8.0) + 0.35 * exp(-float(i * i) / 50.0);
-+            sum += textureLod(GlowTex, uv + step_ * float(i), 0.0).rgb * w;
++            float w = exp(-float(i * i) / 32.0);
++            sum += textureLod(GlowTex, uv + step_ * float(i) * uReach, 0.0).rgb * w;
 +            weight += w;
 +        }
 +        oColor = vec4(sum / weight, 1.0);
@@ -5412,16 +5448,29 @@ index 0000000..97cc532
 +        // brighter than the brightest tenth usually is: in snow or on a white wall that is
 +        // little, at night a lamp or a window
 +        vec3 sum = vec3(0.0);
-+        float from = clamp(max(scene.y + 0.06, scene.z + 0.25), 0.50, 0.94);
++        // small bright spots: brighter than what is around them, so no snow field, no sand
++        float around = 0.0, near = 0.0;
++        for (int i = 0; i < 28; i++)
++        {
++            float t = 0.35 + 0.65 * sqrt((float(i) + 0.5) / 28.0), a = 2.39996 * float(i);
++            vec4 c = textureLod(SceneTex, gl_FragCoord.xy * 8.0 / size + vec2(cos(a) * size.y / size.x, sin(a)) * t * 0.09, 0.0);
++            around += max(dot(c.rgb, GREY), max(c.r, max(c.g, c.b)) * 0.88) * step(0.02, c.a); near += 1.0;
++        }
++        around /= near;
++        float from = max(around + 0.20, 0.66);
++        // (faces are small and bright too, but no lamps: cartoon-shaded figures hardly glow)
++        vec4 view = textureLod(ViewTex, gl_FragCoord.xy * 8.0 / size, 0.0);
++        float glows = view.w < 0.5 || view.z < uFrontOf ? 0.0 : view.w > 0.55 && view.w < 0.95 ? 0.12 : 1.0;
 +        for (int y = 0; y < 4; y++)
 +            for (int x = 0; x < 4; x++)
 +            {
 +                vec4 c = texelFetch(SceneTex, min(ivec2(gl_FragCoord.xy) * 8 + ivec2(x, y) * 2 + 1, ivec2(size) - 1), 0);
-+                // (strong colours count as bright: fire, magic)
-+                float light = max(dot(c.rgb, GREY), max(c.r, max(c.g, c.b)) * 0.88);
-+                sum += c.rgb * step(0.02, c.a) * smoothstep(from, min(from + 0.18, 1.0), light);
++                // (strong colours count a little more than they are bright: fire, magic. But a
++                // red cap is no lamp)
++                float light = max(dot(c.rgb, GREY), max(c.r, max(c.g, c.b)) * 0.70);
++                sum += c.rgb * step(0.02, c.a) * smoothstep(from, from + 0.16, light);
 +            }
-+        oColor = vec4(sum / 16.0 * known, 1.0);
++        oColor = vec4(sum / 16.0 * glows, 1.0);
 +        return;
 +    }
 +
@@ -5430,50 +5479,72 @@ index 0000000..97cc532
 +    if (own.a < 0.004) discard;
 +    vec3 c = own.rgb;
 +
-+    // Contrast, only as far as the picture is washed out (even its darkest tenth is not dark):
-+    // the dark end goes down, the bright end stays where it is. A night gets no brighter.
-+    float day = smoothstep(0.08, 0.35, scene.x) * known * uAmount.x;
-+    float low = scene.x * 0.40 * day;
++    // (nothing is made darker: these are bright, friendly games)
 +    float light = dot(c, GREY);
-+    float then = max(light - low, 0.0) * min(scene.y / max(scene.y - low, 0.2), 1.25);
-+    // (a soft shoulder, so that nothing bright loses its drawing)
-+    then = then > 0.75 ? 0.75 + 0.25 * (1.0 - exp(-(then - 0.75) * 4.0)) : then;
-+    // (never far from what it was: dark things keep their drawing, bright ones don't glare)
-+    c *= mix(1.0, clamp(then / max(light, 0.004), 0.80, 1.06), day);
++    // cartoon-shaded figures keep their two tones as they are; the glow only lies on top
++    vec4 view = texelFetch(ViewTex, pix, 0);
++    // (held right in front of the camera: the tail of a speech bubble, which is no part of the
++    // scene. Like all text and menus it lies over the glow)
++    // (or without any depth at all: menus some games draw in 3D)
++    if (view.w < 0.5 || view.z < uFrontOf) discard;
++    float kind = view.w;
++    float plain = kind > 0.55 && kind < 0.95 ? 0.0 : 1.0;
 +    // In a picture that is rather dark on the whole, the lit places shine: a moonlit street,
 +    // a patch of sun in a room. In a bright one that would only glare.
 +    float dim = smoothstep(0.62, 0.42, scene.z) * known * uAmount.x;
 +    float lit = smoothstep(scene.z * 0.85, max(scene.y, scene.z + 0.1), max(light, max(c.r, max(c.g, c.b)) * 0.88));
-+    c = 1.0 - (1.0 - min(c, 1.0)) * (1.0 - min(c, 1.0) * 0.55 * lit * dim);
++    c = 1.0 - (1.0 - min(c, 1.0)) * (1.0 - min(c, 1.0) * 0.40 * lit * dim * plain);
 +
 +    // warm light, cool shade
 +    float bright = smoothstep(0.15, 0.75, dot(c, GREY));
 +    // (what is lit blue, as at night, stays blue)
 +    // and so does pure white, like the tail of a speech bubble
 +    vec3 warm = mix(vec3(1.05, 1.01, 0.94), vec3(1.0), max(smoothstep(0.02, 0.22, c.b - c.r), smoothstep(0.93, 0.99, min(c.r, min(c.g, c.b)))));
-+    c *= mix(vec3(1.0), mix(vec3(0.94, 0.97, 1.07), warm, bright), uAmount.x);
++    c *= mix(vec3(1.0), mix(vec3(0.98, 1.0, 1.07), warm, bright), uAmount.x * plain);
 +
 +    // the glow, added like light: the brighter it already is, the less
-+    vec3 glow = textureLod(GlowTex, gl_FragCoord.xy / size, 0.0).rgb * uAmount.y * 0.5;
++    // a bright core, and light that reaches far over what is around it
++    vec3 glow = textureLod(GlowTex, gl_FragCoord.xy / size, 0.0).rgb * uAmount.y;
++    vec3 far = textureLod(WideTex, gl_FragCoord.xy / size, 0.0).rgb;
++    // There is only so much glow for a picture. Beyond that the large spots give up most of
++    // theirs (much light far around them), and the small ones next to nothing.
++    const float BUDGET = 0.012;
++    float over = max(vMeasure.x / BUDGET - 1.0, 0.0), large = dot(far, vec3(0.3333)) / max(vMeasure.x, 0.0001);
++    float left = 1.0 / (1.0 + over * large * 0.8);
++    glow *= left;
++    far = min(far * left * 2.6, 0.5) * uAmount.y;
 +    c = clamp(c, 0.0, 1.0);
++    // the spot itself shines too
++    float core = smoothstep(0.40, 0.75, max(light, max(c.r, max(c.g, c.b)) * 0.75)) * min(dot(glow, vec3(0.4)) * 2.2, 1.0) * plain;
++    c = clamp(Hot(c, core), 0.0, 1.0);
++    // (right around it the light is still hot, farther out it has the spot's own colour)
++    glow = (Hot(glow, 0.6) * 0.8 + far) * mix(0.35, 1.0, plain);
 +    c += glow * (1.0 - c);
++    // Nothing turns white by this: no brighter than a limit well below it, and no paler, except
++    // for what was so already
++    float most = max(dot(own.rgb, GREY), 0.80), now = dot(c, GREY);
++    if (now > most) c *= most / now;
++    float pale = min(c.r, min(c.g, c.b)), palest = max(min(own.r, min(own.g, own.b)), 0.60);
++    if (pale > palest) c -= (pale - palest) * smoothstep(0.02, 0.15, max(c.r, max(c.g, c.b)) - pale);
++
 +    // slightly darker corners
 +    vec2 off = (gl_FragCoord.xy / size - 0.5) * vec2(1.0, 0.9);
-+    c *= 1.0 - 0.14 * uAmount.x * smoothstep(0.38, 0.72, length(off));
++    c *= 1.0 - 0.07 * uAmount.x * smoothstep(0.38, 0.72, length(off));
 +    oColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 +}
 diff --git a/src/OpenGL_shaders/3DFinishVS.glsl b/src/OpenGL_shaders/3DFinishVS.glsl
 new file mode 100644
-index 0000000..2b5c213
+index 0000000..dd08412
 --- /dev/null
 +++ b/src/OpenGL_shaders/3DFinishVS.glsl
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,50 @@
 +#version 140
 +// How dark and how bright the scene is, for 3DFinishFS
 +
 +in vec2 vPosition;
 +
 +uniform sampler2D SceneTex;
++uniform sampler2D WideTex;
 +uniform int uPass;
 +
 +flat out vec4 vMeasure;     // the darkest tenth ends here, the brightest tenth starts here, mean; a: 1 if there is a scene
@@ -5482,6 +5553,14 @@ index 0000000..2b5c213
 +{
 +    gl_Position = vec4(vPosition, 0, 1);
 +    vMeasure = vec4(0.0);
++    if (uPass == 4)
++    {
++        // how much glows altogether, for the budget
++        for (int y = 0; y < 14; y++)
++            for (int x = 0; x < 24; x++)
++                vMeasure.x += dot(textureLod(WideTex, vec2((float(x) + 0.5) / 24.0, (float(y) + 0.5) / 14.0), 0.0).rgb, vec3(0.3333)) / 336.0;
++        return;
++    }
 +    if (uPass != 0) return;
 +
 +    int bins[20];
