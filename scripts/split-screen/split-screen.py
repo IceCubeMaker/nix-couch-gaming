@@ -806,7 +806,8 @@ SOLO_LOOK = {
     "WIDEMELON_FRAMES": "1", "WIDEMELON_JOIN": "1", "WIDEMELON_CORNER": "tr",
     "WIDEMELON_MIST": "0.8", "WIDEMELON_LENS": "1",   # far things paler, blur outside the sharp range
     "WIDEMELON_MOOD": "1",   # three of the scene's colours laid over it, very wide and faint
-    "WIDEMELON_KEEP": "2",   # things up to this far outside the picture stay in the scene, for their shadows
+    "WIDEMELON_WATER": "1",   # water glitters
+    "WIDEMELON_KEEP": "2",  # things up to this far outside the picture stay in the scene, for their shadows
     "WIDEMELON_GRADE": "1", "WIDEMELON_GLOW": "1",   # colours, glow (WIDEMELON_STRONG: deeper sun shadows, too dark for most)
 }
 
