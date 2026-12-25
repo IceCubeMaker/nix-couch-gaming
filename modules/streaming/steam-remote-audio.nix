@@ -22,7 +22,7 @@ let
   jq = "${pkgs.jq}/bin/jq";
   # Lower case; matched against the client's application.name. Covers the
   # emulators and the Wine/Proton launchers (native Steam games included).
-  games = "ryujinx|ryubing|retroarch|fritchii|eglantine|lichii|pokedinner|heroic|wine|proton|rocketleague|\\.exe|dolphin|cemu|azahar|rpcs3|ppsspp|melonds|duckstation|shadps4|xemu|pcsx2|yuzu|sudachi|citra|vita3k";
+  games = "ryujinx|ryubing|retroarch|fritchii|eglantine|lichii|pokedinner|heroic|wine|proton|rocketleague|\\.exe|dolphin|cemu|azahar|rpcs3|ppsspp|melonds|widemelon|duckstation|shadps4|xemu|pcsx2|yuzu|sudachi|citra|vita3k";
 
   watcher = pkgs.writeShellScriptBin "steam-remote-audio" ''
     set -u

@@ -19,8 +19,10 @@ let
       ../../packages/melonds/instances-cli.patch
       ../../packages/melonds/live-instances.patch # SIGUSR1/SIGUSR2: players join and leave live
       ../../packages/melonds/no-menubar.patch # MELONDS_NO_MENUBAR: bare tiles
+      ../../packages/melonds/load-state.patch # MELONDS_LOAD_STATE: player 1 goes on from the solo session
     ];
   });
+  widemelon = pkgs.callPackage ../../packages/widemelon { };
   azahar = pkgs.azahar.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       ../../packages/azahar/multiplayer-cli.patch
@@ -55,6 +57,7 @@ let
   '';
   launcher = pkgs.writeShellScriptBin "split-screen" ''
     export SPLIT_MELONDS=${melonds}/bin/melonDS
+    ${lib.optionalString cfg.enhancedSolo "export SPLIT_SOLO=${widemelon}/bin/widemelon"}
     export SPLIT_AZAHAR=${azahar}/bin/azahar
     export SPLIT_AZAHAR_ROOM=${azahar}/bin/azahar-room
     export SPLIT_XDOTOOL=${pkgs.xdotool}/bin/xdotool
@@ -92,6 +95,11 @@ in
 {
   options.gaming.emulation.splitScreen = {
     enable = lib.mkEnableOption "split-screen DS/3DS local multiplayer (one tiled emulator per Steam pad)";
+    enhancedSolo = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Start DS games played alone in WideMelon with the enhanced look (widescreen, rounded models, cel shading, sun shadows, smooth textures). When a guest joins, plain melonDS split screen goes on from the same moment. Needs a fast GPU. Off: DS games played alone use the platform's chosen emulator.";
+    };
   };
 
   config = lib.mkIf cfg.enable {

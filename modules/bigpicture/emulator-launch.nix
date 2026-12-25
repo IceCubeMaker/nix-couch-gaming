@@ -239,8 +239,8 @@ let
   # ds-screens prep first: the single-player screen layout for the game's role.
   # 3DS always goes through split-screen, also alone: it follows the pads,
   # so a guest joining gets their own screen without restarting anyone's game.
-  # DS only with 2+ pads (melonDS can't add players to a running session yet;
-  # alone it stays on RetroArch).
+  # DS with 2+ pads; alone it starts the enhanced emulator (splitScreen.enhancedSolo),
+  # which hands its state to split screen when a guest joins, or RetroArch.
   splitScreenHook =
     key:
     lib.optionalString
@@ -250,6 +250,9 @@ let
           ''exec /run/current-system/sw/bin/split-screen 3ds "$ROM"; ''
         else
           ''/run/current-system/sw/bin/ds-screens prep ${key} "$ROM" || true; if [ "$(grep -c 'Name="Microsoft X-Box 360 pad' /proc/bus/input/devices)" -ge 2 ]; then exec /run/current-system/sw/bin/split-screen ${splitScreenSystems.${key}} "$ROM"; fi; ''
+          # Alone: the enhanced emulator; it comes back here with DS_NO_SOLO set if
+          # it does not start. Only plain .nds files, it is not tested with archives.
+          + lib.optionalString config.gaming.emulation.splitScreen.enhancedSolo ''if [ -z "''${DS_NO_SOLO:-}" ]; then case "$ROM" in *.nds|*.NDS) exec /run/current-system/sw/bin/split-screen solo "$ROM" ;; esac; fi; ''
       );
   caseBranch =
     key: "    ${key}) ${splitScreenHook key}${invocationFor (selectedEntryFor ecfg.platforms key)} ;;";

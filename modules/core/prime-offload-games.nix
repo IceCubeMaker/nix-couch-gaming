@@ -46,6 +46,7 @@ let
     "simple64"
     "ares"
     "melonds"
+    "widemelon"
   ];
 in
 {

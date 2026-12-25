@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """split-screen <nds|3ds> <rom> [players]: local multiplayer on one screen.
+split-screen solo <rom>: a DS game for one player in the enhanced emulator;
+when a guest joins, `nds` goes on from its state.
 
 One emulator per player, tiled (2 = left/right halves, 3-4 = quadrants), player
 N on Steam virtual pad N-1, so a Remote Play Together session that streams the
@@ -250,7 +252,10 @@ def screen_layout(system, rom, n):
     screens = load_screens()
     role = screens.role_for(system, rom)
     w, h = map(int, xdo("getdisplaygeometry"))
-    rects = screens.layout("ds" if system == "nds" else "3ds", role, n, w, h)
+    if system == "nds" and WIDEMELON:
+        rects, _ = screens.wide_layout(role, screens.wide_for(system, rom), n, w, h)
+    else:
+        rects = screens.layout("ds" if system == "nds" else "3ds", role, n, w, h)
     log(f"layout: {role}, {n} player(s)")
     return {(p, scr): (x, y, rw, rh) for p, scr, x, y, rw, rh in rects}, screens.apart(rects)
 
@@ -711,12 +716,16 @@ def toml_dump(data, prefix=""):
     return "\n".join(line for line in lines if line is not None)
 
 
+# player windows are titled "[p1:w1] ..."; the wide one puts its name first
+TITLE = "^(MultiMelon . )?"
+
+
 def wait_instance(proc, i, present, timeout=15):
     """Wait until melonDS instance i (0-based; its windows are "[p<i+1>:w...]")
     has a window (present) or none left; False on timeout or exit."""
     deadline = time.time() + timeout
     while time.time() < deadline and proc.poll() is None:
-        found = xdo("search", "--all", "--onlyvisible", "--pid", str(proc.pid), "--name", rf"^\[p{i + 1}:w")
+        found = xdo("search", "--all", "--onlyvisible", "--pid", str(proc.pid), "--name", rf"{TITLE}\[p{i + 1}:w")
         if bool(found) == present:
             return True
         time.sleep(0.15)
@@ -744,6 +753,174 @@ def wait_settled(path, quiet=0.6, timeout=5):
     return False
 
 
+# melonDS with widescreen and the right stick as a stylus (packages/widemelon),
+# used instead of plain melonDS when the module sets it.
+WIDEMELON = os.environ.get("SPLIT_WIDEMELON", "")
+
+
+def widemelon_env(rom):
+    """Its picture width is fixed for the whole process and shared by every
+    player, so it always starts wide; each window crops it to its own shape
+    (screen layout "overlay"), and players join without a restart."""
+    screens = load_screens()
+    wide = screens.wide_for("nds", rom)
+    return {
+        "WIDEMELON_VIEW_WIDTH": str(256 if wide == "off" else screens.WIDE_WIDTH),
+        "WIDEMELON_WIDE_SCREEN": "top" if wide == "off" else wide,
+        "WIDEMELON_SCALE": "4",
+        # one render thread for the whole program: not with several windows
+        "WIDEMELON_GLTHREAD": "0",
+    }
+
+
+# ── DS alone: the enhanced emulator ───────────────────────────────────────────
+# One player gets packages/widemelon with the whole look (widescreen, rounded
+# models, cel shading, sun shadows, 60 fps in-between pictures). Several players
+# keep plain melonDS, which does the wireless between them. When a guest joins,
+# padwatch (play-together) ends this session with SIGTERM and starts the tile
+# again, now with two pads: this one writes its state first, and run_nds goes on
+# from it as player 1. Both emulators read the same states.
+
+HANDOFF = STATE / "nds" / "handoff.mln"
+HANDOFF_GAME = HANDOFF.with_suffix(".rom")
+RESTARTING = HOME / ".cache/play-together/restart"   # touched before padwatch's SIGTERM
+
+SOLO_LOOK = {
+    "WIDEMELON_SCALE": "8", "WIDEMELON_GLTHREAD": "0", "WIDEMELON_BACKDROP": "0",
+    "WIDEMELON_TEXTURES": "xbr4", "WIDEMELON_PAINT": "4", "WIDEMELON_SOFT": "1.2", "WIDEMELON_CRISP": "1",
+    "WIDEMELON_SMOOTH": "1", "WIDEMELON_SMOOTH2D": "1",
+    "WIDEMELON_AO": "1", "WIDEMELON_SUN": "0.8", "WIDEMELON_RIM": "1",
+    "WIDEMELON_ROUND": "0.9", "WIDEMELON_PUFF": "1",
+    "WIDEMELON_FRAMES": "1", "WIDEMELON_JOIN": "1", "WIDEMELON_CORNER": "tr",
+}
+
+
+def take_handoff(rom):
+    """The state a solo session of this game left a moment ago, or None."""
+    try:
+        fresh = time.time() - HANDOFF.stat().st_mtime < 90
+        same = HANDOFF_GAME.read_text() == str(rom)
+    except OSError:
+        return None
+    if not (fresh and same):
+        HANDOFF.unlink(missing_ok=True)
+        return None
+    state = HANDOFF.with_suffix(".now")
+    HANDOFF.replace(state)   # once only: a later start is a new game
+    return state
+
+
+def hand_over(proc, rom):
+    """Ask the emulator for its state; True once it is there. padwatch kills
+    what is left after 2 s, so this gives up before that."""
+    HANDOFF.unlink(missing_ok=True)
+    HANDOFF_GAME.write_text(str(rom))
+    proc.send_signal(signal.SIGHUP)
+    deadline = time.time() + 1.5
+    while time.time() < deadline and proc.poll() is None:
+        if HANDOFF.exists():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def fall_back(rom, why):
+    """This tile again, on the usual single-player emulator."""
+    log(f"solo: {why}; starting the usual emulator instead")
+    launcher = "/run/current-system/sw/bin/bigpicture-retroarch"
+    os.execve(launcher, [launcher, "nds", str(rom)],
+              dict(os.environ, DS_NO_SOLO="1", LD_PRELOAD=PRELOAD))
+
+
+def run_solo(rom, prep):
+    screens = load_screens()
+    role = screens.role_for("nds", rom)
+    wide = screens.wide_for("nds", rom)
+    config_home = STATE / "solo"
+    cfg_path = config_home / "WideMelon" / "melonDS.toml"
+    cfg = tomllib.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    states = STATE / "nds"
+    states.mkdir(parents=True, exist_ok=True)
+    host_save = HOME / ".config/retroarch/saves/melonDS" / f"{Path(rom).stem}.sav"
+    host_save.parent.mkdir(parents=True, exist_ok=True)
+    backup(host_save, "nds")
+
+    def ds_name(value):
+        return re.sub(r"[^\x20-\x7e\xa0-\xff]", "", value).strip()
+
+    inst = cfg.setdefault("Instance0", {})
+    for key in ("SavestatePath", "CheatFilePath"):
+        inst[key] = str(states)
+    inst["SaveFilePath"] = str(host_save.parent)
+    inst["JoystickID"] = 0
+    inst.setdefault("Firmware", {}).update(OverrideSettings=True, Username=player_names(1, ds_name, 10)[0])
+    inst["Joystick"] = dict(MELONDS_PAD)
+    stylus = screens.stylus_for("nds", rom)
+    inst["JoystickStylus"] = stylus != "off"
+    inst["JoystickWalk"] = stylus == "walk"
+    if stylus == "walk":   # the left stick walks; the D-pad stays the D-pad
+        inst["Joystick"].update({k: v & 0xFFFF for k, v in MELONDS_PAD.items() if k in ("Up", "Down", "Left", "Right")})
+    # one window: the screen the game is played on, the other in its corner
+    win = inst.setdefault("Window0", {})
+    win.update(Enabled=True, ScreenLayout=4, ScreenSizing=0, ScreenSwap=role in ("touch", "extended"),
+               ShowOSD=False, IntegerScaling=False)
+    win.pop("Geometry", None)
+    inst.setdefault("Window1", {})["Enabled"] = False
+    cfg["PauseLostFocus"] = False   # split-screen-combine has the focus
+    cfg.setdefault("JIT", {})["Enable"] = True   # off by default, and too slow for 60 fps then
+    cfg.setdefault("Emu", {}).update(DirectBoot=True, ReduceSlowdown=False)
+    cfg.setdefault("Screen", {}).update(UseGL=True, MotionSmoothing=False)
+    cfg.setdefault("WideMelon", {})["BattleLayout"] = False
+    td = cfg.setdefault("3D", {})
+    td["Renderer"] = 1
+    td.setdefault("GL", {})["ScaleFactor"] = 8
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(toml_dump(cfg) + "\n")
+
+    env = {**SOLO_LOOK, "XDG_CONFIG_HOME": str(config_home), "MELONDS_HANDOFF": str(HANDOFF),
+           "WIDEMELON_VIEW_WIDTH": str(256 if wide == "off" else screens.WIDE_WIDTH),
+           "WIDEMELON_WIDE_SCREEN": "top" if wide == "off" else wide}
+    camera = screens.camera_for("nds", rom)
+    if camera:
+        env["WIDEMELON_DEPTH"], env["WIDEMELON_TILT"] = (str(v) for v in camera)
+
+    backdrop = start_backdrop()
+    combine = start_combine()   # Steam's overlay and Remote Play see this one window
+    proc = None
+    started = time.time()
+    failed = None
+    try:
+        proc = spawn(steam_cmd([os.environ["SPLIT_SOLO"], str(rom)]),
+                     env=child_env(MELONDS_NO_MENUBAR="1", **env, **sound_env(combine)))
+        wid = None
+        while not wid and proc.poll() is None and time.time() - started < 20:
+            wid = wait_window(timeout=1, pid=str(proc.pid), name="MultiMelon")
+        if not wid:
+            failed = "no window"
+        else:
+            w, h = (int(v) for v in xdo("getdisplaygeometry"))
+            place(wid, (0, 0, w, h))
+            focus_combine()
+            log(f"solo: {Path(rom).stem} ({role}, wide {wide}, stylus {stylus}, camera {camera or 'off'})")
+            while proc.poll() is None:
+                time.sleep(0.3)
+            if proc.returncode not in (0, -signal.SIGTERM) and time.time() - started < 15:
+                failed = f"ended with {proc.returncode} after {time.time() - started:.0f} s"
+        return proc.returncode or 0
+    except SystemExit:   # SIGTERM: a guest joined, or the game is being closed
+        if proc and proc.poll() is None and RESTARTING.exists():
+            began = time.time()
+            done = hand_over(proc, rom)
+            log(f"solo: state {'saved' if done else 'NOT saved'} for split screen after {time.time() - began:.2f} s")
+            if done:
+                proc.kill()   # its save is in the state; a slow exit would run into padwatch's SIGKILL
+        raise
+    finally:
+        stop([proc, backdrop, combine])
+        if failed:
+            fall_back(rom, failed)
+
+
 def run_nds(rom, n, prep):
     """DS session that follows the pads: a guest joining gets another melonDS
     instance in the running process (SIGUSR1) and everyone's screens move to
@@ -756,7 +933,9 @@ def run_nds(rom, n, prep):
     keeps Steam pad N, so a guest whose pad moves up a slot carries on in the
     leaver's screen and session save, and "own" saves are copied back per
     instance (to the guest it was started for), not per guest."""
-    cfg_path = HOME / ".config/melonDS/melonDS.toml"
+    # the wide one keeps its melonDS.toml in WideMelon/; not the user's own copy of it
+    config_home = STATE / "widemelon" if WIDEMELON else HOME / ".config"
+    cfg_path = config_home / ("WideMelon" if WIDEMELON else "melonDS") / "melonDS.toml"
     cfg = tomllib.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     saves = STATE / "nds"
     saves.mkdir(parents=True, exist_ok=True)
@@ -815,7 +994,16 @@ def run_nds(rom, n, prep):
             # ScreenLayout 0 (natural): a saved Hybrid layout shows both screens whatever the sizing
             win.update(ScreenLayout=0, ScreenSizing=sizing, ScreenSwap=False, ShowOSD=False, IntegerScaling=False)
             win.pop("Geometry", None)
+            if WIDEMELON:
+                win["ScreenLayout"] = 4   # overlay: fills the window's height, crops the wide picture at the sides
         inst["Window1"]["Enabled"] = True
+        if WIDEMELON:
+            stylus = load_screens().stylus_for("nds", rom)
+            inst["JoystickStylus"] = stylus != "off"
+            inst["JoystickWalk"] = stylus == "walk"
+            if stylus == "walk":   # the left stick walks; the D-pad stays the D-pad
+                inst["Joystick"].update({k: v & 0xFFFF
+                                         for k, v in MELONDS_PAD.items() if k in ("Up", "Down", "Left", "Right")})
         # Sound from player 1 only: every instance plays the same game, so the
         # rest would only double it (and drift out of step).
         if i > 0:
@@ -824,19 +1012,31 @@ def run_nds(rom, n, prep):
     for i in range(n):
         write_instance(i, names[i])
     cfg["PauseLostFocus"] = False   # split-screen-combine has the focus
+    if WIDEMELON:
+        # Off for several players: a faster CPU changes the timing the wireless
+        # link depends on; smoothing costs every player delay and GPU time; the
+        # battle layout moves the screens inside one window, ours are apart.
+        cfg.setdefault("Emu", {})["ReduceSlowdown"] = False
+        cfg.setdefault("Screen", {})["MotionSmoothing"] = False
+        cfg.setdefault("WideMelon", {})["BattleLayout"] = False
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_text(toml_dump(cfg) + "\n")
 
     backdrop = start_backdrop(frames)
     combine = start_combine()   # first: player 1's sound is tagged with its pid
-    proc = spawn(steam_cmd([os.environ["SPLIT_MELONDS"], "--instances", str(n), rom]),
-                            env=child_env(MELONDS_NO_MENUBAR="1", **sound_env(combine)))
+    wide = {"XDG_CONFIG_HOME": str(config_home), **widemelon_env(rom)} if WIDEMELON else {}
+    state = take_handoff(rom)
+    if state:   # player 1 was playing this alone: go on from there
+        wide["MELONDS_LOAD_STATE"] = str(state)
+        log("player 1 goes on from the solo session")
+    proc = spawn(steam_cmd([WIDEMELON or os.environ["SPLIT_MELONDS"], "--instances", str(n), rom]),
+                            env=child_env(MELONDS_NO_MENUBAR="1", **wide, **sound_env(combine)))
     labels = None
     try:
         def find(p, scr, timeout):
             # titles: "[p1:w1] ..." with several instances, "[w1] ..." with one
             prefix = f"p{p + 1}:" if len(names) > 1 else ""
-            return wait_window(timeout=timeout, pid=str(proc.pid), name=rf"^\[{prefix}w{1 if scr == 'top' else 2}\]")
+            return wait_window(timeout=timeout, pid=str(proc.pid), name=rf"{TITLE}\[{prefix}w{1 if scr == 'top' else 2}\]")
 
         def resize(n_new):
             """Add or drop instances in the running process, then lay everyone out."""
@@ -1116,10 +1316,12 @@ def main():
     # joins or leaves: exit through the finally blocks, which stop the
     # emulators and keep the guests' own saves.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    if len(sys.argv) < 3 or sys.argv[1] not in ("nds", "3ds"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("nds", "3ds", "solo"):
         sys.exit(__doc__.split("\n\n")[0])
     system, rom = sys.argv[1], sys.argv[2]
     prep = load_prep()
+    if system == "solo":
+        sys.exit(run_solo(rom, prep))
     pads = prep.steam_virtual_pads()
     n = int(sys.argv[3]) if len(sys.argv) > 3 else max(1, len(pads))
     n = max(1, min(n, 4))

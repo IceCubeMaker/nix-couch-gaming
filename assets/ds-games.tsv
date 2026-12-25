@@ -18,6 +18,15 @@
 #               own   each guest keeps a save under their Steam name
 #               copy  guests start from a copy of the host's save each session
 #                     (unlocked multiplayer); their changes are discarded
+#   stylus    DS only, optional: on, the right stick is the stylus (right trigger
+#             presses); walk, also the left stick walks by holding the stylus
+#             towards where it points (click it: off/on); off. Empty: on for
+#             touch, both and extended.
+#   wide      DS only, optional: off, top, bottom or both, the screen(s) with the
+#             wide picture. Empty: map top, touch bottom, extended both, else off.
+#   camera    DS alone only, optional: depth:tilt (0 to 1, degrees), a stronger
+#             perspective; the stick's stylus follows it, a mouse or touchscreen
+#             doesn't. Empty: the game's own.
 # Games not listed: map, copy. The host always plays on their own real save.
 n3ds	Bravely Default	map	known	copy
 n3ds	Detective Pikachu	map	known	copy
@@ -49,7 +58,7 @@ nds	Akachan wa Doko Kara Kuru no	touch	guess	copy
 nds	Akumajou Dracula - Gallery of Labyrinth	map	known	copy
 nds	Akumajou Dracula - Sougetsu no Juujika	map	known	copy
 nds	Alex Rider - Stormbreaker	map	guess	copy
-nds	Animal Crossing - Wild World	extended	known	own
+nds	Animal Crossing - Wild World	extended	known	own		bottom	0.8:12
 nds	Animal Genius	touch	known	copy
 nds	Animal Paradise	touch	guess	copy
 nds	Animaniacs - Lights, Camera, Action!	map	guess	copy
@@ -222,7 +231,7 @@ nds	Kirby Super Star Ultra	map	known	copy
 nds	Kurupoto Cool Cool Stars	touch	known	copy
 nds	Lanfeust of Troy	map	guess	copy
 nds	Left Or Right Ambidextrous Challenge	touch	known	copy
-nds	Legend of Zelda, The - Spirit Tracks	touch	known	copy
+nds	Legend of Zelda, The - Spirit Tracks	touch	known	copy	walk		0.8:12
 nds	Lego Star Wars The Complete Saga	map	known	copy
 nds	Lifesigns Surgical Unit	touch	known	copy
 nds	Looney Tunes - Duck Amuck	touch	known	copy
@@ -439,7 +448,7 @@ nds	The Cheetah Girls Pop Star Sensations	touch	guess	copy
 nds	The Chronicles of Narnia - The Lion, The Witch and The Wardrobe	map	guess	copy
 nds	The Golden Compass	map	guess	copy
 nds	The Legend of Spyro The Eternal Night	map	known	copy
-nds	The Legend of Zelda - Phantom Hourglass	touch	known	copy
+nds	The Legend of Zelda - Phantom Hourglass	touch	known	copy	walk		0.8:12
 nds	The New York Times Crosswords	touch	known	copy
 nds	The Settlers	touch	known	copy
 nds	The Simpsons Game	map	guess	copy

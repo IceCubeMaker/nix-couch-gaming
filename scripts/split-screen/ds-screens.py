@@ -54,6 +54,27 @@ def game_name(rom):
 
 
 SAVES = ("own", "copy")
+STYLUS = ("on", "off", "walk")
+WIDE = ("off", "top", "bottom", "both")
+# DS defaults by role, for the emulator with widescreen and a right-stick stylus
+# (packages/widemelon): the pointer where the game is played by touch, the wide
+# picture on the screen it is played on. A game's own columns win.
+DEFAULT_STYLUS = {"touch": "on", "both": "on", "extended": "on"}
+DEFAULT_WIDE = {"map": "top", "touch": "bottom", "extended": "both"}
+
+
+def camera_value(text):
+    """"depth:tilt" (0 to 1, degrees) as numbers, or None: the game's own camera."""
+    try:
+        depth, tilt = (float(v) for v in text.split(":"))
+    except ValueError:
+        return None
+    return (depth, tilt) if 0 <= depth <= 1 and -45 <= tilt <= 45 else None
+
+
+def camera_for(platform, rom, games=None):
+    game = (games if games is not None else load_games()).get(_key(platform, rom), {})
+    return game.get("camera")
 
 
 def games_file():
@@ -72,13 +93,16 @@ def load_games(path=None):
         line = line.split("  #", 1)[0].rstrip()
         if not line or line.startswith("#"):
             continue
-        cols = line.split("\t") + ["", "", "", "", ""]
+        cols = line.split("\t") + [""] * 8
         if cols[2] in ROLES:
             games[(cols[0], cols[1].strip().lower())] = {
                 "name": cols[1].strip(),
                 "screens": cols[2],
                 "tagged": cols[3] or "guess",
                 "saves": cols[4] if cols[4] in SAVES else "copy",
+                "stylus": cols[5] if cols[5] in STYLUS else DEFAULT_STYLUS.get(cols[2], "off"),
+                "wide": cols[6] if cols[6] in WIDE else DEFAULT_WIDE.get(cols[2], "off"),
+                "camera": camera_value(cols[7]),
             }
     return games
 
@@ -104,7 +128,20 @@ def saves_for(platform, rom, games=None):
     )
 
 
-def set_game(platform, name, screens=None, saves=None, path=None):
+def stylus_for(platform, rom, games=None):
+    """on: the right stick is the stylus. walk: also hold it with the left stick
+    to walk, for games where the character follows it. off."""
+    game = (games if games is not None else load_games()).get(_key(platform, rom), {})
+    return game.get("stylus", "off")
+
+
+def wide_for(platform, rom, games=None):
+    """The screen(s) with the wide picture: off, top, bottom or both."""
+    game = (games if games is not None else load_games()).get(_key(platform, rom), {})
+    return game.get("wide", DEFAULT_WIDE["map"])
+
+
+def set_game(platform, name, screens=None, saves=None, path=None, stylus=None, wide=None):
     """Change one game's row in the table (added if missing), keeping the rest
     of the file as it is. A changed row is marked known. platform: nds or
     n3ds (3ds accepted, stored as n3ds like the table's keys)."""
@@ -127,15 +164,19 @@ def set_game(platform, name, screens=None, saves=None, path=None):
             or cols[1].strip().lower() != name.lower()
         ):
             continue
-        cols += [""] * (5 - len(cols))
+        cols += [""] * (8 - len(cols))
         cols[2] = screens or cols[2]
         cols[3] = "known"
         cols[4] = saves or cols[4] or "copy"
-        lines[i] = "\t".join(cols[:5]) + (f"  #{comment}" if sep else "")
+        cols[5] = stylus or cols[5]
+        cols[6] = wide or cols[6]
+        lines[i] = "\t".join(cols[:8]).rstrip("\t") + (f"  #{comment}" if sep else "")
         break
     else:
         lines.append(
-            "\t".join([platform, name, screens or "map", "known", saves or "copy"])
+            "\t".join(
+                [platform, name, screens or "map", "known", saves or "copy", stylus or "", wide or ""]
+            ).rstrip("\t")
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -385,6 +426,33 @@ def layout(sys_, role, n, W=1920, H=1080):
     return _rounded(max((c for c in cands if c), key=lambda c: c[0])[1])
 
 
+WIDE_WIDTH = 342  # 16:9 at 192 lines, even
+
+
+def wide_layout(role, wide, n, W=1920, H=1080):
+    """DS layout with the wide picture where it helps: (rects, screens that are
+    wide in it). Kept only if the main screen isn't drawn smaller than in 4:3,
+    so four players and side-by-side pairs stay 4:3."""
+    plain = layout("ds", role, n, W, H)
+    screens = {"top": ("top",), "bottom": ("bottom",), "both": ("top", "bottom")}.get(wide, ())
+    if n < 2 or not screens:
+        return plain, ()
+    main = "bottom" if role == "touch" else "top"
+    saved = SIZES["ds"]
+    try:
+        SIZES["ds"] = {k: (WIDE_WIDTH if k in screens else 256, 192) for k in ("top", "bottom")}
+        rects = layout("ds", role, n, W, H)
+    finally:
+        SIZES["ds"] = saved
+
+    def height(rs):
+        return min(r[5] for r in rs if r[1] == main)
+
+    if height(rects) >= height(plain) - 2:
+        return rects, screens
+    return plain, ()
+
+
 def _rounded(rects):
     return [
         (p, sc, round(x), round(y), round(w), round(h)) for p, sc, x, y, w, h in rects
@@ -565,9 +633,13 @@ def main(argv):
             argv[1] not in ("nds", "n3ds", "3ds")
             or opts.get("screens", "map") not in ROLES
             or opts.get("saves", "copy") not in SAVES
+            or opts.get("stylus", "on") not in STYLUS
+            or opts.get("wide", "off") not in WIDE
         ):
-            sys.exit("platform: nds|n3ds, screens: " + "|".join(ROLES) + ", saves: " + "|".join(SAVES))
-        set_game(argv[1], argv[2], opts.get("screens"), opts.get("saves"))
+            sys.exit("platform: nds|n3ds, screens: " + "|".join(ROLES) + ", saves: " + "|".join(SAVES)
+                     + ", stylus: " + "|".join(STYLUS) + ", wide: " + "|".join(WIDE))
+        set_game(argv[1], argv[2], opts.get("screens"), opts.get("saves"),
+                 stylus=opts.get("stylus"), wide=opts.get("wide"))
         return
     if (
         len(argv) < 3

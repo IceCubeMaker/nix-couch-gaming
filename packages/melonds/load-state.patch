@@ -1,0 +1,16 @@
+MELONDS_LOAD_STATE=<file>: player 1 starts from this saved state, right after
+the game has booted. Used when a guest joins a DS game that was played alone in
+the enhanced emulator (packages/widemelon), which writes the same format.
+--- a/src/frontend/qt_sdl/Window.cpp
++++ b/src/frontend/qt_sdl/Window.cpp
+@@ -1096,6 +1096,10 @@
+                 QMessageBox::critical(this, "melonDS", errorstr);
+                 return false;
+             }
++
++            const char* state = getenv("MELONDS_LOAD_STATE");
++            if (state && state[0] && emuInstance->getInstanceID() == 0)
++                emuThread->loadState(QString::fromUtf8(state));
+         }
+         else
+         {
